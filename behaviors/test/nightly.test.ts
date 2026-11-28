@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { MAX_ATTEMPTS, nightly, USAGE_LIMIT_BACKOFF_MS, USAGE_LIMIT_MARGIN_MS, noteTimeMinutes, readState, reportUnjudged, SOURCE_RETRY_DELAYS_MS, sourceFailedDetail, type NightlyOptions } from "../src/nightly.ts";
+import { MAX_ATTEMPTS, nightly, nodeQuestions, USAGE_LIMIT_BACKOFF_MS, USAGE_LIMIT_MARGIN_MS, noteTimeMinutes, readState, reportUnjudged, SOURCE_RETRY_DELAYS_MS, sourceFailedDetail, type NightlyOptions } from "../src/nightly.ts";
 import { modelPiiCheck, removesNothing, type ModelCheck } from "../src/checks.ts";
 import { jsonl, user } from "./fixtures.ts";
 import { memberTime, resetInstant } from "../src/writer.ts";
@@ -117,6 +117,49 @@ test("standalone, the first note reads its reach, and the next starts where the 
   assert.equal((await nightly(opts("2026-10-30T03:21:00"))).status, "posted");
   const second = digests().at(-1)!;
   assert.ok(second.includes("Fix the docs build") && !second.includes("Add a retry"), "told once");
+});
+
+test("the writer is shown the earlier questions with their replies, and a question already asked is not in the note handed over (DIG-791)", async () => {
+  process.env["FAKE_LOG"] = join(dir, "harness.log");
+  process.env["FAKE_FIXTURE"] = fixture("note-with-questions.txt");
+  // The shape `digestif question list --recent 14` prints (node/web/api.ml, Questions.recent and json).
+  process.env["FAKE_RECENT_QUESTIONS"] = JSON.stringify([
+    {
+      id: "q1",
+      title: "Has anyone used a fake clock for timer tests?",
+      detail: "",
+      asked_at: "2026-10-27T10:00:00Z",
+      state: "open",
+      answers: [{ hash: "h1", author: { name: "Pia Gale" }, text: "A fake clock injected at startup.", created_at: "2026-10-28T09:00:00Z" }],
+      note_replies: [],
+    },
+    { id: "q0", title: "A question from long ago?", detail: "", asked_at: "2026-09-01T10:00:00Z", state: "closed", answers: [] },
+  ]);
+  try {
+    assert.equal((await nightly(opts("2026-10-29T03:21:00", { questions: nodeQuestions(fakeNode) }))).status, "posted");
+  } finally {
+    delete process.env["FAKE_RECENT_QUESTIONS"];
+  }
+  const system = readFileSync(join(dir, "harness.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { argv: string[]; check?: string })
+    .find((c) => c.check === undefined)!.argv;
+  const prompt = system[system.indexOf("--system-prompt") + 1]!;
+  assert.ok(prompt.includes("Asked 2026-10-27, open: Has anyone used a fake clock for timer tests?") && prompt.includes("Pia Gale: A fake clock injected at startup."), "the writer reads the question and its reply");
+  assert.ok(!prompt.includes("A question from long ago"), "outside the 14 days");
+  assert.ok(!prompt.includes("{{earlier_questions}}"));
+  assert.ok(allCalls().some((c) => c.args.join(" ") === "question list --recent 14"));
+  const note = recorded().find((c) => c.args[0] === "note")!.stdin;
+  assert.ok(!note.includes("fake clock"), "the repeated question is dropped");
+  assert.ok(note.includes("Which relay region answers fastest from Europe?"), "a new question stays");
+});
+
+test("a run whose earlier questions cannot be read still posts the note unchanged (DIG-791)", async () => {
+  process.env["FAKE_FIXTURE"] = fixture("note-with-questions.txt");
+  const questions = { ...nodeQuestions(fakeNode), recent: async () => Promise.reject(new Error("node down")) };
+  assert.equal((await nightly(opts("2026-10-29T03:21:00", { questions }))).status, "posted");
+  assert.ok(recorded().find((c) => c.args[0] === "note")!.stdin.includes("fake clock"));
 });
 
 test("a run that failed on every try moves nothing: the next run reads that work too", async () => {

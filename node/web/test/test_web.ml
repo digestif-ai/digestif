@@ -9139,6 +9139,23 @@ let note_reply_is_a_candidate_answer () =
         (Api.Inbox.answers_until (Api.ctx_of n) r
         = Some (Api.unix r.created_at +. Item.question_lapse)))
     qs;
+  (* DIG-791: the recent list is read-only and shows both questions with the reply to the note. *)
+  let recent = Api.Questions.recent (Api.ctx_of n) ~days:14 in
+  Alcotest.(check (list string))
+    "both asked in the window, open" [ "open"; "open" ]
+    (List.map (s "state") recent);
+  List.iter
+    (fun q ->
+      Alcotest.(check bool) "has asked_at" true (s "asked_at" q <> "");
+      Alcotest.(check (list string))
+        "the note's reply listed" [ reply ]
+        (List.map (s "hash") (list (member "note_replies" q)));
+      Alcotest.(check int) "never an answer" 0
+        (List.length (list (member "answers" q))))
+    recent;
+  Alcotest.(check int)
+    "the closer's list is unchanged" 2
+    (List.length (Api.Questions.open_answered (Api.ctx_of n)));
   (* It is a candidate only: a close cannot name it. *)
   let qid = (List.hd qs).id in
   Alcotest.(check bool)

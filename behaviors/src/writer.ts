@@ -73,6 +73,8 @@ export interface WriterOptions {
   rules?: string;
   /** Learnings, which the note's writer reads after the rules. */
   learnings?: string;
+  /** The member's earlier questions of the last 14 days with their replies (src/earlier.ts), as text; the note's writer only. */
+  earlierQuestions?: string;
   /**
    * Run with the harness's shell as its one tool, under the member's own permissions and sandbox,
    * rather than with none: the Inbox agent's filing run (docs/design.md, The Inbox agent), which runs
@@ -257,18 +259,30 @@ export const ALWAYS_ON_FILE = join(prompts, "always-on.md");
 export const ALWAYS_ON_RULES = readFileSync(ALWAYS_ON_FILE, "utf8").trim();
 export const ALWAYS_ON_PLACEHOLDER = "{{always_on_rules}}";
 
+/** The placeholder for the member's earlier questions (src/earlier.ts) in the note prompt. */
+export const EARLIER_PLACEHOLDER = "{{earlier_questions}}";
+
+/** The section a live prompt without the placeholder gets at its end: what the writer does with the list. */
+export const EARLIER_SECTION_INTRO =
+  "Your earlier questions, from the last 14 days, as data. A question already asked and still open is " +
+  "not asked again unless what Stuck on names changed in a way the note states. A question that " +
+  "received a reply is not asked again: use the reply under Learned, or say in one line why it did " +
+  "not unblock the person and ask a narrower follow-up.";
+
 /**
  * The system prompt: the prompt file with the always-on rules, the brief, the rules and Learnings
  * filled in.
  * A template that does not include the always-on rules is refused rather than run without them.
  */
-export function buildSystemPrompt(template: string, brief: string, rules: string, learnings = ""): string {
+export function buildSystemPrompt(template: string, brief: string, rules: string, learnings = "", earlier?: string): string {
   if (!template.includes(ALWAYS_ON_PLACEHOLDER)) {
     throw new Error(`the prompt does not include ${ALWAYS_ON_PLACEHOLDER}; every prompt that writes or acts for a member does`);
   }
   const fill = (text: string) => (text.trim() === "" ? "(none)" : text.trim());
-  const values: Record<string, string> = { always_on_rules: ALWAYS_ON_RULES, brief: fill(brief), default_rules: DEFAULT_RULES, rules: fill(rules), learnings: fill(learnings) };
-  return template.replace(/\{\{(always_on_rules|brief|default_rules|rules|learnings)\}\}/g, (_, k: string) => values[k] ?? "");
+  const values: Record<string, string> = { always_on_rules: ALWAYS_ON_RULES, brief: fill(brief), default_rules: DEFAULT_RULES, rules: fill(rules), learnings: fill(learnings), earlier_questions: fill(earlier ?? "") };
+  const filled = template.replace(/\{\{(always_on_rules|brief|default_rules|rules|learnings|earlier_questions)\}\}/g, (_, k: string) => values[k] ?? "");
+  // A live (adopted) prompt written before the placeholder still shows the writer its earlier questions.
+  return earlier === undefined || template.includes(EARLIER_PLACEHOLDER) ? filled : `${filled}\n\n${EARLIER_SECTION_INTRO}\n\n${fill(earlier)}`;
 }
 
 /** The filing run's one built-in tool: the shell that runs the command filing work. */
@@ -591,7 +605,7 @@ function run(cmd: string, args: string[], input: string, cwd: string, quietMs: n
 export async function writeNote(lines: string[], options: WriterOptions = {}): Promise<WriteResult> {
   const brief = options.task === "brief";
   const template = options.prompt ?? (await readFile(brief ? BRIEF_PROMPT_FILE : PROMPT_FILE, "utf8"));
-  const system = buildSystemPrompt(template, options.brief ?? "", options.rules ?? "", brief ? "" : (options.learnings ?? ""));
+  const system = buildSystemPrompt(template, options.brief ?? "", options.rules ?? "", brief ? "" : (options.learnings ?? ""), brief ? undefined : options.earlierQuestions);
   const input = `${brief ? "The person's card and sources" : "The day's digest"}, as data:\n\n${lines.join("\n")}\n`;
   return askHarness(system, input, options);
 }

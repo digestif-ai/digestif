@@ -17,6 +17,7 @@ import { readRecord, type PartialReading, type SourceCause, type SourceProgress 
 import type { Unjudged } from "./sessions.ts";
 import { authorKey, dateTimeWithOffset, repositoryKey, sourceKey, type End, type Start } from "./record.ts";
 import { modelPiiCheck, modelRulesCheck, runChecks, type ModelCheck } from "./checks.ts";
+import { dropRepeatedQuestions, earlierQuestionsText, EARLIER_QUESTION_DAYS, inWindow, type RecentQuestion } from "./earlier.ts";
 import { closeQuestions, type Ask, type OpenQuestion, type QuestionsAccess } from "./closer.ts";
 import type { DenyEntry } from "./deny.ts";
 import { chosen, type Source, type SourcesForm } from "./sources.ts";
@@ -312,6 +313,13 @@ export function nodeQuestions(bin: string): QuestionsAccess {
       const v: unknown = JSON.parse(r.stdout);
       if (!Array.isArray(v)) throw new Error("digestif question list did not answer a list");
       return v as OpenQuestion[];
+    },
+    async recent(days) {
+      const r = await runNode(bin, ["question", "list", "--recent", String(days)]);
+      if (r.code !== 0) throw new Error(`digestif question list --recent exited ${r.code}: ${r.stderr.trim().slice(0, 200)}`);
+      const v: unknown = JSON.parse(r.stdout);
+      if (!Array.isArray(v)) throw new Error("digestif question list --recent did not answer a list");
+      return v as RecentQuestion[];
     },
     async close(id, answer) {
       const r = await runNode(bin, ["question", "close", id, "--answer", answer]);
@@ -752,6 +760,26 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     if (closed.read > 0) await log(`question closer: read ${closed.read}, closed ${closed.closed}`);
   }
 
+  // 2b. The member's questions of the last 14 days with their replies, for the writer and for the
+  //     check that drops a repeat (DIG-791). Read after the closer, so the states are tonight's.
+  //     A node that cannot answer leaves the writer without them and never fails the note.
+  let earlier: RecentQuestion[] | undefined;
+  if (o.questions?.recent !== undefined && !o.dryRun) {
+    try {
+      earlier = inWindow(await o.questions.recent(EARLIER_QUESTION_DAYS), o.now.getTime());
+    } catch (e) {
+      await log(`the earlier questions could not be read: ${(e as Error).message}`);
+    }
+  }
+  const earlierQuestions = earlier === undefined ? undefined : earlierQuestionsText(earlier);
+  /** The agent's note without a question already asked in the window: code, not the prompt. */
+  const withoutRepeats = async (note: string): Promise<string> => {
+    if (earlier === undefined) return note;
+    const r = dropRepeatedQuestions(note, earlier);
+    if (r.dropped.length > 0) await log(`dropped ${r.dropped.length} question${r.dropped.length === 1 ? "" : "s"} already asked in the last ${EARLIER_QUESTION_DAYS} days`);
+    return r.note;
+  };
+
   // 3. Write.
   late = begin("write");
   if (late !== undefined) return fail(late);
@@ -775,7 +803,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     }
   };
   const prompts = promptsOf(await readPrompt(), o.writer?.prompt ?? (await releasePrompt()));
-  const w = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: prompts.current.text });
+  const w = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: prompts.current.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
+  if (w.status === "note") w.note = await withoutRepeats(w.note);
   if (w.status === "signed_out") {
     await log("the harness has no login");
     if (o.dryRun) return { status: "signed_out", date };
@@ -860,7 +889,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     if (begin("write") !== undefined) return undefined;
     let sw;
     try {
-      sw = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: s.text });
+      sw = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: s.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
+      if (sw.status === "note") sw.note = await withoutRepeats(sw.note);
     } catch (e) {
       await log(`the suggested prompt could not be run: ${(e as Error).message}`);
       return undefined;
