@@ -14,6 +14,15 @@ applications = new Listing<AppGroup> {
       new { key = "typescript"; target = "ui/src/generated" }
     }
   }
+  // The signing job's decision stream, idempotent's spec digestif-signers (owned by mbryzek/api):
+  // filtered to the act a decision comes to, the one enum the job branches on.
+  new {
+    names { "digestif-signers" }
+    generators = new Listing<Generator> {
+      new { key = "ocaml_models"; target = "node/generated" }
+    }
+    filter = new Filter { types { "digestif_signer_act" } }
+  }
   // The node's local API, spec/digestif-node.json: the models the web UI reads and writes.
   new {
     names { "digestif-node" }
