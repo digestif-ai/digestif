@@ -422,10 +422,14 @@ export async function withFilingLock<T>(stateDir: string, fn: () => Promise<T>):
     try {
       mkdirSync(lock);
       try {
-        writeFileSync(owner, mine);
+        // Exclusive: if the directory is another holder's live lock (a takeover put it back over
+        // this one), its owner file exists and must not be overwritten.
+        writeFileSync(owner, mine, { flag: "wx" });
       } catch (e) {
-        // Another waiter took the new, still unowned directory away: a lost race, so try again.
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        // Another waiter took the new, still unowned directory away, or replaced it with a live
+        // lock: a lost race either way, so try again.
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "EEXIST") continue;
         throw e;
       }
       break;
