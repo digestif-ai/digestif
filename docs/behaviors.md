@@ -157,11 +157,14 @@ A behavior writes nothing into the node's database and signs nothing. It hands i
   source's items arrive in the next note.
 - **The questions the agent closes** (docs/design.md, How a question closes): before the writer,
   `digestif question list` prints, as JSON, every open question the member asked that someone else
-  has answered and that they have not closed or reopened themselves, each with its answers. A model
-  with no tools reads each beside the record the note is written from, under
-  `behaviors/prompts/question-closer.md`, and answers `{"close": true, "answer": <n>}` or
-  `{"close": false}`; `digestif question close <item> --answer <hash>` closes it in the agent's
-  voice, naming that answer. The member's own close or reopen on the question's page stands over the
+  has answered, or whose note someone else has replied to, and that they have not closed or reopened
+  themselves, each with its `answers` and its `note_replies`, the replies to the note it came from,
+  each marked with that note (`reply_to`). A model with no tools reads each question with at least
+  one answer beside the record the note is written from, under
+  `behaviors/prompts/question-closer.md`, its note replies shown unnumbered as context, and answers
+  `{"close": true, "answer": <n>}` or `{"close": false}`; `digestif question close <item> --answer
+  <hash>` closes it in the agent's voice, naming that answer. A close names an item answer only,
+  never a note reply, so a question with only note replies is not read and stays open. The member's own close or reopen on the question's page stands over the
   agent's. Nothing the closer cannot do fails the note: the question stays open.
 - **The note's Questions part**: the note's fourth part, after Stuck on, holds at most two
   questions, one per line, each ending in a question mark. Both checks read it like every other

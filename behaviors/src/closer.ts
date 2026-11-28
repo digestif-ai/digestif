@@ -8,6 +8,10 @@
 // close`), which the person's own close on the question's page stands over. A model never closes
 // anything itself: it answers whether to close and which answer, by its number, and code closes.
 // An answer that cannot be read leaves the question open. Nothing here fails the note.
+//
+// A reply to the note the question came from (DIG-837, `note_replies`) is shown to the model as
+// context beside the answers, unnumbered: a close names an item answer only, as `digestif question
+// close` accepts nothing else, so a question whose only candidates are note replies is not read.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,6 +26,8 @@ export interface OpenQuestion {
   detail: string;
   asked_at: string;
   answers: { hash: string; author: { name: string }; text: string; created_at: string }[];
+  /** Replies to the note the question came from: context, never what a close names. */
+  note_replies?: { hash: string; author: { name: string }; text: string; created_at: string; reply_to: string }[];
 }
 
 /** The node's half: the questions to read, and the agent's close. */
@@ -54,11 +60,16 @@ export function readCloserAnswer(answer: string, count: number): CloserVerdict |
   return undefined;
 }
 
-/** The user message: the question, its answers numbered from 1, and the record, all as data. */
+/**
+ * The user message: the question, its answers numbered from 1, the replies to its note unnumbered,
+ * and the record, all as data.
+ */
 export function closerInput(q: OpenQuestion, record: string[]): string {
   const answers = q.answers.map((a, i) => `${i + 1}. ${a.author.name}: ${a.text}`).join("\n");
   const detail = q.detail.trim() === "" ? "" : `\n${q.detail.trim()}`;
-  return `The question, as data:\n\n${q.title}${detail}\n\nIts answers, as data:\n\n${answers}\n\nThe person's record since, as data:\n\n${record.join("\n")}\n`;
+  const replies = (q.note_replies ?? []).map((r) => `- ${r.author.name}: ${r.text}`).join("\n");
+  const noteReplies = replies === "" ? "" : `Replies to the note the question came from, as data (context only, never named):\n\n${replies}\n\n`;
+  return `The question, as data:\n\n${q.title}${detail}\n\nIts answers, as data:\n\n${answers}\n\n${noteReplies}The person's record since, as data:\n\n${record.join("\n")}\n`;
 }
 
 export interface CloserOptions {
@@ -90,7 +101,7 @@ export async function closeQuestions(record: string[], o: CloserOptions): Promis
   let read = 0;
   let closed = 0;
   for (const q of questions) {
-    if (q.answers.length === 0) continue;
+    if (q.answers.length === 0) continue; // only note replies: no answer a close could name
     const late = o.late?.();
     if (late !== undefined) {
       await o.log(`question closer: ${late}`);

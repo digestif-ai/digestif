@@ -58,6 +58,26 @@ test("the input carries the question, its answers numbered from 1 and the record
   assert.match(input, /The person's record since, as data:\n\ncommit: app abc: Inject a fake clock/);
 });
 
+const reply = (id: string, text: string) => ({ hash: `sha256:${id}-r`, author: { name: "Member 9" }, text, created_at: "2026-11-05T10:00:00Z", reply_to: "sha256:note" });
+
+test("replies to the question's note are shown unnumbered as context, after its answers", () => {
+  const q = { ...question("q1", ["Inject one at startup."]), note_replies: [reply("q1", "Try the clock in the test kit.")] };
+  const input = closerInput(q, ["commit: app abc: Use the test kit clock"]);
+  assert.match(input, /1\. Member 1: Inject one at startup\.\n\nReplies to the note the question came from, as data \(context only, never named\):\n\n- Member 9: Try the clock in the test kit\.\n\nThe person's record since/);
+  assert.doesNotMatch(closerInput(question("q1", ["A."]), []), /Replies to the note/, "no section without note replies");
+});
+
+test("a question with only note replies is not read, and a close never names a note reply", async () => {
+  const onlyReplies = { ...question("q1", []), note_replies: [reply("q1", "Use faketime.")] };
+  const both = { ...question("q2", ["Ask the relay team."]), note_replies: [reply("q2", "Use faketime.")] };
+  const n = node([onlyReplies, both]);
+  const ask = answering({ q2: { status: "note", note: '{"close": true, "answer": 2}' } });
+  const { log } = logs();
+  assert.deepEqual(await closeQuestions(["commit: app abc: Run the timer tests under faketime"], { questions: n, ask, log }), { read: 1, closed: 0 });
+  assert.equal(ask.seen.length, 1, "only the question with an item answer reaches the model");
+  assert.deepEqual(n.closed, [], "answer 2 would be the note reply, which carries no number");
+});
+
 test("a question the record shows unblocked closes naming its answer; the rest stay open", async () => {
   const n = node([question("q1", ["Inject one at startup.", "Use faketime."]), question("q2", ["Ask the relay team."]), question("q3", [])]);
   const ask: Ask = async (_system, input) =>
