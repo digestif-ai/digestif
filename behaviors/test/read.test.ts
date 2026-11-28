@@ -807,6 +807,8 @@ test("a notice's idea titles are read back from the lines workNotice wrote, or f
   assert.deepEqual(noticeTitles("Filed 2 of Ed's 3 ideas", detail), ["Back off retries", "Test the ceiling", "Cache the feed"]);
   assert.deepEqual(noticeTitles("Could not file Ed's idea: Back off retries", "Ed had it. It could not be filed: nope."), ["Back off retries"]);
   assert.deepEqual(noticeTitles("Something else", "nothing"), []);
+  assert.deepEqual(noticeTitles("Filed 1 of Ed's 2 ideas", ["Ed had them.", "- Filed Cache: the feed, as ISS-2.", "- Could not file Plan: the retry: it named no URL."].join("\n")), ["Cache: the feed", "Plan: the retry"], "a title may hold a colon");
+  assert.deepEqual(noticeTitles("Could not file Ed's idea: Cache: the feed", "Ed had it."), ["Cache: the feed"]);
 });
 
 test("an idea the run chose is filed by a second run with tools that never sees the message; the member gets a work notice and the author a credit", async () => {

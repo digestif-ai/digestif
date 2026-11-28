@@ -542,6 +542,9 @@ export async function runRead(options: ReadOptions): Promise<number> {
     // DIG-825: each press of Try again on a "Could not file" notice files the notice's failed ideas again
     // (retryFiling, under the same lock a read pass files under) and writes one reply back for the press.
     // A press that cannot be answered writes nothing: the node settles it failed when this run exits.
+    // The agent's arguments are read once for all of them, and each press that runs the harness counts
+    // as one agent run against the day's budget, as a draft run does.
+    const retryArgs = ctx.filingRetries.length > 0 ? await agentArgs() : undefined;
     for (const press of ctx.filingRetries) {
       try {
         const notice = (await get(`items/${encodeURIComponent(press.item)}`, {}, true)) as { title?: unknown; detail?: unknown } | null;
@@ -554,12 +557,26 @@ export async function runRead(options: ReadOptions): Promise<number> {
         const created = (m as { created_at?: unknown }).created_at;
         const note: BatchMessage = { ref: "m1", ...noteMessage(press.hash, author, m.voice ?? "agent", isStr(created) ? created : "", m.text) };
         const titles = noticeTitles(isStr(notice.title) ? notice.title : "", isStr(notice.detail) ? notice.detail : "");
-        const { text } = await retryFiling(note, titles, await agentArgs());
+        state.counters["agent_runs"] = (state.counters["agent_runs"] ?? 0) + 1;
+        saveState(stateDir, state);
+        const { text } = await retryFiling(note, titles, retryArgs!);
         if (text.trim() === "") {
           log(`${press.item}: the retry came to no reply`);
           continue;
         }
-        await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
+        try {
+          await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
+        } catch (e) {
+          if (e instanceof DeadlinePassed) throw e;
+          // The idea may be filed already: try the write once more, and keep the reply in the log if it fails again.
+          try {
+            await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
+          } catch (e2) {
+            if (e2 instanceof DeadlinePassed) throw e2;
+            log(`${press.item}: the retry's reply could not be recorded (${(e2 as Error).message}); it read: ${text.replace(/\n/g, " | ")}`);
+            continue;
+          }
+        }
         log(`${press.item}: retried the filing, one reply`);
       } catch (e) {
         if (e instanceof DeadlinePassed) throw e;

@@ -9465,8 +9465,43 @@ let inbox_retry_filing () =
         ~at:"2000-01-01T00:00:00Z" ~reply:None
   | [] -> Alcotest.fail "the press is kept");
   Alcotest.(check string)
+    "a press handed to a run that never answered reads as failed" "failed"
+    (s "status" (member "retry" (page id)));
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
+  (* A press never handed to any run (none started) and left past the deadline reads as failed too. *)
+  ignore (press ());
+  (match List.rev (Store.Retries.of_item n.log id) with
+  | (p : Store.Retries.press) :: _ ->
+      Alcotest.(check string) "it was asked" "asked" p.p_status;
+      Store.Retries.set n.log p.p_id ~status:"asked"
+        ~at:"2000-01-01T00:00:00Z" ~reply:None
+  | [] -> Alcotest.fail "the press is kept");
+  Alcotest.(check string)
     "an ask left asked reads as failed" "failed"
     (s "status" (member "retry" (page id)));
+  Store.Retries.set n.log
+    (match List.rev (Store.Retries.of_item n.log id) with
+    | (p : Store.Retries.press) :: _ -> p.p_id
+    | [] -> 0)
+    ~status:"failed" ~at:(Time_fmt.now ()) ~reply:(Some "left");
+  (* A retry racing an ordinary read run, in the order the node does it: the run is spawned (it
+     hands what is asked, read_circle true), a press comes while it runs, the run is reaped (it
+     settles what it was handed). The press stays asked, is not failed, and goes to the next run. *)
+  ignore (press ());
+  let before = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
+  Alcotest.(check int) "a press made before the spawn goes to that run" 1 (List.length before);
+  ignore (press ());
+  Alcotest.(check bool) "the press made while it runs waits" true (Store.Retries.waiting n.log);
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"No reply to it was recorded.";
+  let waiting = List.filter (fun (p : Store.Retries.press) -> p.p_status = "asked") (Store.Retries.of_item n.log id) in
+  Alcotest.(check int) "reaping the run leaves it asked" 1 (List.length waiting);
+  Alcotest.(check string) "and the page says asked" "asked" (s "status" (member "retry" (page id)));
+  Alcotest.(check bool) "so the next pass wants a read run" true (Store.Retries.waiting n.log);
+  let next = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
+  Alcotest.(check (list int)) "and the next run is handed it"
+    (List.map (fun (p : Store.Retries.press) -> p.p_id) waiting)
+    (List.map (fun (p : Store.Retries.press) -> p.p_id) next);
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
   (* Only a node's own Could not file notice takes one. *)
   Alcotest.(check int)
     "not a notice that filed" 422

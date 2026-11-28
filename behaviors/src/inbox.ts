@@ -994,11 +994,12 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
  */
 export function noticeTitles(title: string, detail: string): string[] {
   const listed = detail.split("\n").flatMap((l) => {
-    const x = /^- (?:Filed|Already filed|Could not file) (.+?)(?:, as \S+|: .*)\.$/.exec(l);
+    // A linked line ends in ", as <link>."; a failed one is "<title>: <reason>." with the title's own colons kept up to the last ": ".
+    const x = /^- (?:Filed|Already filed) (.+), as \S+\.$/.exec(l) ?? /^- Could not file (.+): [^\n]*\.$/.exec(l);
     return x === null ? [] : [x[1]!];
   });
   if (listed.length > 0) return listed;
-  const one = /^(?:Filed|Already filed|Could not file) .*?'s idea: (.+)$/.exec(title);
+  const one = /^(?:Filed|Already filed|Could not file) .+?'s idea: (.+)$/.exec(title);
   return one === null ? [] : [one[1]!];
 }
 

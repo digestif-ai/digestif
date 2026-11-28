@@ -873,7 +873,7 @@ let reap ?(now = Unix.gettimeofday ()) t =
       if r.hook = Read then
         Store.Retries.settle t.node.log ~at:(Time_fmt.of_unix now)
           ~why:
-            (if succeeded Read status then "Your agent wrote no reply."
+            (if succeeded Read status then "No reply to it was recorded."
              else "The run that retries it failed.");
       if r.hook = Read then settle_read ~now t.node.log r status;
       if r.hook = Read && status = read_left_more then
