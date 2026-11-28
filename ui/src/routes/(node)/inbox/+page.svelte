@@ -56,22 +56,23 @@
 
   // The Filters menu is a <details>. Its links navigate client side and keep this page mounted, so it is
   // closed by hand: after any navigation (a pick), on a press outside it, and on Escape, which puts focus
-  // back on the Filters button (DIG-827).
-  let menuOpen = $state(false);
+  // back on the Filters button (DIG-827). The handlers read and write the element's own open: a state bound
+  // to it lags the click that opens it until the toggle event, which the browser queues, so an Escape
+  // pressed before that event would find the menu closed and leave it open.
   let menu: HTMLDetailsElement | undefined = $state();
   let button: HTMLElement | undefined = $state();
 
   afterNavigate(() => {
-    menuOpen = false;
+    if (menu !== undefined) menu.open = false;
   });
 
   function outside(event: PointerEvent): void {
-    if (menuOpen && menu !== undefined && event.target instanceof Node && !menu.contains(event.target)) menuOpen = false;
+    if (menu?.open === true && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
   }
 
   function escape(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !menuOpen) return;
-    menuOpen = false;
+    if (event.key !== 'Escape' || menu?.open !== true) return;
+    menu.open = false;
     button?.focus();
   }
 </script>
@@ -90,7 +91,7 @@
 {/snippet}
 
 <div class="mb-3 flex items-center justify-between gap-3">
-  <details class="relative" bind:this={menu} bind:open={menuOpen}>
+  <details class="relative" bind:this={menu}>
     <summary
       bind:this={button}
       class="inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-stone-300 bg-white px-3 text-sm dark:border-stone-700 dark:bg-stone-900"
