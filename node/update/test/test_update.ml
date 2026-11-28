@@ -7095,18 +7095,22 @@ let test_signing_job_parses () =
   match
     Signing_job.answer_of_string
       (decisions_body ~seen:"abc"
-         [ decision_json (); decision_json ~id:"dec-2" ~act:"later" () ])
+         [
+           decision_json ();
+           decision_json ~id:"dec-2" ~act:"later" ();
+           decision_json ~id:"dec-3" ~act:"drop" ();
+         ])
   with
   | Error e -> Alcotest.fail e
   | Ok a ->
       Alcotest.(check string) "seen" "abc" a.seen;
-      Alcotest.(check int) "two decisions" 2 (List.length a.decisions);
+      Alcotest.(check int) "three decisions" 3 (List.length a.decisions);
       let acts =
         List.map (fun (d : Signing_job.decision) -> d.act) a.decisions
       in
       Alcotest.(check bool)
         "an act this binary does not know is wait, never sign" true
-        (acts = [ Signing_job.Sign; Signing_job.Wait ]);
+        (acts = [ Signing_job.Sign; Signing_job.Wait; Signing_job.Drop ]);
       Alcotest.(check bool)
         "an answer without seen is refused" true
         (Result.is_error (Signing_job.answer_of_string "{\"decisions\":[]}"))
