@@ -483,6 +483,17 @@ test.describe('after first run', () => {
     await expect(page.getByRole('navigation', { name: 'Sections' })).not.toContainText('Dinners');
   });
 
+  test("a status note's message page shows its words, never 'Sealed to someone else.'", async ({ page }) => {
+    const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v0/feed' && r.ok());
+    await page.goto('/feed');
+    const feed = (await (await response).json()) as { hash: string; status_note?: string }[];
+    const note = feed.find((i) => i.status_note === 'could_not_run');
+    expect(note).toBeDefined();
+    await page.goto('/feed/' + (note?.hash ?? ''));
+    await expect(page.getByTestId('status-note')).toHaveText("No note from Cy today; Otis couldn't run.");
+    await expect(page.getByText('Sealed to someone else.')).toHaveCount(0);
+  });
+
   test('Settings is one page, its sections in order, each with Change but the always-on rule', async ({ page }) => {
     await page.goto('/feed');
     const nav = page.getByRole('navigation', { name: 'Sections' });

@@ -874,6 +874,20 @@ let stages_and_clock () =
     "the Feed's line has the node's fixed words (ISS-53999)"
     "No note from Ada today; it's waiting for Ada's approval."
     (s "status_note_words" item);
+  (* The message page reads the same words: a status note has no text and is never sealed. DIG-533 *)
+  let msg = snd (call n c ("messages/" ^ enc hash)) in
+  Alcotest.(check string)
+    "the message carries the status note" "waiting_for_approval"
+    (s "status_note" msg);
+  Alcotest.(check string)
+    "and its fixed words"
+    "No note from Ada today; it's waiting for Ada's approval."
+    (s "status_note_words" msg);
+  Alcotest.(check bool) "and no text" true (member "text" msg = `Null);
+  Alcotest.(check string)
+    "its preview is the words, never Sealed"
+    "No note from Ada today; it's waiting for Ada's approval."
+    (s "preview" item);
   let me =
     List.find
       (fun m -> member "is_self" m = `Bool true)

@@ -1079,7 +1079,19 @@
           "name": "text",
           "type": "string",
           "required": false,
-          "description": "Absent when retracted or sealed to someone else."
+          "description": "Absent when retracted, refused, a status note (its words are status_note_words), or a summary whose body has not arrived."
+        },
+        {
+          "name": "status_note",
+          "type": "status_note",
+          "required": false,
+          "description": "A status note, shown as one muted line in place of text."
+        },
+        {
+          "name": "status_note_words",
+          "type": "string",
+          "required": false,
+          "description": "A status note's fixed words, rendered by the node from its status and the author's card. Present with status_note."
         },
         {
           "name": "reply_to",

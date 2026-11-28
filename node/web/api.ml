@@ -203,14 +203,43 @@ let of_outbound c (o : Store.outbound) =
     held_reason = o.held_reason;
   }
 
-let preview m =
+(* A summary's status note and its fixed words, by hash: a status note carries no text, so
+   everything that shows a summary (the feed, its preview, the message page) reads its words here.
+   Summaries are never sealed (protocol.md, Encryption). DIG-533 *)
+let status_note c hash =
+  match Log.find (log c) hash with
+  | Some r when r.signed.envelope.kind = "summary" ->
+      Option.map
+        (fun s ->
+          let e = r.signed.envelope in
+          let identity =
+            Option.value (identity_of c e.author) ~default:e.author
+          in
+          (s, status_note_words c identity s))
+        (Content.status_of r.signed.body)
+  | _ -> None
+
+let status_note_fields c hash : (string * Yojson.Safe.t) list =
+  match status_note c hash with
+  | Some (s, words) -> ("status_note", str s) :: opt "status_note_words" words
+  | None -> []
+
+(* A message with no text: retracted, refused, a status note, a summary whose body has not
+   arrived; sealed only for a kind that is. *)
+let preview c m =
   match m.text with
   | Some t -> Note_preview.of_text t
   | None -> (
       match m.status with
       | "refused" -> "Refused before signing"
       | "retracted" -> "Retracted"
-      | _ -> "Sealed")
+      | _ -> (
+          match status_note c m.hash with
+          | Some (_, Some w) -> w
+          | Some (s, None) -> s
+          | None when List.mem m.kind Content.feed_kinds ->
+              "The body has not arrived yet"
+          | None -> "Sealed"))
 
 (* What the member's Inbox agent did with a message (ISS-52611): Reviewed and its review line. *)
 let review_fields c hash =
@@ -227,7 +256,7 @@ let item_json c m : Yojson.Safe.t =
        ("author", member_ref c m.author);
        ("created_at", str m.created_at);
        ("status", str m.status);
-       ("preview", str (preview m));
+       ("preview", str (preview c m));
      ]
     @ opt "reply_to" m.reply_to @ review_fields c m.hash)
 
@@ -349,6 +378,7 @@ let message_json ?note_id c m : Yojson.Safe.t =
     @ opt "text" m.text @ opt "reply_to" m.reply_to
     @ opt "refused_rule" m.refused_rule
     @ opt "held_reason" m.held_reason
+    @ status_note_fields c m.hash
     @ opt "note_id" note_id @ review_fields c m.hash
     @ (if reply_note c m.hash = None then []
        else ("can_draft_reply", `Bool true) :: reply_fields c m.hash)
@@ -2560,18 +2590,7 @@ module Stages = struct
   (* feed_item, by hash: status_note and its words. A status note is one muted line under the
      author's agent. *)
   let feed_fields c hash : (string * Yojson.Safe.t) list =
-    match Log.find (log c) hash with
-    | Some r when r.signed.envelope.kind = "summary" -> (
-        match Content.status_of r.signed.body with
-        | None -> []
-        | Some s ->
-            let e = r.signed.envelope in
-            let identity =
-              Option.value (identity_of c e.author) ~default:e.author
-            in
-            [ ("status_note", str s) ]
-            @ opt "status_note_words" (status_note_words c identity s))
-    | _ -> []
+    status_note_fields c hash
 
   (* Invites not yet used: a guest no join has spent, whose invite has not expired. Each is an
      Invited row of Members, its expiry in the last-note cell, until the join makes it Onboarding. *)

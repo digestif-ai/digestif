@@ -109,8 +109,16 @@ function statusNoteWords(s: StatusNote, who: { name: string; agent_name: string 
   return STATUS_NOTE[s](who.name.split(' ')[0] ?? who.name, who.agent_name);
 }
 
+// The node's preview of a message with no text (node/web/api.ml, preview): summaries are never sealed. DIG-533
+function emptyPreview(m: MockMessage): string {
+  if (m.status === MessageStatus.Refused) return 'Refused before signing';
+  if (m.status === MessageStatus.Retracted) return 'Retracted';
+  if (m.status_note !== undefined) return statusNoteWords(m.status_note, m.author);
+  return m.kind === 'summary' ? 'The body has not arrived yet' : 'Sealed';
+}
+
 function item(m: MockMessage): FeedItem {
-  const preview = m.text === undefined ? (m.status === 'refused' ? 'Refused before signing' : 'Sealed') : previewLine(m.text);
+  const preview = m.text === undefined ? emptyPreview(m) : previewLine(m.text);
   return {
     hash: m.hash,
     kind: m.kind,
@@ -347,7 +355,12 @@ export class MockNode {
   private detail(m: Message): Message {
     const replies = this.store.messages.filter((r) => r.reply_to === m.hash).map(item);
     const draftable = this.replyNote(m.hash) !== undefined;
-    return { ...m, replies, ...(draftable ? { can_draft_reply: true, ...this.replyFields(m.hash) } : {}) };
+    return {
+      ...m,
+      replies,
+      ...(m.status_note === undefined ? {} : { status_note_words: statusNoteWords(m.status_note, m.author) }),
+      ...(draftable ? { can_draft_reply: true, ...this.replyFields(m.hash) } : {})
+    };
   }
 
   private member(m: Member): Member {
