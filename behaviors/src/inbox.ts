@@ -988,6 +988,20 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
   return { subject: "work", title, detail, about: m.hash, ...quoted, circle: false, members: [] };
 }
 
+/**
+ * The titles of the ideas a work notice lists, in its order (DIG-825): workNotice's lines read back,
+ * or, for a notice of one idea, the tail of its title. None when the notice names none.
+ */
+export function noticeTitles(title: string, detail: string): string[] {
+  const listed = detail.split("\n").flatMap((l) => {
+    const x = /^- (?:Filed|Already filed|Could not file) (.+?)(?:, as \S+|: .*)\.$/.exec(l);
+    return x === null ? [] : [x[1]!];
+  });
+  if (listed.length > 0) return listed;
+  const one = /^(?:Filed|Already filed|Could not file) .*?'s idea: (.+)$/.exec(title);
+  return one === null ? [] : [one[1]!];
+}
+
 /** One filing's outcome as each place shows it: the work notice's title, detail and link, the review line's part, the log's line. */
 export function filingOutcome(f: Filing, m: BatchMessage, r: FiledOutcome): { title: string; detail: string; link?: string; review: string; log: string } {
   const idea = `${m.author_name}'s idea: ${f.title}`;

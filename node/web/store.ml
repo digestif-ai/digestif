@@ -4211,6 +4211,97 @@ CREATE TABLE IF NOT EXISTS ui_reply_drafts (
     List.iter (fun h -> fail_draft log h ~at ~why) (hashes_with log "drafting")
 end
 
+(* DIG-825: the presses of Try again on a "Could not file" notice, one row each, so one reply is
+   kept for each press. [asked] waits for the next read run, [handed] was given to one, [answered]
+   has the run's reply and [failed] says why none came. The reply is kept on this machine; it is
+   never signed, sent or an answer of the item. *)
+module Retries = struct
+  type press = {
+    p_id : int;
+    p_item : string;
+    p_status : string;
+    p_at : string;
+    p_reply : string option;
+  }
+
+  let schema =
+    {|
+CREATE TABLE IF NOT EXISTS ui_filing_retries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item TEXT NOT NULL,
+  status TEXT NOT NULL,
+  at TEXT NOT NULL,
+  reply TEXT
+);
+CREATE INDEX IF NOT EXISTS ui_filing_retries_item ON ui_filing_retries (item);
+|}
+
+  let init (log : Log.t) = Log.check log.db (Sqlite3.exec log.db schema)
+
+  (* One press: a new row, asked. Each press is its own row, so a second press adds a second reply. *)
+  let press (log : Log.t) item ~at =
+    Log.exec log
+      "INSERT INTO ui_filing_retries (item, status, at, reply) VALUES (?, \
+       'asked', ?, NULL)"
+      [ Log.s item; Log.s at ]
+
+  let of_row = function
+    | [| id; item; status; at; reply |] ->
+        Some
+          {
+            p_id = Log.int id;
+            p_item = Log.text item;
+            p_status = Log.text status;
+            p_at = Log.text at;
+            p_reply = Log.text_opt reply;
+          }
+    | _ -> None
+
+  (* The presses on the item [item], oldest first. *)
+  let of_item (log : Log.t) item =
+    List.filter_map of_row
+      (Log.rows log
+         "SELECT id, item, status, at, reply FROM ui_filing_retries WHERE item \
+          = ? ORDER BY id"
+         [ Log.s item ])
+
+  let with_status (log : Log.t) status =
+    List.filter_map of_row
+      (Log.rows log
+         "SELECT id, item, status, at, reply FROM ui_filing_retries WHERE \
+          status = ? ORDER BY id"
+         [ Log.s status ])
+
+  (* Whether a press waits for a read run to be handed it. *)
+  let waiting (log : Log.t) = with_status log "asked" <> []
+
+  let set (log : Log.t) id ~status ~at ~reply =
+    Log.exec log
+      "UPDATE ui_filing_retries SET status = ?, at = ?, reply = ? WHERE id = ?"
+      [ Log.s status; Log.s at; Log.opt reply; Log.i id ]
+
+  (* The presses a read run is handed: every asked one, now handed. *)
+  let hand (log : Log.t) ~at =
+    let ps = with_status log "asked" in
+    List.iter (fun p -> set log p.p_id ~status:"handed" ~at ~reply:None) ps;
+    ps
+
+  (* The reply a run wrote for a press it was handed. A press that was not handed, or has its reply
+     already, is left as it is: false. *)
+  let answer (log : Log.t) id ~at ~reply =
+    match List.find_opt (fun p -> p.p_id = id) (with_status log "handed") with
+    | Some _ ->
+        set log id ~status:"answered" ~at ~reply:(Some reply);
+        true
+    | None -> false
+
+  (* A read run that ended: every press it was handed and did not answer failed, with [why]. *)
+  let settle (log : Log.t) ~at ~why =
+    List.iter
+      (fun p -> set log p.p_id ~status:"failed" ~at ~reply:(Some why))
+      (with_status log "handed")
+end
+
 (* ISS-86960: global search over full bodies. An FTS5 index a kind holds the text of every feed
    message (ui_search_feed: a summary envelope's text), every Inbox item (ui_search_inbox: its title
    and detail) and every version of the member's notes (ui_search_notes), one document a row, each
@@ -4479,4 +4570,5 @@ let init (log : Log.t) =
   Approvals.init log;
   Reviews.init log;
   Reviews.init_drafts log;
+  Retries.init log;
   Search.init log

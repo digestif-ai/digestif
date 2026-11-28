@@ -3309,7 +3309,8 @@ let run =
                  || now -. !last >= float_of_int interval
                  || Atomic.get sync_wanted
                  || B.nightly_run_wanted behaviors
-                 || Digestif_web.Store.Reviews.drafts_waiting bnode.log
+                 || (Digestif_web.Store.Reviews.drafts_waiting bnode.log
+                    || Digestif_web.Store.Retries.waiting bnode.log)
                     && not (B.is_running behaviors B.Read))
             then begin
               last := now;
