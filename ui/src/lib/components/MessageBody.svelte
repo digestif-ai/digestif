@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Message } from '#generated/ai-digestif-digestif-node.ts';
+  import { MessageStatus, type Message } from '#generated/ai-digestif-digestif-node.ts';
   import { messageStatus, relativeTime, shortKey } from '../format.ts';
   import { href } from '../href.ts';
   import Marked from './Marked.svelte';
@@ -11,6 +11,15 @@
   }
 
   let { message: m }: Props = $props();
+
+  // A message with no text. Summaries are never sealed (docs/protocol.md, Encryption), so a
+  // summary with no text and no status note is one whose body has not arrived. DIG-533
+  function emptyBody(msg: Message): string {
+    if (msg.status === MessageStatus.Retracted) return 'Retracted. The body was dropped.';
+    if (msg.status === MessageStatus.Refused) return 'Nothing was signed.';
+    if (msg.kind === 'summary') return 'The body has not arrived yet.';
+    return 'Sealed to someone else.';
+  }
 </script>
 
 <article class="dg-card p-4">
@@ -40,14 +49,10 @@
   </dl>
   {#if m.text !== undefined}
     <p class="whitespace-pre-wrap {m.voice === 'person' ? '' : 'dg-agent'}" data-testid="message-text"><Marked text={m.text} /></p>
+  {:else if m.status_note_words}
+    <p class="dg-muted text-sm" data-testid="status-note">{m.status_note_words}</p>
   {:else}
-    <p class="dg-muted text-sm">
-      {m.status === 'retracted'
-        ? 'Retracted. The body was dropped.'
-        : m.status === 'refused'
-          ? 'Nothing was signed.'
-          : 'Sealed to someone else.'}
-    </p>
+    <p class="dg-muted text-sm">{emptyBody(m)}</p>
   {/if}
   <ReviewLine reviewedAt={m.reviewed_at} review={m.review} class="mt-3" />
 </article>

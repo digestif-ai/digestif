@@ -836,20 +836,6 @@ export interface ItemAnswerForm {
 }
 
 /**
- * One reply to the note a question came from: a candidate answer to the question, not one of its answers.
- */
-export interface ItemNoteReply {
-  /** The reply's envelope hash. */
-  hash: string;
-  author: MemberRef;
-  voice: Voice;
-  text: string;
-  created_at: ISODateTimeString;
-  /** The envelope hash of the note it replies to. */
-  reply_to: string;
-}
-
-/**
  * One close or reopen by the item's author or their agent.
  */
 export interface ItemClose {
@@ -898,6 +884,20 @@ export interface ItemForm {
   send: boolean;
   /** What a reply answers: the about of the item replied to, or that item's envelope hash when it has none. Items that share it are one thread. */
   about?: string;
+}
+
+/**
+ * One reply to the note a question came from: a candidate answer to the question, not one of its answers.
+ */
+export interface ItemNoteReply {
+  /** The reply's envelope hash. */
+  hash: string;
+  author: MemberRef;
+  voice: Voice;
+  text: string;
+  created_at: ISODateTimeString;
+  /** The envelope hash of the note it replies to. */
+  reply_to: string;
 }
 
 export interface ItemOption {
@@ -1123,8 +1123,12 @@ export interface Message {
   author: MemberRef;
   created_at: ISODateTimeString;
   status: MessageStatus;
-  /** Absent when retracted or sealed to someone else. */
+  /** Absent when retracted, refused, a status note (its words are status_note_words), or a summary whose body has not arrived. */
   text?: string;
+  /** A status note, shown as one muted line in place of text. */
+  status_note?: StatusNote;
+  /** A status note's fixed words, rendered by the node from its status and the author's card. Present with status_note. */
+  status_note_words?: string;
   /** Hash of the message this answers. */
   reply_to?: string;
   /** The deny rule that tripped, never the text that tripped it. */
