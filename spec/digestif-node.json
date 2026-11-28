@@ -2950,6 +2950,122 @@
         }
       ]
     },
+    "question_summary": {
+      "description": "One question the member can read: every field of item_summary, and its answers summarised. The answers counted are those GET /items/:id lists.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "The node's id for the item: a draft has one before it has an envelope."
+        },
+        {
+          "name": "kind",
+          "type": "item_kind"
+        },
+        {
+          "name": "subject",
+          "type": "item_subject",
+          "required": false
+        },
+        {
+          "name": "voice",
+          "type": "voice"
+        },
+        {
+          "name": "author",
+          "type": "member_ref"
+        },
+        {
+          "name": "to",
+          "type": "item_to"
+        },
+        {
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "type": "item_status"
+        },
+        {
+          "name": "closed",
+          "type": "boolean"
+        },
+        {
+          "name": "deadline_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "A choice's deadline, when its default takes effect."
+        },
+        {
+          "name": "created_at",
+          "type": "date-time-iso8601"
+        },
+        {
+          "name": "about",
+          "type": "string",
+          "required": false,
+          "description": "The hash of the message it came from, as on item."
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "required": false,
+          "description": "Where a work notice's idea was filed, or was already filed: a URL, an owner/repo#n or a tracker key."
+        },
+        {
+          "name": "done",
+          "type": "item_done",
+          "required": false,
+          "description": "Why it is settled for the member."
+        },
+        {
+          "name": "archived_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "When it was archived out of the member's Inbox, by the member or by the node (archived_why)."
+        },
+        {
+          "name": "archived_why",
+          "type": "item_archived_why",
+          "required": false,
+          "description": "Why the node archived it by itself (DIG-507). Absent when the member archived it, and whenever archived_at is."
+        },
+        {
+          "name": "waiting",
+          "type": "item_waiting",
+          "required": false
+        },
+        {
+          "name": "reviewed_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "When the member's agent's reading run read it. Absent on the member's own question and one no run has read."
+        },
+        {
+          "name": "answer_count",
+          "type": "integer",
+          "description": "How many answers GET /items/:id lists for it: those that count, late ones and ones not signed in the Z form included."
+        },
+        {
+          "name": "answerers",
+          "type": "[member_ref]",
+          "description": "Who answered, each once, in the order of their first answer."
+        },
+        {
+          "name": "last_answer_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "When the newest answer was signed. Absent when there is none."
+        },
+        {
+          "name": "unblocked_by",
+          "type": "member_ref",
+          "required": false,
+          "description": "The author of the answer the standing close names. Absent when no close stands or it names none."
+        }
+      ]
+    },
     "invite_email": {
       "description": "An invite email to send from the member's own address (docs/protocol.md, Approvals): its To, its subject, its text and the mailto: link that opens it in the member's mail app.",
       "fields": [
@@ -5651,6 +5767,40 @@
             "422": {
               "type": "[node_error]",
               "description": "Not the member's item, a draft, or an answer that is not one of the question's."
+            }
+          }
+        }
+      ]
+    },
+    "question": {
+      "path": "/api/v0/questions",
+      "operations": [
+        {
+          "method": "GET",
+          "description": "Every question the member can read, newest first, one page at a time, each with its answers summarised: the questions they wrote, those to the circle and those that name them, archived ones and the member's own included. It writes nothing. A question is closed when its close or the clock has closed it; the answers counted are the ones GET /items/:id lists.",
+          "parameters": [
+            {
+              "name": "limit",
+              "type": "integer",
+              "required": true,
+              "default": 25,
+              "minimum": 1,
+              "maximum": 200
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": false,
+              "description": "The id of the last question on the page before; the page starts after it. An id the node does not hold answers 422."
+            }
+          ],
+          "responses": {
+            "200": {
+              "type": "[question_summary]"
+            },
+            "422": {
+              "type": "[node_error]",
+              "description": "A limit out of range, or a cursor the node does not hold."
             }
           }
         }

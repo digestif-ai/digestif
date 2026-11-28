@@ -3776,6 +3776,38 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       @ [ Log.i limit ])
     |> List.filter_map row_of
 
+  (* DIG-795: the SQL of [questions]; [paged] adds the keyset condition, whose two parameters are the
+     cursor row's created_at and id. Parameters, after [now]: the member twice, the cursor's two when
+     [paged], the limit. The order is the ui_items_created index's, read backwards, so no sort step
+     is needed (tested by EXPLAIN QUERY PLAN in test_web.ml). *)
+  let questions_query ~paged =
+    shown ^ "SELECT " ^ columns
+    ^ ", status FROM r WHERE kind = 'question' AND sent_at IS NOT NULL AND \
+       local = 0 AND voice IS NOT 'node' AND (author = ? OR to_circle = 1 OR \
+       EXISTS (SELECT 1 FROM json_each(to_members) m WHERE m.value = ?))"
+    ^ (if paged then " AND (created_at, id) < (?, ?)" else "")
+    ^ " ORDER BY created_at DESC, id DESC LIMIT ?"
+
+  (* DIG-795: one page of every question the member [me] can read, newest first by its own
+     created_at and then id, starting after the cursor row [after] (its created_at and id) when it
+     is given. A question is a row of kind question that was sent, is not local and not the node's
+     own, and that [me] wrote, that is to the circle or that names [me]; archived questions and the
+     member's own ones the Inbox hides are in. [closed] is the [shut] of [shown], so the clock
+     closes it too. Retracted items are out, as everywhere. It reads only; the answers are
+     Api.Inbox.answers. *)
+  let questions (log : Log.t) ~now ~me ?after ~limit () =
+    let cursor =
+      match after with
+      | None -> []
+      | Some (created_at, id) -> [ Log.s created_at; Log.s id ]
+    in
+    Log.rows log
+      (questions_query ~paged:(after <> None))
+      ((Sqlite3.Data.FLOAT now :: [ Log.s me; Log.s me ])
+      @ cursor
+      @ [ Log.i limit ])
+    |> List.filter_map row_of
+
   (* The threads in the Inbox of the member [me] holding a Draft or New item, the archived left
      out: the count beside Inbox, one for each bold row. A thread is the Inbox list's
      (ui/src/lib/threads.ts, itemThreadKey): every item about one message, else the item alone.
