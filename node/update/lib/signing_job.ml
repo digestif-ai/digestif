@@ -17,7 +17,11 @@ let ( let* ) = Result.bind
 (* One decision, as the stream answers it (spec digestif-signers, digestif_signer_decision). *)
 
 type line = Node | Relay
-type act = Sign | Drop | Wait
+
+module Act = Ai_digestif_digestif_signers.Digestif_signer_act
+
+(* What the job does with a decision now: the spec's digestif_signer_act. *)
+type act = Act.t = Sign | Drop | Wait | Undefined of string
 
 type decision = {
   id : string;
@@ -57,10 +61,9 @@ let decision_of_json json =
   let* call = need "call" in
   (* An act this binary does not know is never sign. *)
   let act =
-    match str "act" json with
-    | Some "sign" -> Sign
-    | Some "drop" -> Drop
-    | _ -> Wait
+    match Option.map Act.of_string (str "act" json) with
+    | Some (Ok act) -> act
+    | Some (Error _) | None -> Wait
   in
   let reasons =
     match Release.field "reasons" json with
@@ -384,7 +387,8 @@ let describe d =
     (match d.act with
     | Sign -> "sign"
     | Drop -> "drop, never signed"
-    | Wait -> "wait, for Mike's answer")
+    | Wait -> "wait, for Mike's answer"
+    | Undefined act -> act)
     d.call
     (match d.reasons with [] -> "" | l -> " (" ^ String.concat "; " l ^ ")")
 
