@@ -155,11 +155,11 @@ test("the writer is shown the earlier questions with their replies, and a questi
   assert.ok(note.includes("Which relay region answers fastest from Europe?"), "a new question stays");
 });
 
-test("a run whose earlier questions cannot be read still posts the note unchanged (DIG-791)", async () => {
+test("a run whose earlier questions cannot be read hands over no note (DIG-791)", async () => {
   process.env["FAKE_FIXTURE"] = fixture("note-with-questions.txt");
   const questions = { ...nodeQuestions(fakeNode), recent: async () => Promise.reject(new Error("node down")) };
-  assert.equal((await nightly(opts("2026-10-29T03:21:00", { questions }))).status, "posted");
-  assert.ok(recorded().find((c) => c.args[0] === "note")!.stdin.includes("fake clock"));
+  assert.notEqual((await nightly(opts("2026-10-29T03:21:00", { questions }))).status, "posted");
+  assert.equal(recorded().filter((c) => c.args[0] === "note").length, 0, "no note carries the repeated question");
 });
 
 test("a run that failed on every try moves nothing: the next run reads that work too", async () => {

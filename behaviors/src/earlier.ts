@@ -71,12 +71,21 @@ export function dropRepeatedQuestions(note: string, recent: RecentQuestion[]): {
   if (part === undefined || asked.size === 0) return { note, dropped: [] };
   const body = note.slice(part.bodyStart, part.end);
   const dropped: string[] = [];
-  const kept = body.split("\n").filter((line) => {
-    const text = line.replace(LIST_MARK, "").trim();
-    if (text === "" || !asked.has(normaliseQuestion(text))) return true;
-    dropped.push(text);
-    return false;
-  });
+  // Each line is cut into the questions it holds (each ends at a question mark), so two questions on
+  // one line are judged one by one; a line that held repeats keeps only what is new.
+  const kept: string[] = [];
+  for (const line of body.split("\n")) {
+    const mark = LIST_MARK.exec(line)?.[0] ?? /^\s*/.exec(line)![0];
+    const pieces = line.slice(mark.length).match(/[^?]*\?|[^?]+$/g) ?? [];
+    const keep = pieces.filter((p) => {
+      const text = p.trim();
+      if (text === "" || !asked.has(normaliseQuestion(text))) return true;
+      dropped.push(text);
+      return false;
+    });
+    if (keep.length === pieces.length) kept.push(line);
+    else if (keep.some((p) => p.trim() !== "")) kept.push(mark + keep.map((p) => p.trim()).join(" "));
+  }
   if (dropped.length === 0) return { note, dropped };
   const left = kept.some((l) => l.trim() !== "");
   const tail = /\n*$/.exec(body)![0];

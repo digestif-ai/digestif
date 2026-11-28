@@ -762,13 +762,14 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
 
   // 2b. The member's questions of the last 14 days with their replies, for the writer and for the
   //     check that drops a repeat (DIG-791). Read after the closer, so the states are tonight's.
-  //     A node that cannot answer leaves the writer without them and never fails the note.
+  //     A node that cannot answer fails the try, as an unreadable context does: the note would go
+  //     out unchecked, with the question the check exists to drop, and the night retries.
   let earlier: RecentQuestion[] | undefined;
   if (o.questions?.recent !== undefined && !o.dryRun) {
     try {
       earlier = inWindow(await o.questions.recent(EARLIER_QUESTION_DAYS), o.now.getTime());
     } catch (e) {
-      await log(`the earlier questions could not be read: ${(e as Error).message}`);
+      return fail(`the earlier questions could not be read: ${(e as Error).message}`);
     }
   }
   const earlierQuestions = earlier === undefined ? undefined : earlierQuestionsText(earlier);

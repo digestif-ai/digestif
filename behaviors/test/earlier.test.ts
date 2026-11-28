@@ -39,6 +39,13 @@ test("a repeated question is dropped from the Questions part, a new one stays", 
   assert.deepEqual(r.dropped, ["has anyone used a fake clock for timer tests"]);
 });
 
+test("a repeated question sharing a line with a new one is dropped alone", () => {
+  const note = "Stuck on: timers.\nQuestions: Has anyone used a fake clock for timer tests? Which region?\n";
+  const r = dropRepeatedQuestions(note, [asked]);
+  assert.equal(r.note, "Stuck on: timers.\nQuestions: Which region?\n");
+  assert.deepEqual(r.dropped, ["Has anyone used a fake clock for timer tests?"]);
+});
+
 test("a Questions part left empty reads Nothing, and a note with no repeat is untouched", () => {
   const same = "Stuck on: timers.\nQuestions: Has anyone used a fake clock for timer tests?\n";
   assert.equal(dropRepeatedQuestions(same, [asked]).note, "Stuck on: timers.\nQuestions:\nNothing.\n");

@@ -9162,6 +9162,42 @@ let note_reply_is_a_candidate_answer () =
     "a close cannot name it" true
     (Result.is_error (Api.Questions.close (Api.ctx_of n) qid ~answer:reply))
 
+(* DIG-791: `question list --recent` lists the member's own questions of the window, oldest first,
+   open or closed, with or without replies; it leaves out an older question and another member's. *)
+let questions_recent_window () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let now = Unix.gettimeofday () in
+  let ago d = Time_fmt.of_unix (now -. (d *. 86400.)) in
+  let add id d title =
+    Store.Items.add n.log ~id ~hash:("sha256:" ^ id) ~author:me
+      ~item:(question title) ~to_:Circle ~created_at:(ago d) ~sent_at:(ago d) ()
+  in
+  add "q-old" 20. "Asked long ago?";
+  add "q-closed" 10. "Closed one?";
+  add "q-open" 3. "Open, no replies?";
+  ignore (peer_item n pia (question "Pia's own question?"));
+  let _ =
+    call ~meth:"PUT"
+      ~body:(`Assoc [ ("closed", `Bool true) ])
+      "items/q-closed/close"
+  in
+  let recent = Api.Questions.recent (Api.ctx_of n) ~days:14 in
+  Alcotest.(check (list string))
+    "own, in the window, oldest first" [ "q-closed"; "q-open" ]
+    (List.map (s "id") recent);
+  Alcotest.(check (list string))
+    "closed and open" [ "closed"; "open" ]
+    (List.map (s "state") recent);
+  let last = List.nth recent 1 in
+  Alcotest.(check (pair int int))
+    "no replies, still listed" (0, 0)
+    ( List.length (list (member "answers" last)),
+      List.length (list (member "note_replies" last)) )
+
 (* ISS-83154: the Inbox agent answers a note as well as a question: within the brief, a reply in
    the circle in the agent's voice; else a draft reply the member reads on the work notice about the
    note and on the note, and sends as their own. The member asks for one on demand, and a read run
@@ -16406,6 +16442,8 @@ let () =
             note_questions_and_closer;
           Alcotest.test_case "a reply to a note is a candidate answer" `Quick
             note_reply_is_a_candidate_answer;
+          Alcotest.test_case "the recent questions of the window" `Quick
+            questions_recent_window;
           Alcotest.test_case "the Inbox: the node's items and the digest" `Quick
             inbox_node_items_and_digest;
           Alcotest.test_case "the Inbox: the node's notices clear themselves"
