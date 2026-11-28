@@ -299,7 +299,9 @@ turn, until each has passed the current text) → hand over the checked text wit
 - **Questions.** Before the writer, in hook mode, the question closer (`src/closer.ts`) reads each
   open question the member asked that has an answer, from `digestif question list`, beside the
   record, and closes the ones the record shows unblocked with `digestif question close <item>
-  --answer <hash>`. It never fails the run.
+  --answer <hash>`. The list also holds questions whose only candidates are replies to their note
+  (`note_replies`): the closer shows a question's note replies to the model as context, never names
+  one in a close, and skips a question that has nothing else. It never fails the run.
 - **Ticks.** Nothing read, or checks that leave nothing: `digestif tick`, never the note's text.
 - **Skipped projects.** In hook mode, once the sessions sources are judged, `digestif skipped report`
   is handed the projects left unjudged and each folder with why (no access for a refused open,
