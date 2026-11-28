@@ -19,7 +19,7 @@
 (library
  (name digestif_update)
  (public_name digestif-node.update)
- (libraries digestif-node.core yojson unix threads.posix)
+ (libraries digestif-node.core digestif-node.api yojson unix threads.posix)
  (foreign_stubs
   (language c)
   (names keychain_stubs))
