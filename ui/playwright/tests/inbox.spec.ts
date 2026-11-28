@@ -105,6 +105,27 @@ test('the Filters menu closes after a pick, a click outside and Escape, and the 
   await expect(views).toBeHidden();
 });
 
+test('Escape closes the Filters menu even when pressed before the browser reports it opened (DIG-827)', async ({ page }) => {
+  await page.goto('/inbox');
+  const button = page.getByText('Filters');
+  const views = page.getByRole('navigation', { name: 'Filter by view' });
+  await button.click();
+  await expect(views).toBeVisible();
+  await button.click();
+  await expect(views).toBeHidden();
+  // The open and the Escape in one task, once the close's toggle event has fired: the toggle event the
+  // browser queues for the open has not fired yet when Escape is pressed.
+  await page.locator('details:has(nav[aria-label="Filter by view"])').evaluate(async (menu) => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    menu.querySelector('summary')?.click();
+    const link = menu.querySelector('a');
+    link?.focus();
+    link?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await expect(views).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
 test('More reads the next page through the same filters, and the page has no Newer or Older (DIG-474)', async ({ page, request }) => {
   const headers = { 'Digestif-Local': '1' };
   for (let i = 0; i < 52; i++) {
@@ -294,7 +315,9 @@ test("the asker names a different answer than the agent's close, and the agent's
   await expect(page.getByLabel('Your answer')).toHaveCount(0);
 });
 
-test("a reply to the note a question came from is listed beside its answers, marked, and is not one of them (DIG-837)", async ({ page }) => {
+test('a reply to the note a question came from is listed beside its answers, marked, and is not one of them (DIG-837)', async ({
+  page
+}) => {
   await page.goto('/inbox');
   await openInBensThread(page, 'eval sets');
   await expect(page.getByTestId('item-answer')).toHaveCount(2);
