@@ -918,7 +918,7 @@ export async function retryFiling(m: BatchMessage, titles: string[], a: RetryArg
       let had: FiledEntry | undefined;
       try {
         // Under the lock, so a read pass that is filing this key has finished and written it.
-        had = await withFilingLock(a.stateDir, async () => readFiledStrict(a.stateDir)[`${m.hash} ${i}`]);
+        had = await withFilingLock(a.stateDir, () => Promise.resolve(readFiledStrict(a.stateDir)[`${m.hash} ${i}`]));
       } catch {
         say(title, { error: LEDGER_UNREADABLE }, false);
         continue;
