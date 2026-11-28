@@ -3810,14 +3810,22 @@ module Inbox = struct
      [unblocked_by] is the author of the answer the standing close names. *)
   let question_summary c (r : I.row) =
     let counted = answers c r in
+    (* By signed instant (offset forms read too), the follow-up order breaking ties: the sort is
+       stable and [counted] is in that order. A non-Z answer is not last for being non-Z. *)
+    let by_time =
+      List.stable_sort
+        (fun (a : I.answer) (b : I.answer) ->
+          compare (unix a.a_at) (unix b.a_at))
+        counted
+    in
     let answerers =
       List.fold_left
         (fun acc (a : I.answer) ->
           if List.mem a.a_author acc then acc else acc @ [ a.a_author ])
-        [] counted
+        [] by_time
     in
     let last =
-      match List.rev counted with
+      match List.rev by_time with
       | (a : I.answer) :: _ -> Some a.a_at
       | [] -> None
     in

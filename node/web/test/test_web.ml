@@ -16466,20 +16466,27 @@ let questions_summary_fields () =
          (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
             ~voice:"person"))
   in
+  let ravi = join_peer n "Ravi Shah" in
+  let newest = hours_ago 1. in
+  (* Ravi's answer is the oldest, signed with an offset (not the Z form): GET /items/:id lists it
+     after the Z ones, but it is not the newest. *)
+  answer ravi (String.sub (hours_ago 100.) 0 19 ^ "+00:00");
   answer pia (hours_ago 5.);
   answer quinn (hours_ago 3.);
-  answer pia (hours_ago 1.);
+  answer pia newest;
   let row = questions_row call "Q mine" in
   let answers = item_answers call h in
-  Alcotest.(check int) "three answers" 3 (List.length answers);
+  Alcotest.(check int) "four answers" 4 (List.length answers);
   Alcotest.(check bool) "no close stands" true (member "unblocked_by" row = `Null);
   Alcotest.(check string)
-    "the newest answer's time"
-    (s "created_at" (List.nth answers 2))
+    "the newest answer's time, as signed" newest
     (s "last_answer_at" row);
   Alcotest.(check (list string))
-    "each answerer once, in order of first answer"
-    [ Keys.public pia.p_identity; Keys.public quinn.p_identity ]
+    "each answerer once, in order of first answer by signed time"
+    [
+      Keys.public ravi.p_identity; Keys.public pia.p_identity;
+      Keys.public quinn.p_identity;
+    ]
     (List.map (s "identity") (list (member "answerers" row)));
   (* The author closes it naming Quinn's answer. *)
   let quinns = List.find (fun a -> s "identity" (member "author" a) = Keys.public quinn.p_identity) answers in
@@ -16545,7 +16552,6 @@ let questions_has_no_side_effects () =
   let pia = join_peer n "Pia Gale" in
   ignore (peer_item n pia (question "Q unread"));
   ignore (peer_item n pia ~created_at:(hours_ago 200.) (question "Q lapsed"));
-  ignore (call "questions");
   let snapshot () =
     ( Log.rows n.log
         "SELECT id, sent_at, read_at, fresh, done, done_at, closed, \
