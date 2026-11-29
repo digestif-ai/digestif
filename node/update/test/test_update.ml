@@ -412,6 +412,19 @@ let test_one_document_both_readers () =
                entry ~name:"Roman" roman;
                entry ~identity:(`String "nope") carol;
              ]) );
+      ( "an entry whose identity is 32 bytes but no point on the curve",
+        false,
+        body ~domain ~by
+          (set_bytes
+             [
+               entry ~name:"Mike" mike;
+               entry ~name:"Roman" roman;
+               entry
+                 ~identity:
+                   (`String
+                      "ed25519:AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                 carol;
+             ]) );
     ]
   in
   List.iter
