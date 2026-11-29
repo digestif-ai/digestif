@@ -530,24 +530,48 @@ let stage_of_member c heard (k : Fold.key_state) =
     | Some h -> h.stage
     | None -> "onboarding"
 
-(* A member's role: admin when their release key is in the signer set that judges this circle's
-   admissions (docs/protocol.md, signer_set; Digestif_update.Circle_admins). A node ties a release key to an identity only for its own member, by this machine's
-   signer.json (Signer_halt.own_key), so every other member reads as a member here. *)
-let member_role c identity =
-  match (Digestif_update.Signer_halt.own_key (), self_identity c) with
-  | Some key, Some me when me = identity -> (
+(* The identities holding a key of the signer set that judges this circle's admissions
+   (docs/protocol.md, signer_set; Approvals.admins, below, which fills this): the identity the
+   circle's fold binds a key to, else the member whose signature by it counted, else the one card
+   bearing the set's name for it. *)
+let admin_holders : (ctx -> string list) ref = ref (fun _ -> [])
+
+(* One answer per request: a Members page asks it of every row. *)
+let admin_holders_cache : (Fold.t * float * string list) option ref = ref None
+
+let admin_holders_of c =
+  match !admin_holders_cache with
+  | Some (f, now, l) when f == c.fold && now = c.now -> l
+  | _ ->
+      let l = !admin_holders c in
+      admin_holders_cache := Some (c.fold, c.now, l);
+      l
+
+(* This node's own member is an admin too when this machine's signer.json names a key of the set
+   (Signer_halt.own_key), before any record ties that key to them. *)
+let own_key_admin c =
+  match Digestif_update.Signer_halt.own_key () with
+  | None -> false
+  | Some key -> (
       match
         Digestif_update.Circle_admins.trust
           ~state_path:(Digestif_update.Schedule.state_path c.node.dir)
           c.node
       with
-      | Ok trust
-        when List.exists
-               (fun (s : Digestif_update.Release.signer) -> s.key = key)
-               trust.signers ->
-          "admin"
-      | _ -> "member")
-  | _ -> "member"
+      | Ok trust ->
+          List.exists
+            (fun (s : Digestif_update.Release.signer) -> s.key = key)
+            trust.signers
+      | Error _ -> false)
+
+(* A member's role: admin when they hold a key of the admins' signer set (admin_holders_of), or,
+   for this node's own member, when this machine's key is one (own_key_admin). *)
+let member_role c identity =
+  if
+    List.mem identity (admin_holders_of c)
+    || (self_identity c = Some identity && own_key_admin c)
+  then "admin"
+  else "member"
 
 (* Member review's fields (Review, below): In review and the newest review outcome, shown to the
    admins and to the member alone. *)
@@ -3654,7 +3678,7 @@ module Inbox = struct
         |> List.filter (fun (m : msg) ->
             m.author <> r.author && m.status <> "retracted"
             && Time_fmt.is_z m.created_at
-            && (match m.text with Some t -> String.trim t <> "" | None -> false))
+            && match m.text with Some t -> String.trim t <> "" | None -> false)
         |> List.stable_sort (fun (a : msg) (b : msg) ->
             compare (a.created_at, a.hash) (b.created_at, b.hash))
         |> List.map (fun m -> (note, m))
@@ -6354,8 +6378,7 @@ module Questions = struct
         (* DIG-837: replies to the note it came from, candidates beside the answers, each marked
            with the note it replies to. Not numbered with the answers, and never named by a close. *)
         ( "note_replies",
-          `List
-            (List.map (Inbox.note_reply_json c) (Inbox.note_replies c r)) );
+          `List (List.map (Inbox.note_reply_json c) (Inbox.note_replies c r)) );
       ]
 
   (* Every question the closer reads, oldest first. *)
@@ -6696,6 +6719,10 @@ module Approvals = struct
     let set = current c in
     let holder = holders_for c set in
     List.map (fun s -> (s, holder s)) set
+
+  let () =
+    admin_holders :=
+      fun c -> List.sort_uniq compare (List.filter_map snd (admins c))
 
   module Admission = Digestif_invite.Approved_invite
 
