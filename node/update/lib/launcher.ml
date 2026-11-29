@@ -28,6 +28,12 @@ let installed ?(macos = Keystore.is_macos ()) dir =
   let p = path dir in
   if macos && executable p then Some p else None
 
+(* Whether [exe] is the binary of the node's last healthy release, <dir>/good, by resolved path: a
+   release that was healthy writes the launcher, and a release on trial never does. *)
+let runs_good ~exe dir =
+  let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
+  real exe = real (Layout.binary_in (Layout.good_link dir))
+
 type outcome =
   | Unchanged  (** The installed launcher was built from this source. *)
   | Installed  (** Written now: none was there, or its source differs. *)

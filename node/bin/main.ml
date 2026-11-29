@@ -2968,6 +2968,22 @@ let refresh_service dir =
         Printf.eprintf "%s service: plist not rewritten: %s\n%!"
           (Time_fmt.now ()) e
 
+(* The supervisor writes the launcher only when it starts, and an update restarts the node, not the
+   supervisor: a node an update brought to a release carrying the launcher runs on under a
+   supervisor that never wrote one until its next login. So the node launchd started writes it
+   too, once its own release is good, and names it in the plist (refresh_service), which launchd
+   reads at the next load. [done_] keeps it to once per process. DIG-498 *)
+let launcher_once_good ~done_ machine =
+  if
+    (not !done_)
+    && Sys.getenv_opt "XPC_SERVICE_NAME" = Some (Service.label_of machine)
+    && U.Launcher.runs_good ~exe:(exe ()) machine
+  then begin
+    done_ := true;
+    ensure_launcher machine;
+    refresh_service (Some machine)
+  end
+
 (* A 5-second sleep that took longer than this means the machine slept. *)
 let wake_threshold = 60.
 
@@ -3293,6 +3309,7 @@ let run =
           (* Sleep in short steps and compare wall clocks: a jump means the machine slept, so sync
              now and look for a release. *)
           let last = ref (Unix.gettimeofday ()) in
+          let launcher_done = ref false in
           while not !stop do
             (* Measured across the sleep alone: a long pass or update check before it is not a
                wake. *)
@@ -3317,6 +3334,7 @@ let run =
               pass ()
             end;
             report_finished (B.reap behaviors);
+            launcher_once_good ~done_:launcher_done machine;
             if not !stop then self_update ~woke
           done;
           Thread.join watcher;
