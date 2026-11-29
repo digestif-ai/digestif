@@ -54,7 +54,9 @@ change is a `digestif-signers-v0` document, the whole new set, in the same forma
 
 An entry may name its holder's circle `identity` beside `name` and `key`; a circle reads it to tell a
 sitting admin from a member ([protocol.md](protocol.md), circle), and the channel and a node's
-update state ignore it.
+update state do not use it. Every entry has a non-empty `name`, and a set with one entry that does
+not, or whose `identity` is not an ed25519 key, is refused by every reader ([protocol.md](protocol.md),
+"Signed release documents").
 
 Each signature is over `DIGESTIF-SIGNERS-V0\n<document bytes>`. It is accepted only when:
 

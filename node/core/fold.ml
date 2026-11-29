@@ -195,9 +195,6 @@ let parse_body entry parse =
 
 (* ---- the signer set (protocol.md, The admission fold; revoke) ---- *)
 
-let revocation_domain = "DIGESTIF-REVOCATION-V0\n"
-let revocation_format = "digestif-revocation-v0"
-
 (* The release signer set this build was made with: where a circle founded at a dinner starts. *)
 let release_signers () =
   match Approval.parse_signers Release_signers_data.json with
@@ -226,90 +223,51 @@ let root_signer_set ~host (admins : Approval.signer list) =
 
 let halted s = List.exists (Hashtbl.mem s.s_revoked) s.s_keys
 
-(* A release document's bytes and every (key, signature) it carries, or None when the body is not
-   { document, signatures } with base64url document bytes. *)
-let signed_document (body : Yojson.Safe.t option) =
-  match body with
-  | Some (`Assoc f) -> (
-      match (List.assoc_opt "document" f, List.assoc_opt "signatures" f) with
-      | Some (`String d), Some (`List l) -> (
-          match B64url.decode d with
-          | Error _ -> None
-          | Ok bytes ->
-              let sig_of = function
-                | `Assoc s -> (
-                    match
-                      (List.assoc_opt "key" s, List.assoc_opt "signature" s)
-                    with
-                    | Some (`String k), Some (`String g) -> Some (k, g)
-                    | _ -> None)
-                | _ -> None
-              in
-              Some (bytes, List.filter_map sig_of l))
-      | _ -> None)
-  | _ -> None
-
-(* The keys whose signature over [domain] and the document's bytes verifies. *)
-let valid_signers ~domain (bytes, sigs) =
-  List.sort_uniq compare
-    (List.filter_map
-       (fun (key, signature) ->
-         if Keys.verify ~pub:key ~signature (domain ^ bytes) then Some key
-         else None)
-       sigs)
-
-(* A signer_set adopted under the three conditions of a change: every key of the set held signed
-   it, every key it names signed it, and it names at least two keys, none twice and none revoked.
-   It binds every key afresh. One that does not verify changes nothing: posting one grants nothing.
-   A document already adopted is never adopted again, as Digestif_update.Policy.adopt_sets refuses
-   one: a removal followed by a replay of the promotion it undid would otherwise verify again
-   against the smaller set and seat the removed admin. The set the fold starts from (the root's
-   admins, or the release signers) was adopted from no document, so nothing is seen before the
-   first change. *)
+(* A signer_set adopted under the rule of a change (Signed_document.check_change): every key of the
+   set held signed it, every key it names signed it, and it names at least two keys, none twice and
+   none revoked. It binds every key afresh. One that does not verify, or whose body or document is
+   not wholly of its shape, changes nothing: posting one grants nothing. A document already adopted
+   is never adopted again, as Digestif_update.Policy.adopt_sets refuses one: a removal followed by a
+   replay of the promotion it undid would otherwise verify again against the smaller set and seat
+   the removed admin. The set the fold starts from (the root's admins, or the release signers) was
+   adopted from no document, so nothing is seen before the first change. *)
 let adopt_signer_set s body =
-  match signed_document body with
-  | None -> ()
-  | Some ((bytes, _) as doc) -> (
-      match Approval.parse_signers bytes with
-      | Error _ -> ()
-      | Ok _ when List.mem bytes s.s_adopted -> ()
-      | Ok next ->
-          let keys = List.map (fun (n : Approval.signer) -> n.key) next in
-          let valid = valid_signers ~domain:Approval.signers_domain doc in
-          if
-            List.length keys >= 2
-            && List.length (List.sort_uniq compare keys) = List.length keys
-            && (not (List.exists (Hashtbl.mem s.s_revoked) keys))
-            && List.for_all (fun k -> List.mem k valid) s.s_keys
-            && List.for_all (fun k -> List.mem k valid) keys
-          then begin
-            let n = signer_set_of next in
-            s.s_keys <- n.s_keys;
-            s.s_bound <- n.s_bound;
-            s.s_adopted <- bytes :: s.s_adopted
-          end)
+  let ( let* ) = Result.bind in
+  let adopted =
+    let* bytes, signatures =
+      Signed_document.of_body (Option.value body ~default:`Null)
+    in
+    let* next = Signed_document.parse_signers bytes in
+    let keys = List.map (fun (n : Approval.signer) -> n.key) next.signers in
+    let* () =
+      Result.map_error
+        (fun (_ : Signed_document.change_refusal) -> "refused")
+        (Signed_document.check_change ~adopted:s.s_adopted ~current:s.s_keys
+           ~revoked:(Hashtbl.mem s.s_revoked) ~bytes ~signatures keys)
+    in
+    Ok (bytes, next.signers)
+  in
+  match adopted with
+  | Error _ -> ()
+  | Ok (bytes, signers) ->
+      let n = signer_set_of signers in
+      s.s_keys <- n.s_keys;
+      s.s_bound <- n.s_bound;
+      s.s_adopted <- bytes :: s.s_adopted
 
 (* A release_revocation honoured when any key of the set signed it, revoked or not, as
-   Digestif_update.Policy.apply_revocations does. *)
+   Digestif_update.Policy.apply_revocations does (Signed_document.revocation_honoured). *)
 let apply_set_revocation s body =
-  match signed_document body with
-  | None -> ()
-  | Some ((bytes, _) as doc) -> (
-      let key =
-        match Jcs.parse_unique bytes with
-        | Ok (`Assoc f)
-          when List.assoc_opt "format" f = Some (`String revocation_format) -> (
-            match List.assoc_opt "key" f with
-            | Some (`String k) -> Some k
-            | _ -> None)
-        | _ -> None
-      in
-      match key with
-      | None -> ()
-      | Some k ->
-          let valid = valid_signers ~domain:revocation_domain doc in
-          if List.exists (fun k -> List.mem k valid) s.s_keys then
-            Hashtbl.replace s.s_revoked k ())
+  match Signed_document.of_body (Option.value body ~default:`Null) with
+  | Error _ -> ()
+  | Ok (bytes, signatures) -> (
+      match Signed_document.parse_revocation bytes with
+      | Error _ -> ()
+      | Ok r ->
+          if
+            Signed_document.revocation_honoured ~current:s.s_keys bytes
+              signatures
+          then Hashtbl.replace s.s_revoked r.revoked_key ())
 
 (* The identity an admin key revokes as (protocol.md, revoke): Error unless [key] is in the set, no
    key of the set is revoked, and every key of the set is bound, since a set with an unbound key
