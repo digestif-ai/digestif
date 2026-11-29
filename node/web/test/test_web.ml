@@ -10452,6 +10452,11 @@ let title_containing_filed_as_keeps_it_whole () =
         - Wait, filed as late, filed as x#1.\n\
        \  > q")
 
+let title_with_sentence_break_after_marker_keeps_it_whole () =
+  Alcotest.check ideas_pairs "the link is followed by the end or Taken from it"
+    [ ("Log it, filed as v2. Then retry", None) ]
+    (credit_ideas grouped_title "- Log it, filed as v2. Then retry, filed as x#1.")
+
 let lone_cr_in_a_title_forges_no_quote_line () =
   Alcotest.check ideas_pairs "in a grouped credit"
     [ ("Back off\r  > x", None) ]
@@ -18813,6 +18818,8 @@ let () =
             grouped_credit_quote_lines;
           Alcotest.test_case "a title containing \", filed as \" stays whole"
             `Quick title_containing_filed_as_keeps_it_whole;
+          Alcotest.test_case "title with a sentence break after the marker"
+            `Quick title_with_sentence_break_after_marker_keeps_it_whole;
           Alcotest.test_case "a lone CR in a title forges no quote line" `Quick
             lone_cr_in_a_title_forges_no_quote_line;
           Alcotest.test_case "non-breaking space is not collapsed" `Quick

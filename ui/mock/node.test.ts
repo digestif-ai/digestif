@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   Device,
   FeedItem,
+  IdeaRow,
   Item,
   ItemSummary,
   Member,
@@ -362,6 +363,79 @@ describe('mock node', () => {
         send: true
       }).status
     ).toBe(422);
+  });
+
+  describe('GET /ideas (DIG-904)', () => {
+    const enc = encodeURIComponent;
+    const list = (node: MockNode, q = ''): IdeaRow[] => body<IdeaRow[]>(node, 'GET', 'ideas?' + q);
+    const memberId = (node: MockNode, first: string): string => node.store.members.find((m) => m.name.startsWith(first))?.identity ?? '';
+    const refused = (node: MockNode, q: string): NodeError[] => {
+      const out = node.handle('GET', '/api/v0/ideas?' + q);
+      expect(out.status).toBe(422);
+      return out.body as NodeError[];
+    };
+
+    it('mock ideas list', () => {
+      const node = new MockNode();
+      const all = list(node, 'limit=200');
+      // More than 25, by several authors, counts from 0 up, one adopted by the viewer, one with a retracted source.
+      expect(all.length).toBeGreaterThan(25);
+      expect(new Set(all.map((r) => r.author.identity)).size).toBeGreaterThan(3);
+      expect(all.some((r) => r.adoptions === 0)).toBe(true);
+      expect(Math.max(...all.map((r) => r.adoptions))).toBeGreaterThan(2);
+      expect(all.some((r) => r.you_adopted)).toBe(true);
+      expect(all.some((r) => r.source_retracted)).toBe(true);
+
+      // Newest by default, 25 a page.
+      const first = list(node);
+      expect(first).toHaveLength(25);
+      expect(first.map((r) => r.appeared_at)).toEqual(first.map((r) => r.appeared_at).sort().reverse());
+      expect(list(node, 'sort=newest')).toEqual(first);
+
+      // Most adopted: the count falls, the newest first among equals.
+      const most = list(node, 'sort=most_adopted&limit=200');
+      expect(most.map((r) => r.adoptions)).toEqual(most.map((r) => r.adoptions).sort((a, b) => b - a));
+      expect(most[0]?.adoptions).toBeGreaterThan(2);
+      for (let i = 1; i < most.length; i++) {
+        if (most[i]?.adoptions === most[i - 1]?.adoptions) expect(most[i]!.appeared_at < most[i - 1]!.appeared_at).toBe(true);
+      }
+
+      // Paging by the cursor of the last row walks every idea once, for either sort.
+      for (const sort of ['newest', 'most_adopted']) {
+        const keys: string[] = [];
+        let cursor = '';
+        for (let n = 0; n < 10; n++) {
+          const rows = list(node, 'sort=' + sort + '&limit=7' + (cursor === '' ? '' : '&cursor=' + enc(cursor)));
+          if (rows.length === 0) break;
+          keys.push(...rows.map((r) => r.key));
+          cursor = rows[rows.length - 1]!.cursor;
+        }
+        expect(keys).toEqual((sort === 'newest' ? all : most).map((r) => r.key));
+      }
+
+      // The filters: an author, an adopter, both (AND).
+      const ben = memberId(node, 'Ben');
+      const cy = memberId(node, 'Cy');
+      const byBen = list(node, 'limit=200&author=' + enc(ben));
+      expect(byBen.length).toBeGreaterThan(0);
+      expect(byBen.every((r) => r.author.identity === ben)).toBe(true);
+      expect(byBen).toEqual(all.filter((r) => r.author.identity === ben));
+      const byCy = node.ideas.filter((x) => x.adopters.includes(cy)).map((x) => x.key);
+      expect(list(node, 'limit=200&adopter=' + enc(cy)).map((r) => r.key).sort()).toEqual(byCy.sort());
+      expect(byCy.length).toBeGreaterThan(0);
+      const both = list(node, 'limit=200&author=' + enc(ben) + '&adopter=' + enc(cy));
+      expect(both.map((r) => r.key)).toEqual(byBen.filter((r) => node.ideas.find((x) => x.key === r.key)?.adopters.includes(cy)).map((r) => r.key));
+      expect(list(node, 'adopter=' + enc(node.store.self)).every((r) => r.you_adopted)).toBe(true);
+
+      // Answers 422 naming the field: a sort, a member the node does not know, a limit, a cursor (also one of the other sort).
+      expect(refused(node, 'sort=oldest')[0]?.field).toBe('sort');
+      expect(refused(node, 'author=ed25519:nobody')[0]?.field).toBe('author');
+      expect(refused(node, 'adopter=ed25519:nobody')[0]?.field).toBe('adopter');
+      for (const limit of ['0', '201', 'x', '1.5']) expect(refused(node, 'limit=' + limit)[0]?.field).toBe('limit');
+      expect(refused(node, 'cursor=zz')[0]?.field).toBe('cursor');
+      expect(refused(node, 'sort=most_adopted&cursor=' + enc(first[0]!.cursor))[0]?.field).toBe('cursor');
+      expect(list(node, 'author=&adopter=&sort=&cursor=&limit=')).toEqual(first);
+    });
   });
 
   describe('GET /questions (DIG-798)', () => {
