@@ -1061,7 +1061,7 @@ export function creditWords(selfName: string, m: BatchMessage, ideas: CreditIdea
   let size = Buffer.byteLength([head, ...lines].join("\n"));
   lines.forEach((l, k) => {
     out.push(l);
-    const q = opts.quotes === false || ideas[k]!.quote === undefined ? undefined : quoteLine(ideas[k]!.quote!);
+    const q = opts.quotes === false || ideas[k]!.quote === undefined ? undefined : quoteLine(ideas[k]!.quote);
     if (q === undefined) return;
     const add = 1 + Buffer.byteLength(q);
     if (size + add > CREDIT_DETAIL_BOUND) return;
