@@ -47,6 +47,8 @@ let requests: string[];
 let hang: Set<string>;
 /** Paths the node answers with HTTP 404, as one that does not serve them. */
 let missing: Set<string>;
+/** Paths the node answers with HTTP 404 the first time only. */
+let missingOnce: Set<string>;
 let stall: Set<string>; // answered with 200 headers and the body's first byte, then nothing
 let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; agent_name?: string; status?: string }[];
 /** Members the node lists before the two the tests read, to push them past a page. */
@@ -69,6 +71,8 @@ let posted: { reviews: { hash: string; review: string }[]; answers: { item: stri
 let nodeRecords: boolean;
 /** Every POST /inbox_agent/retries body: one press's reply (DIG-825). */
 let retryReplies: { request: number; text: string }[];
+/** The HTTP status each next POST /inbox_agent/retries is answered with; 200 once it is empty. */
+let retryStatuses: number[];
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "digestif-read-test-"));
@@ -114,12 +118,14 @@ beforeEach(async () => {
   denyList = [];
   posted = [];
   retryReplies = [];
+  retryStatuses = [];
   nodeRecords = true;
   quiet = null;
   messages = {};
   requests = [];
   hang = new Set();
   missing = new Set();
+  missingOnce = new Set();
   stall = new Set();
   feed = [item(6), item(5, ME), item(4, OTHER, "quiet"), item(3), item(2), item(1)];
   server = createServer((req, res) => {
@@ -131,6 +137,9 @@ beforeEach(async () => {
     } else if (stall.has(u.pathname)) {
       res.writeHead(200);
       res.write("["); // the headers and a byte of the body, then the node stalls
+    } else if (missingOnce.delete(u.pathname)) {
+      res.statusCode = 404;
+      res.end("{}");
     } else if (missing.has(u.pathname)) {
       res.statusCode = 404;
       res.end("{}");
@@ -179,6 +188,7 @@ beforeEach(async () => {
       req.on("data", (b: Buffer) => (body += b));
       req.on("end", () => {
         retryReplies.push(JSON.parse(body) as { request: number; text: string });
+        res.statusCode = retryStatuses.shift() ?? 200;
         res.end("{}");
       });
     } else if (u.pathname === "/api/v0/brief") {
@@ -779,14 +789,14 @@ test("draft_replies must be a list of hashes", () => {
 });
 
 /** A retry of a "Could not file" notice about note sha256:9, whose one idea was kept as failed (DIG-824, retryFiling). */
-const retryContext = (presses: number[]) => {
+const retryContext = (presses: number[], readCircle = false) => {
   messages = { "sha256:9": { voice: "agent", kind: "summary", text: "Ed: retries should back off.", author: { identity: OTHER }, created_at: "2026-11-01T00:00:00Z" } };
   inbox = [inboxItem(1, { id: "notice-1", kind: "notice", title: "Could not file Ed's idea: Back off retries", detail: "Ed had it. It could not be filed: it filed nothing." })];
   mkdirSync(readStateDir(data), { recursive: true });
   writeFileSync(join(readStateDir(data), "failed.json"), JSON.stringify({ "sha256:9 0": { ref: "m1", title: "Back off retries", body: "Exponential backoff." } }));
   writeFileSync(fileAnswerFile, '{"filed": "acme/digestif#12"}');
   const filing_retries = presses.map((request) => ({ request, item: "notice-1", hash: "sha256:9" }));
-  return parseReadContext(JSON.stringify({ ...context(), filing_retries, read_circle: false }));
+  return parseReadContext(JSON.stringify({ ...context(), filing_retries, read_circle: readCircle }));
 };
 
 test("a press of Try again files the notice's failed idea and writes one reply for it, and reads no circle (DIG-825)", async () => {
@@ -815,6 +825,32 @@ test("a retry whose note is gone writes no reply, so the node settles the press 
   assert.deepEqual(retryReplies, []);
   assert.equal(filingRuns().length, 0);
   assert.ok(lines.some((l) => l.includes("is gone")));
+});
+
+test("a reply whose second write gets 422 not_handed counts as recorded; any other second failure does not (DIG-882)", async () => {
+  retryStatuses = [500, 422];
+  const lines: string[] = [];
+  assert.equal(await runRead({ ctx: retryContext([7]), log: (l) => lines.push(l) }), 0);
+  assert.equal(retryReplies.length, 2, "the write is tried twice");
+  assert.ok(lines.some((l) => l.endsWith("retried the filing, one reply")), lines.join("\n"));
+  assert.ok(!lines.some((l) => l.includes("could not be recorded")), lines.join("\n"));
+  retryStatuses = [500, 500];
+  retryReplies = [];
+  const again: string[] = [];
+  await runRead({ ctx: retryContext([7]), log: (l) => again.push(l) });
+  assert.ok(again.some((l) => l.includes("could not be recorded") && l.includes("HTTP 500")), again.join("\n"));
+  assert.ok(!again.some((l) => l.endsWith("retried the filing, one reply")), again.join("\n"));
+});
+
+test("agent arguments that cannot be read skip the retries and the pass goes on (DIG-882)", async () => {
+  const ctx = retryContext([7], true);
+  missingOnce.add("/api/v0/rules/deny"); // the retries' read fails; the circle read's own read answers
+  const lines: string[] = [];
+  assert.equal(await runRead({ ctx, log: (l) => lines.push(l) }), 0);
+  assert.deepEqual(retryReplies, []);
+  assert.equal(filingRuns().length, 0);
+  assert.equal(inboxRuns().length, 1, "the circle read ran after the retries were skipped");
+  assert.ok(lines.some((l) => l.includes("filing retries are skipped") && l.includes("HTTP 404")), lines.join("\n"));
 });
 
 test("filing_retries must be a list of requests, and is empty by default (DIG-825)", () => {

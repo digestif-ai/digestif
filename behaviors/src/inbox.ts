@@ -942,7 +942,11 @@ export async function retryFiling(m: BatchMessage, titles: string[], a: RetryArg
       keys.forEach((k, i) => say(titles[i]!, entryOutcome(ledger[k]!), true));
     } else {
       const ideas = await (a.extract ?? ((x) => extractIdeas(x, a)))(m);
-      const same = ideas !== undefined && ideas.length === titles.length && ideas.every((f, i) => bare(f.title) === bare(titles[i]!));
+      // A failed line reads back as everything up to its last ": ", so a reason with a ": " of its own
+      // leaves the title with the start of the reason on it: accept a title the line starts with, too.
+      // Trade-off: an idea titled "Cache" also matches a notice titled "Cache: the feed"; only a legacy
+      // notice with no kept ideas and the same number of ideas gets here, and the line alone cannot tell the two apart.
+      const same = ideas !== undefined && ideas.length === titles.length && ideas.every((f, i) => bare(f.title) === bare(titles[i]!) || titles[i]!.startsWith(`${bare(f.title)}: `));
       if (!same) titles.forEach((t) => say(t, { error: NOT_MATCHED }, false));
       else {
         for (const [i, f] of ideas.entries()) {
