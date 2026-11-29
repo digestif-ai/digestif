@@ -2846,7 +2846,7 @@ let behavior_install () =
     "still unset" None
     (Behaviors.executable n.log Read);
   let bin = Filename.concat (L.behaviors_in (L.release_dir n.dir "r1")) "bin" in
-  Node.mkdir_p bin;
+  Fs.mkdir_p bin;
   List.iter
     (fun f ->
       let p = Filename.concat bin f in
@@ -3276,7 +3276,7 @@ let behavior_stopped_first_note () =
   Alcotest.(check bool) "spawned" true (spawned t now);
   Alcotest.(check string) "its run is writing" "writing" (state ());
   let dir = Filename.concat n.dir "behaviors/nightly" in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   Out_channel.with_open_bin (Filename.concat dir "progress.json") (fun oc ->
       output_string oc {|{"step":"reading","sources":["Git repositories"]}|});
   stop t;
@@ -3736,7 +3736,7 @@ let session_titles () =
   write_file old [ {|{"type":"ai-title","aiTitle":"Last week's work"}|} ];
   Unix.utimes old 1000. 1000.;
   let subagents = Filename.concat project (id 1 ^ "/subagents") in
-  Node.mkdir_p subagents;
+  Fs.mkdir_p subagents;
   write_file
     (Filename.concat subagents "agent-a1.jsonl")
     [ {|{"type":"ai-title","aiTitle":"A subagent's own title"}|} ];
@@ -3778,7 +3778,7 @@ let session_folders_chosen () =
   let root = fixture () in
   let home = Filename.concat root "home" in
   List.iter
-    (fun d -> Node.mkdir_p (Filename.concat home d))
+    (fun d -> Fs.mkdir_p (Filename.concat home d))
     [ "code/alpha"; "code-review"; "ai"; "Desktop/projects"; ".devfactory" ];
   let enc p = Sources.encode_segment (Filename.concat home p) in
   let reads =
@@ -3828,7 +3828,7 @@ let session_folders_chosen () =
   List.iter
     (fun (p, title) ->
       let dir = Filename.concat projects (enc p) in
-      Node.mkdir_p dir;
+      Fs.mkdir_p dir;
       write_file
         (Filename.concat dir "00000001-0000-4000-8000-000000000000.jsonl")
         [ Printf.sprintf {|{"type":"ai-title","aiTitle":"%s"}|} title ])
@@ -3882,7 +3882,7 @@ let discovery_chosen_folders () =
   let home = fixture () in
   let repo p =
     let d = Filename.concat home p in
-    Node.mkdir_p (Filename.concat d ".git");
+    Fs.mkdir_p (Filename.concat d ".git");
     write_file
       (Filename.concat d ".git/config")
       [
@@ -3895,7 +3895,7 @@ let discovery_chosen_folders () =
   let _athena = repo "Desktop/projects/athena" in
   List.iter
     (fun p ->
-      Node.mkdir_p
+      Fs.mkdir_p
         (Filename.concat home
            (".claude/projects/"
            ^ Sources.encode_segment (Filename.concat home p))))
@@ -3943,14 +3943,14 @@ let discovery_chosen_folders () =
 let session_titles_skip_financial () =
   let root = tmpdir () in
   let projects = Filename.concat root "projects" in
-  Node.mkdir_p projects;
+  Fs.mkdir_p projects;
   let touch p =
-    Node.mkdir_p (Filename.concat root (Filename.dirname p));
+    Fs.mkdir_p (Filename.concat root (Filename.dirname p));
     Out_channel.with_open_bin (Filename.concat root p) ignore
   in
   let session ?cwd name title =
     let project = Filename.concat projects name in
-    Node.mkdir_p project;
+    Fs.mkdir_p project;
     write_file
       (Filename.concat project "s.jsonl")
       ((match cwd with
@@ -3964,15 +3964,15 @@ let session_titles_skip_financial () =
       @ [ Printf.sprintf {|{"type":"ai-title","aiTitle":"%s"}|} title ]);
     project
   in
-  Node.mkdir_p (Filename.concat root "home/code/alpha/.git");
+  Fs.mkdir_p (Filename.concat root "home/code/alpha/.git");
   touch "home/code/alpha/ledger.ts";
   touch "home/code/books/main.beancount";
   touch "home/code/nested/2026/Checking.QFX";
-  Node.mkdir_p (Filename.concat root "home/code/repo/.git");
+  Fs.mkdir_p (Filename.concat root "home/code/repo/.git");
   touch "home/code/repo/main.ledger";
-  Node.mkdir_p (Filename.concat root "home/code/repo/scripts");
+  Fs.mkdir_p (Filename.concat root "home/code/repo/scripts");
   touch "home/code/my/app/a.ofx";
-  Node.mkdir_p (Filename.concat root "home/code/my-app");
+  Fs.mkdir_p (Filename.concat root "home/code/my-app");
   let books = session "-home-code-books" "Top-level ledger" in
   ignore (session "-home-code-nested" "Export one level down");
   ignore (session "-home-code-repo-scripts" "Inside a repository of books");
@@ -3981,7 +3981,7 @@ let session_titles_skip_financial () =
   ignore (session "-home-code-gone" "A project no longer on disk");
   (* A plain folder of books, not a repository, with a session started in a subfolder. *)
   touch "home/plain/books.beancount";
-  Node.mkdir_p (Filename.concat root "home/plain/scripts");
+  Fs.mkdir_p (Filename.concat root "home/plain/scripts");
   ignore (session "-home-plain-scripts" "Subfolder of a plain folder of books");
   (* Removed since: the name decodes to nothing, and the transcript's cwd is what is judged. *)
   ignore
@@ -3996,7 +3996,7 @@ let session_titles_skip_financial () =
   ignore
     (session ~cwd:"home/plain/scripts" "-home-code-alpha2"
        "Recorded in a folder of books");
-  Node.mkdir_p (Filename.concat root "home/code/alpha2");
+  Fs.mkdir_p (Filename.concat root "home/code/alpha2");
   (* Non-ASCII: one dash per UTF-16 code unit, as Claude Code writes the name. *)
   touch "home/caf\xc3\xa9/main.beancount";
   ignore (session "-home-caf-" "Accented folder of books");
@@ -4005,26 +4005,26 @@ let session_titles_skip_financial () =
   (* A dated folder of books beside the session's folder, under a folder directly under home whose
      name reads as finance, or under any plain folder deeper down. *)
   touch "home/Finance/2025/main.beancount";
-  Node.mkdir_p (Filename.concat root "home/Finance/tools");
+  Fs.mkdir_p (Filename.concat root "home/Finance/tools");
   ignore (session "-home-Finance-tools" "Beside a dated folder of books");
   touch "home/docs/personal/2025/Checking.qif";
-  Node.mkdir_p (Filename.concat root "home/docs/personal/scripts");
+  Fs.mkdir_p (Filename.concat root "home/docs/personal/scripts");
   ignore
     (session "-home-docs-personal-scripts" "Beside books deeper below home");
   (* Not a folder of books: a repository's fixture beside the session's folder, a fixture two levels
      down inside the session's own repository, and records one level down in a folder directly
      under home whose name does not read as finance. *)
-  Node.mkdir_p (Filename.concat root "home/work/team/ofxparse/.git");
+  Fs.mkdir_p (Filename.concat root "home/work/team/ofxparse/.git");
   touch "home/work/team/ofxparse/sample.ofx";
-  Node.mkdir_p (Filename.concat root "home/work/team/app");
+  Fs.mkdir_p (Filename.concat root "home/work/team/app");
   ignore (session "-home-work-team-app" "Beside a repository with a fixture");
-  Node.mkdir_p (Filename.concat root "home/work/mono/.git");
+  Fs.mkdir_p (Filename.concat root "home/work/mono/.git");
   touch "home/work/mono/pkgs/fixtures/a.ofx";
-  Node.mkdir_p (Filename.concat root "home/work/mono/pkgs/app");
+  Fs.mkdir_p (Filename.concat root "home/work/mono/pkgs/app");
   ignore
     (session "-home-work-mono-pkgs-app" "Inside a repository with a fixture");
   touch "home/work/old/Statement.ofx";
-  Node.mkdir_p (Filename.concat root "home/work/site");
+  Fs.mkdir_p (Filename.concat root "home/work/site");
   ignore (session "-home-work-site" "Beside an export directly under home");
   (* Home's own top level and its direct folders do not enclose a project. *)
   touch "home/stray.ofx";
@@ -4062,12 +4062,12 @@ let session_titles_remember_financial () =
   let projects = Filename.concat root "projects" in
   let at p = Filename.concat root p in
   let touch p =
-    Node.mkdir_p (Filename.dirname (at p));
+    Fs.mkdir_p (Filename.dirname (at p));
     Out_channel.with_open_bin (at p) ignore
   in
   let session ?(file = "s.jsonl") ~cwd name title =
     let project = Filename.concat projects name in
-    Node.mkdir_p project;
+    Fs.mkdir_p project;
     let f = Filename.concat project file in
     write_file f
       [
@@ -4080,16 +4080,16 @@ let session_titles_remember_financial () =
     ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; at p ]))
   in
   touch "home/books/main.beancount";
-  Node.mkdir_p (at "home/books/tools");
+  Fs.mkdir_p (at "home/books/tools");
   ignore
     (session ~cwd:"home/books/tools" "-home-books-tools" "Moved folder of books");
-  Node.mkdir_p (at "home/acct/.git");
+  Fs.mkdir_p (at "home/acct/.git");
   touch "home/acct/main.ledger";
   ignore (session ~cwd:"home/acct" "-home-acct" "Deleted repository of books");
   touch "home/kept/main.beancount";
   ignore
     (session ~cwd:"home/kept" "-home-kept" "Books taken out of a kept folder");
-  Node.mkdir_p (at "home/code/app");
+  Fs.mkdir_p (at "home/code/app");
   ignore (session ~cwd:"home/code/app" "-home-code-app" "Ordinary work");
   touch "home/ledgers/main.beancount";
   let quiet =
@@ -4116,7 +4116,7 @@ let session_titles_remember_financial () =
        (Filename.concat
           (Filename.concat projects "-home-ledgers")
           Sources.financial_mark));
-  Node.mkdir_p (at "home/Documents");
+  Fs.mkdir_p (at "home/Documents");
   Sys.rename (at "home/books") (at "home/Documents/books");
   rm_rf "home/acct";
   Sys.remove (at "home/kept/main.beancount");
@@ -4159,7 +4159,7 @@ let judging_rules () =
   let root = fixture () in
   let at p = Filename.concat root p in
   let touch p =
-    Node.mkdir_p (Filename.dirname (at p));
+    Fs.mkdir_p (Filename.dirname (at p));
     Out_channel.with_open_bin (at p) ignore
   in
   let gave = ref [] and listed = ref [] in
@@ -4193,7 +4193,7 @@ let judging_rules () =
       Alcotest.(check (list string)) "and is not listed" [] !listed;
       (* Only the walk above a temp root is skipped. *)
       touch "home/tmpbooks/main.beancount";
-      Node.mkdir_p (at "home/tmpbooks/work/app");
+      Fs.mkdir_p (at "home/tmpbooks/work/app");
       Alcotest.(check bool)
         "books above the path are seen without a root" true
         (fin (at "home/tmpbooks/work/app"));
@@ -4228,7 +4228,7 @@ let judging_rules () =
       for i = 1 to 8 do
         touch (Printf.sprintf "home/big/f%d.txt" i)
       done;
-      Node.mkdir_p (at "home/big/app");
+      Fs.mkdir_p (at "home/big/app");
       let memo = Hashtbl.create 8 in
       gave := [];
       let j = judging () in
@@ -4294,7 +4294,7 @@ let judging_rules () =
       let session ?(dir = projects) ?(file = "s0.jsonl") ?(title = "T") name cwd
           =
         let project = Filename.concat dir name in
-        Node.mkdir_p project;
+        Fs.mkdir_p project;
         write_file
           (Filename.concat project file)
           [
@@ -4329,7 +4329,7 @@ let judging_rules () =
               [ Filename.concat timed_project "s0.jsonl" ]));
       Alcotest.(check bool) "and marked" true (mark timed_project);
       (* Through the projects directory. *)
-      Node.mkdir_p (at "projects");
+      Fs.mkdir_p (at "projects");
       let since = Unix.gettimeofday () -. 86400. in
       let titles ?(dir = projects) ?(j = judging ()) () =
         Sources.session_titles ~root ~history:(at "absent.jsonl") ~judging:j
@@ -4376,7 +4376,7 @@ let judging_rules () =
         (List.mem "Read later" (titles ~j:(judging ~max_entries:100 ()) ()));
       (* A project named under a temp root is skipped by its name, never decoded or opened. *)
       let other = at "projects2" in
-      Node.mkdir_p (at "home/scratch/trap");
+      Fs.mkdir_p (at "home/scratch/trap");
       touch "home/scratch/trap/books.beancount";
       let trap_name = Sources.encode_segment (at "home/scratch/trap") in
       let trap = session ~dir:other trap_name (at "home/scratch/trap") in
@@ -4392,7 +4392,7 @@ let judging_rules () =
         (List.mem (at "home/scratch/trap") !listed);
       Alcotest.(check bool) "no mark either" false (mark trap);
       (* A look-alike folder beside the root is not under it. *)
-      Node.mkdir_p (at "home/scratch-two/app");
+      Fs.mkdir_p (at "home/scratch-two/app");
       ignore
         (session ~dir:other ~title:"Beside the root"
            (Sources.encode_segment "/home/scratch-two/app")
@@ -4407,7 +4407,7 @@ let judging_fail_closed () =
   let root = fixture () in
   let at p = Filename.concat root p in
   let touch p =
-    Node.mkdir_p (Filename.dirname (at p));
+    Fs.mkdir_p (Filename.dirname (at p));
     Out_channel.with_open_bin (at p) ignore
   in
   let gave = ref [] and listed = ref [] in
@@ -4464,7 +4464,7 @@ let judging_fail_closed () =
   for i = 1 to 8 do
     touch (Printf.sprintf "s1/tmp/f%d" i)
   done;
-  Node.mkdir_p (at "s1/tmp-scratch/x");
+  Fs.mkdir_p (at "s1/tmp-scratch/x");
   listed := [];
   Alcotest.(check (list string))
     "a name under a temp root past the cap reads as the folder beside it"
@@ -4477,14 +4477,14 @@ let judging_fail_closed () =
   for i = 1 to 8 do
     touch (Printf.sprintf "home/s2/wide/decoy%d" i)
   done;
-  Node.mkdir_p (at "home/s2/wide/proj/x");
+  Fs.mkdir_p (at "home/s2/wide/proj/x");
   Alcotest.(check (list string))
     "a folder past the cap decodes"
     [ at "home/s2/wide/proj/x" ]
     (decode ~j:(judging ()) "home/s2" "-wide-proj-x");
   (* Matches past the cap cannot be judged. *)
   List.iter
-    (fun n -> Node.mkdir_p (at ("s3/many/" ^ n)))
+    (fun n -> Fs.mkdir_p (at ("s3/many/" ^ n)))
     [ "x.a"; "x_a"; "x a"; "x,a"; "x;a"; "x:a" ];
   gave := [];
   Alcotest.(check bool)
@@ -4513,7 +4513,7 @@ let judging_fail_closed () =
   for i = 1 to 8 do
     touch (Printf.sprintf "s5/m/n%d" i)
   done;
-  Node.mkdir_p (at "s5/m-n");
+  Fs.mkdir_p (at "s5/m-n");
   let j = judging ~max_streamed:5 () in
   Alcotest.(check (list string))
     "the other branch is found"
@@ -4529,7 +4529,7 @@ let judging_fail_closed () =
   let projects = at "projects" in
   let project ?(file = "s0.jsonl") name cwd =
     let dir = Filename.concat projects name in
-    Node.mkdir_p dir;
+    Fs.mkdir_p dir;
     write_file (Filename.concat dir file)
       [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} cwd ];
     dir
@@ -4588,7 +4588,7 @@ let judging_fail_closed () =
   let projects2 = at "projects2" in
   let session ~title name cwd =
     let dir = Filename.concat projects2 name in
-    Node.mkdir_p dir;
+    Fs.mkdir_p dir;
     write_file
       (Filename.concat dir "s0.jsonl")
       [
@@ -4597,8 +4597,8 @@ let judging_fail_closed () =
       ];
     dir
   in
-  Node.mkdir_p (at "home2/idle");
-  Node.mkdir_p (at "home2/active");
+  Fs.mkdir_p (at "home2/idle");
+  Fs.mkdir_p (at "home2/active");
   let idle = session ~title:"Idle" "-a-idle" (at "home2/idle") in
   ignore (session ~title:"Active" "-b-active" (at "home2/active"));
   let old = Unix.gettimeofday () -. (3. *. 86400.) in
@@ -4640,9 +4640,9 @@ let judging_fail_closed () =
         (Sys.file_exists (Filename.concat idle Sources.financial_mark)));
   (* A folder that refuses to open leaves the project unread, and the member is told. *)
   if Unix.geteuid () <> 0 then (
-    Node.mkdir_p (at "home3/locked");
+    Fs.mkdir_p (at "home3/locked");
     let projects3 = at "projects3" in
-    Node.mkdir_p (Filename.concat projects3 "-locked");
+    Fs.mkdir_p (Filename.concat projects3 "-locked");
     write_file
       (Filename.concat projects3 "-locked/s0.jsonl")
       [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} (at "home3/locked") ];
@@ -4703,7 +4703,7 @@ let judging_round_three () =
   let root = fixture () in
   let at p = Filename.concat root p in
   let touch p =
-    Node.mkdir_p (Filename.dirname (at p));
+    Fs.mkdir_p (Filename.dirname (at p));
     Out_channel.with_open_bin (at p) ignore
   in
   let gave = ref [] in
@@ -4766,7 +4766,7 @@ let judging_round_three () =
                ~memo:(Hashtbl.create 8) (at "r1n")));
       (* The verdict and the mark. *)
       let project = at "proj" in
-      Node.mkdir_p project;
+      Fs.mkdir_p project;
       write_file
         (Filename.concat project "s.jsonl")
         [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} (at "r1") ];
@@ -4784,8 +4784,8 @@ let judging_round_three () =
       for i = 1 to 8 do
         touch (Printf.sprintf "big/f%d.txt" i)
       done;
-      Node.mkdir_p (at "big/p1");
-      Node.mkdir_p (at "big/p2");
+      Fs.mkdir_p (at "big/p1");
+      Fs.mkdir_p (at "big/p2");
       let j = judging () and memo = Hashtbl.create 8 in
       Alcotest.(check bool)
         "a project in the big folder cannot be judged" true
@@ -4796,7 +4796,7 @@ let judging_round_three () =
         [ at "big/p2" ]
         (Sources.decode_project_dir ~root ~memo ~judging:j "-big-p2");
       let p2 = at "projs/-big-p2" in
-      Node.mkdir_p p2;
+      Fs.mkdir_p p2;
       Alcotest.(check string)
         "and it is unjudged, since the big folder cannot be" "unjudged"
         (verdict_name
@@ -4823,7 +4823,7 @@ let judging_round_three () =
               [ ("permission", at "locked/child") ]
               !gave;
             let p = at "proj4" in
-            Node.mkdir_p p;
+            Fs.mkdir_p p;
             write_file
               (Filename.concat p "s.jsonl")
               [
@@ -4874,14 +4874,14 @@ let judging_round_three () =
       in
       Alcotest.(check bool) "not begun at first" true (!(j.deadline) = infinity);
       let own = at "own" in
-      Node.mkdir_p own;
+      Fs.mkdir_p own;
       write_file (Filename.concat own "s.jsonl") [ "{}" ];
       ignore (Sources.session_files ~root ~judging:j own);
       Alcotest.(check bool)
         "a project directory's own transcripts begin nothing" true
         (!(j.deadline) = infinity);
       now := 130.;
-      Node.mkdir_p (at "many/-x");
+      Fs.mkdir_p (at "many/-x");
       ignore (Sources.session_files ~root ~judging:j (at "many"));
       Alcotest.(check (float 0.001))
         "the first project directory begins it" 430. !(j.deadline);
@@ -4889,8 +4889,8 @@ let judging_round_three () =
       ignore (Sources.session_files ~root ~judging:j (at "many"));
       Alcotest.(check (float 0.001)) "and it begins once" 430. !(j.deadline);
       (* R7. A decoding given up in part is not a verdict. *)
-      Node.mkdir_p (at "split/a/b");
-      Node.mkdir_p (at "split/a-b");
+      Fs.mkdir_p (at "split/a/b");
+      Fs.mkdir_p (at "split/a-b");
       let refuse_a d =
         if d = at "split/a" then
           raise (Unix.Unix_error (Unix.EACCES, "opendir", d))
@@ -4911,7 +4911,7 @@ let judging_round_three () =
         (Sources.decode_project_dir ~root:split_root ~judging:j7 "-a-b");
       Unix.putenv "HOME" split_root;
       let idle = at "idle7/-a-b" in
-      Node.mkdir_p idle;
+      Fs.mkdir_p idle;
       Alcotest.(check string)
         "an idle project is unjudged" "unjudged"
         (verdict_name
@@ -4921,7 +4921,7 @@ let judging_round_three () =
         "with no mark" false
         (Sys.file_exists (Filename.concat idle Sources.financial_mark));
       let bare = at "bare7/-a-b" in
-      Node.mkdir_p bare;
+      Fs.mkdir_p bare;
       write_file (Filename.concat bare "s.jsonl") [ {|{"type":"user"}|} ];
       Alcotest.(check string)
         "a project with no transcript path is unjudged too" "unjudged"
@@ -4933,7 +4933,7 @@ let judging_round_three () =
         "with no mark" false
         (Sys.file_exists (Filename.concat bare Sources.financial_mark));
       let named = at "named7/-a-b" in
-      Node.mkdir_p named;
+      Fs.mkdir_p named;
       write_file
         (Filename.concat named "s.jsonl")
         [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} (at "split/a-b") ];
@@ -4956,7 +4956,7 @@ let judging_round_three () =
         { (judging ~max_entries:100 ()) with Sources.max_streamed = 5 }
       in
       let capped = at "capped7/-a-b" in
-      Node.mkdir_p capped;
+      Fs.mkdir_p capped;
       write_file
         (Filename.concat capped "s.jsonl")
         [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} (at "split/a-b") ];
@@ -4967,7 +4967,7 @@ let judging_round_three () =
               ~cache:(Hashtbl.create 8) ~memo:(Hashtbl.create 8) capped
               [ Filename.concat capped "s.jsonl" ]));
       let capped_bare = at "capped7b/-a-b" in
-      Node.mkdir_p capped_bare;
+      Fs.mkdir_p capped_bare;
       Alcotest.(check string)
         "and with no transcript path the project is not judged" "unjudged"
         (verdict_name
@@ -4979,11 +4979,11 @@ let judging_round_three () =
         touch (Printf.sprintf "split9/a/f%d.txt" i)
       done;
       touch "split9/a/b/main.beancount";
-      Node.mkdir_p (at "split9/a-b");
+      Fs.mkdir_p (at "split9/a-b");
       let split9 = at "split9" in
       Unix.putenv "HOME" split9;
       let kept = at "kept9/-a-b" in
-      Node.mkdir_p kept;
+      Fs.mkdir_p kept;
       write_file
         (Filename.concat kept "s.jsonl")
         [ Printf.sprintf {|{"type":"user","cwd":"%s"}|} (at "split9/a-b") ];
@@ -5001,7 +5001,7 @@ let judging_round_three () =
       Unix.putenv "HOME" split_root;
       (* The mark. A mark that cannot be stat'ed is cannot-judge, never overwritten or removed. *)
       let marked_proj dir =
-        Node.mkdir_p dir;
+        Fs.mkdir_p dir;
         Unix.symlink
           (Filename.concat dir ".digestif-financial")
           (Filename.concat dir ".digestif-financial")
@@ -5073,13 +5073,13 @@ let judging_round_three () =
 let judging_home_under_temp () =
   let root = fixture () in
   let at p = Filename.concat root p in
-  Node.mkdir_p (at "home/code/books");
+  Fs.mkdir_p (at "home/code/books");
   Out_channel.with_open_bin (at "home/code/books/main.beancount") ignore;
-  Node.mkdir_p (at "home/code/app");
+  Fs.mkdir_p (at "home/code/app");
   let projects = at "projects" in
   let session name cwd title =
     let project = Filename.concat projects name in
-    Node.mkdir_p project;
+    Fs.mkdir_p project;
     write_file
       (Filename.concat project "s.jsonl")
       [
@@ -5132,11 +5132,11 @@ let sessions_corpus_case ~max_entries c =
       List.iter (fun d -> Unix.chmod d 0o700) locked;
       Unix.putenv "HOME" (Option.value saved ~default:""))
     (fun () ->
-      Node.mkdir_p home;
-      List.iter (fun d -> Node.mkdir_p (at d)) (strs "dirs");
+      Fs.mkdir_p home;
+      List.iter (fun d -> Fs.mkdir_p (at d)) (strs "dirs");
       List.iter
         (fun f ->
-          Node.mkdir_p (Filename.dirname (at f));
+          Fs.mkdir_p (Filename.dirname (at f));
           Out_channel.with_open_bin (at f) ignore)
         (strs "files");
       (match member "crowded" c with
@@ -5145,27 +5145,27 @@ let sessions_corpus_case ~max_entries c =
           List.iter
             (fun x ->
               let d = at (to_string (member "dir" x)) in
-              Node.mkdir_p d;
+              Fs.mkdir_p d;
               for i = 0 to to_int (member "entries" x) - 1 do
                 Out_channel.with_open_bin
                   (Filename.concat d (Printf.sprintf "e%d.txt" i))
                   ignore
               done)
             (to_list l));
-      List.iter Node.mkdir_p slow;
+      List.iter Fs.mkdir_p slow;
       (match member "symlinks" c with
       | `Null -> ()
       | l ->
           List.iter
             (fun x ->
               let p = at (to_string (member "path" x)) in
-              Node.mkdir_p (Filename.dirname p);
+              Fs.mkdir_p (Filename.dirname p);
               Unix.symlink (to_string (member "to" x)) p)
             (to_list l));
       let projects = Filename.concat home ".claude/projects" in
       let name = Sources.encode_segment (at (to_string (member "project" c))) in
       let dir = Filename.concat projects name in
-      Node.mkdir_p dir;
+      Fs.mkdir_p dir;
       let cwd =
         match member "cwd" c with
         | `Null -> ""
@@ -5267,10 +5267,10 @@ let () =
 let blocked_fixture names =
   let root = fixture () in
   let at p = Filename.concat root p in
-  Node.mkdir_p (at "home");
+  Fs.mkdir_p (at "home");
   List.iter
     (fun n ->
-      Node.mkdir_p (at ("projects/" ^ n));
+      Fs.mkdir_p (at ("projects/" ^ n));
       write_file
         (at ("projects/" ^ n ^ "/s.jsonl"))
         [ {|{"type":"user","message":{"role":"user","content":"A prompt"}}|} ])
@@ -5318,7 +5318,7 @@ let judging_abandons_a_blocked_folder () =
     blocked_fixture [ "-home-cloud-a"; "-home-cloud-b"; "-home-code-app" ]
   in
   List.iter
-    (fun d -> Node.mkdir_p (at d))
+    (fun d -> Fs.mkdir_p (at d))
     [ "home/cloud/a"; "home/cloud/b"; "home/code/app" ];
   reading_blocked ~root ~folder:(at "home/cloud") (fun j gave pids pool ->
       let began = Unix.gettimeofday () in
@@ -5357,7 +5357,7 @@ let judging_abandons_a_blocked_folder () =
    name reads as finance: no other child of home is listed. *)
 let judging_home_lists_no_child () =
   let root, at = blocked_fixture [ "-home" ] in
-  List.iter (fun d -> Node.mkdir_p (at d)) [ "home/cloud"; "home/finance" ];
+  List.iter (fun d -> Fs.mkdir_p (at d)) [ "home/cloud"; "home/finance" ];
   let read folder =
     reading_blocked ~root ~folder (fun j _ pids _ ->
         let listed = ref [] in
@@ -5385,7 +5385,7 @@ let judging_home_lists_no_child () =
 let judging_refusal_keeps_its_reason () =
   let root = fixture () in
   let x = Filename.concat root "x" in
-  Node.mkdir_p (Filename.concat x "y");
+  Fs.mkdir_p (Filename.concat x "y");
   for i = 0 to 7 do
     Out_channel.with_open_bin
       (Filename.concat x (Printf.sprintf "e%d.txt" i))
@@ -5436,7 +5436,7 @@ let judging_refusal_keeps_its_reason () =
 let machine_scan_cannot_judge () =
   let home = fixture () in
   let d = Filename.concat home "code/app" in
-  Node.mkdir_p (Filename.concat d ".git");
+  Fs.mkdir_p (Filename.concat d ".git");
   write_file
     (Filename.concat d ".git/config")
     [ {|[remote "origin"]|}; "\turl = https://github.com/o/app.git" ];
@@ -5480,7 +5480,7 @@ let machine_scan_cannot_judge () =
 (* A project directory's name decodes to the paths it can name that exist. *)
 let project_dirs () =
   let root = fixture () in
-  let mk p = Node.mkdir_p (Filename.concat root p) in
+  let mk p = Fs.mkdir_p (Filename.concat root p) in
   mk "Users/member/code/my-app/.git";
   mk "Users/member/code/my/app";
   mk "Users/member/.hidden/tool";
@@ -5509,13 +5509,13 @@ let project_dirs () =
        [ "caf\xc3\xa9"; "\xf0\x9f\x93\x92x"; "a\xffb"; "\xe2\x82\xac" ]);
   let home = fixture () in
   let repo = Filename.concat home "Claude/Projects/fetcher" in
-  Node.mkdir_p (Filename.concat repo ".git");
-  Node.mkdir_p (Filename.concat home "Claude/Projects/notes");
+  Fs.mkdir_p (Filename.concat repo ".git");
+  Fs.mkdir_p (Filename.concat home "Claude/Projects/notes");
   (* A repository a session worked in outside the chosen folders is never proposed (DIG-513). *)
-  Node.mkdir_p (Filename.concat home "Desktop/projects/athena/.git");
+  Fs.mkdir_p (Filename.concat home "Desktop/projects/athena/.git");
   List.iter
     (fun p ->
-      Node.mkdir_p
+      Fs.mkdir_p
         (Filename.concat home
            (".claude/projects/" ^ Sources.encode_segment ("/" ^ p))))
     [
@@ -5541,10 +5541,10 @@ let project_dirs () =
   let exports = Filename.concat home "code/exports" in
   let app = Filename.concat home "code/payments-app" in
   List.iter
-    (fun d -> Node.mkdir_p (Filename.concat d ".git"))
+    (fun d -> Fs.mkdir_p (Filename.concat d ".git"))
     [ books; exports; app ];
   Out_channel.with_open_bin (Filename.concat books "main.beancount") ignore;
-  Node.mkdir_p (Filename.concat exports "2026");
+  Fs.mkdir_p (Filename.concat exports "2026");
   Out_channel.with_open_bin (Filename.concat exports "2026/Checking.QFX") ignore;
   Out_channel.with_open_bin (Filename.concat app "ledger.ts") ignore;
   Unix.putenv "HOME" home;
@@ -5564,7 +5564,7 @@ let many_repos () =
   let home = tmpdir () in
   let code = Filename.concat home "code" in
   for i = 0 to 44 do
-    Node.mkdir_p (Filename.concat code (Printf.sprintf "a%02d/.git" i))
+    Fs.mkdir_p (Filename.concat code (Printf.sprintf "a%02d/.git" i))
   done;
   let git repo args =
     let cmd =
@@ -5585,7 +5585,7 @@ let many_repos () =
   in
   let real name subject =
     let repo = Filename.concat code name in
-    Node.mkdir_p repo;
+    Fs.mkdir_p repo;
     git repo [ "init"; "-q" ];
     git repo [ "commit"; "-q"; "--allow-empty"; "-m"; subject ];
     repo
@@ -5631,7 +5631,7 @@ let readers_honor_choices () =
   in
   let repo name =
     let dir = Filename.concat root name in
-    Node.mkdir_p dir;
+    Fs.mkdir_p dir;
     git dir [ "init"; "-q"; "-b"; "main" ];
     commit dir (name ^ " owned");
     dir
@@ -5745,7 +5745,7 @@ let approved_repository_gains_books () =
   let home = fixture () in
   let clone name =
     let d = Filename.concat home ("code/" ^ name) in
-    Node.mkdir_p (Filename.concat d ".git");
+    Fs.mkdir_p (Filename.concat d ".git");
     write_file
       (Filename.concat d ".git/config")
       [ {|[remote "origin"]|}; "\turl = https://github.com/o/" ^ name ^ ".git" ];
@@ -5965,7 +5965,7 @@ let setup_chat_inbox n dir =
   let prompts =
     Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
   in
-  Node.mkdir_p prompts;
+  Fs.mkdir_p prompts;
   let default = "Read what reaches me.\n" in
   Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
       output_string oc default);
@@ -6199,7 +6199,7 @@ let first_note_states () =
     "the run is not held by it" true
     (Store.Notes.waiting n.log = []);
   let dir = Filename.concat n.dir "behaviors/nightly" in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   Out_channel.with_open_bin (Filename.concat dir "progress.json") (fun oc ->
       output_string oc {|{"step":"reading","sources":["Git repositories"]}|});
   Alcotest.(check string) "its step" "reading" (s "step" (progress ()));
@@ -6414,7 +6414,7 @@ let machine_scan_stored () =
   let home = tmpdir () in
   let clone name =
     let d = Filename.concat home ("code/" ^ name) in
-    Node.mkdir_p (Filename.concat d ".git");
+    Fs.mkdir_p (Filename.concat d ".git");
     d
   in
   let app = clone "app" in
@@ -6498,7 +6498,7 @@ let machine_scan_stored () =
 let machine_scan_holds_no_lock () =
   let home = tmpdir () in
   let d = Filename.concat home "code/app" in
-  Node.mkdir_p (Filename.concat d ".git");
+  Fs.mkdir_p (Filename.concat d ".git");
   write_file
     (Filename.concat d ".git/config")
     [ {|[remote "origin"]|}; "\turl = https://github.com/o/app.git" ];
@@ -6550,8 +6550,8 @@ let machine_scan_incremental () =
   in
   let clone name =
     let d = Filename.concat home ("code/" ^ name) in
-    Node.mkdir_p (Filename.concat d ".git");
-    Node.mkdir_p (Filename.concat d "docs");
+    Fs.mkdir_p (Filename.concat d ".git");
+    Fs.mkdir_p (Filename.concat d "docs");
     config d ("https://github.com/o/" ^ name ^ ".git");
     d
   in
@@ -6561,8 +6561,7 @@ let machine_scan_incremental () =
   let from_home d =
     String.sub d (String.length home) (String.length d - String.length home)
   in
-  Node.mkdir_p
-    (Filename.concat projects (Sources.encode_segment (from_home app)));
+  Fs.mkdir_p (Filename.concat projects (Sources.encode_segment (from_home app)));
   settle home;
   let saved = Sys.getenv_opt "HOME" in
   Unix.putenv "HOME" home;
@@ -6990,7 +6989,7 @@ let work_run_scan () =
   in
   let clone ?remote name =
     let d = Filename.concat home ("code/" ^ name) in
-    Node.mkdir_p d;
+    Fs.mkdir_p d;
     git d [ "init"; "-q" ];
     Option.iter (fun r -> git d [ "remote"; "add"; "origin"; r ]) remote;
     d
@@ -7148,7 +7147,7 @@ let commit_authors_owned () =
 let author_proposal () =
   let home = tmpdir () in
   let repo = Filename.concat home "code/app" in
-  Node.mkdir_p repo;
+  Fs.mkdir_p repo;
   let git args =
     Alcotest.(check int)
       (String.concat " " args) 0
@@ -7604,7 +7603,7 @@ let ask_agent () =
   let prompts =
     Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
   in
-  Node.mkdir_p prompts;
+  Fs.mkdir_p prompts;
   Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
       output_string oc "Read what reaches me.\n");
   Alcotest.(check int) "an unknown item" 404 (fst (ask "item-none"));
@@ -7979,7 +7978,7 @@ let agent () =
         !checked;
       Alcotest.(check int) "not saved" 404 (fst (call n c "settings/agent"));
       let nightly = Filename.concat n.dir "behaviors/nightly" in
-      Node.mkdir_p nightly;
+      Fs.mkdir_p nightly;
       let config = Filename.concat nightly "config.json" in
       Yojson.Safe.to_file config
         (`Assoc [ ("harness", `String "/old/claude"); ("brief", `String "b") ]);
@@ -14357,7 +14356,7 @@ let inbox_agent () =
   let prompts =
     Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
   in
-  Node.mkdir_p prompts;
+  Fs.mkdir_p prompts;
   let default = "Read what reaches me.\n" in
   Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
       output_string oc default);
@@ -14633,7 +14632,7 @@ let inbox_practices () =
   let prompts =
     Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
   in
-  Node.mkdir_p prompts;
+  Fs.mkdir_p prompts;
   Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
       output_string oc "Read what reaches me.\n");
   let _, p = call "settings/inbox_agent" in
@@ -14762,7 +14761,7 @@ let inbox_practice_credits () =
   let prompts =
     Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
   in
-  Node.mkdir_p prompts;
+  Fs.mkdir_p prompts;
   Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
       output_string oc "Read what reaches me.\n");
   ignore (call "settings/inbox_agent");
@@ -15528,7 +15527,7 @@ let could_not_run_last_try () =
   let day1 = day0 +. 86400. in
   let d1 = Behaviors.local_date day1 in
   let dir = Filename.concat n.dir "behaviors/nightly" in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   settle ~date:d1 ~at:day1 "exited 1";
   settle ~date:d1 ~at:(day1 +. 60.) "exited 1";
   told "two tries failed" 0;
@@ -15637,7 +15636,7 @@ let nightly_note_log () =
   Alcotest.(check (list string)) "no log yet" [] (lines ());
   let dir = Filename.concat n.Node.dir "behaviors" in
   let logs = Filename.concat dir "nightly/logs" in
-  Node.mkdir_p logs;
+  Fs.mkdir_p logs;
   let write path text =
     Out_channel.with_open_bin path (fun oc -> output_string oc text)
   in
@@ -15672,7 +15671,7 @@ let inbox_agent_log () =
   in
   Alcotest.(check (list string)) "no log yet" [] (lines ());
   let dir = Filename.concat n.Node.dir "behaviors" in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   Out_channel.with_open_bin (Filename.concat dir "read.log") (fun oc ->
       for i = 1 to 250 do
         Printf.fprintf oc "line %d\n" i

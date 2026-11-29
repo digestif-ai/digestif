@@ -2499,7 +2499,7 @@ module Agent = struct
       | _ -> []
       | exception (Sys_error _ | Yojson.Json_error _) -> []
     in
-    Node.mkdir_p dir;
+    Fs.mkdir_p dir;
     Yojson.Safe.to_file file
       (`Assoc
          (("harness", str a.path)

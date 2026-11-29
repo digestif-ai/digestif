@@ -393,7 +393,7 @@ let read_token dir =
 
 let write_token dir token =
   try
-    Node.mkdir_p dir;
+    Fs.mkdir_p dir;
     Out_channel.with_open_bin (token_file dir) (fun oc ->
         output_string oc token);
     Ok ()

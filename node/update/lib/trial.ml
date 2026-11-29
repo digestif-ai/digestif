@@ -39,7 +39,7 @@ let load dir =
   | exception Sys_error _ -> None
   | bytes -> Result.to_option (of_string bytes)
 
-let save dir t = State.write_atomic (Layout.trial_path dir) (to_string t)
+let save dir t = Fs.write_atomic (Layout.trial_path dir) (to_string t)
 let clear dir = try Sys.remove (Layout.trial_path dir) with Sys_error _ -> ()
 
 (* Switch to a staged release: record the trial first, then move current, so a crash between the

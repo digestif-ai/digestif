@@ -78,7 +78,7 @@ let source_tree home =
   let repo name subjects =
     let dir = Filename.concat root name in
     if not (Sys.file_exists (Filename.concat dir ".git")) then begin
-      Node.mkdir_p dir;
+      Fs.mkdir_p dir;
       git dir [ "init"; "-q" ];
       List.iteri
         (fun i s ->
@@ -96,7 +96,7 @@ let source_tree home =
   in
   let dotfiles = repo "dotfiles" [ "Tidy shell aliases" ] in
   let sessions = Filename.concat root "claude/projects/side-project" in
-  Node.mkdir_p sessions;
+  Fs.mkdir_p sessions;
   Out_channel.with_open_bin (Filename.concat sessions "session.jsonl")
     (fun oc ->
       output_string oc
@@ -159,7 +159,7 @@ let repositories log ~at home =
    spawned. *)
 let program root name body =
   let dir = Filename.concat root "bin" in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   let p = Filename.concat dir name in
   Out_channel.with_open_gen [ Open_creat; Open_trunc; Open_wronly ] 0o755 p
     (fun oc -> output_string oc ("#!/bin/sh\n" ^ body));
