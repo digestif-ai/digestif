@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AwakeClock, TICK_MS } from "./awake.ts";
-import { readDenyList, type DenyEntry } from "./deny.ts";
 
 /**
  * A harness that writes nothing for this long, on a clock that stops while the machine sleeps, is
@@ -691,51 +690,6 @@ export function sessionCookieName(base: URL): string {
 
 function sessionHeaders(base: URL, session: string): Record<string, string> {
   return { cookie: `${sessionCookieName(base)}=${session}`, "digestif-local": "1" };
-}
-
-/** What the node serves a run: the brief, Rules, Learnings and the deny list. */
-export interface NodeContext {
-  brief: string;
-  rules: string;
-  learnings: string;
-  deny: DenyEntry[];
-}
-
-/**
- * The brief, the rules text, Learnings and the deny list from the node's local API (GET
- * /api/v0/brief, /rules, /learnings and /rules/deny, spec/digestif-node.json). The node binds
- * 127.0.0.1 only, so any other host is refused before the headers are sent anywhere. Either the
- * interim `{ node, session }` or the handoff's `{ url, headers }`, whose headers go as given; `null`
- * (the node serves no web UI) is all empty. Learnings the node does not serve yet are empty.
- */
-export async function fetchContext(access: NodeAccess | ApiAccess | null): Promise<NodeContext> {
-  if (access === null) return { brief: "", rules: "", learnings: "", deny: [] };
-  const given = "url" in access;
-  const base = new URL(given ? access.url : access.node);
-  if (base.protocol !== "http:" || !LOOPBACK.has(base.hostname)) {
-    throw new Error(`the node's API must be its loopback address (http://127.0.0.1:<port>), not ${base.origin}`);
-  }
-  const headers = given ? access.headers : sessionHeaders(base, access.session);
-  const json = async (path: string): Promise<unknown> => {
-    const res = await fetch(new URL(`/api/v0/${path}`, base), { headers, signal: AbortSignal.timeout(5_000) });
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-    return res.json();
-  };
-  const text = (body: unknown) => {
-    const t = (body as { text?: unknown }).text;
-    return typeof t === "string" ? t : "";
-  };
-  return {
-    brief: text(await json("brief")),
-    rules: text(await json("rules")),
-    // A node that does not serve Learnings (404, or 501 not built) has none; any other failure, a
-    // timeout or a server error, is a failed read (DIG-204).
-    learnings: await json("learnings").then(text, (e: Error) => {
-      if (/: HTTP (404|501)$/.test(e.message)) return "";
-      throw e;
-    }),
-    deny: readDenyList(await json("rules/deny")),
-  };
 }
 
 /** The node's local API, checked to be its loopback address, and the headers every request carries. */

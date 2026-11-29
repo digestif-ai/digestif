@@ -16,7 +16,8 @@ import { AwakeClock } from "./awake.ts";
 import { readRecord, type PartialReading, type SourceCause, type SourceProgress } from "./extract.ts";
 import type { Unjudged } from "./sessions.ts";
 import { authorKey, dateTimeWithOffset, repositoryKey, sourceKey, type End, type Start } from "./record.ts";
-import { modelPiiCheck, modelRulesCheck, runChecks, type ModelCheck } from "./checks.ts";
+import { memberChecks, runChecks, type ChecksOptions, type ModelCheck } from "./checks.ts";
+import type { RunContext } from "./context.ts";
 import { dropRepeatedQuestions, earlierQuestionsText, EARLIER_QUESTION_DAYS, inWindow, type RecentQuestion } from "./earlier.ts";
 import { closeQuestions, type Ask, type OpenQuestion, type QuestionsAccess } from "./closer.ts";
 import type { DenyEntry } from "./deny.ts";
@@ -376,7 +377,7 @@ export interface NightlyOptions {
   onReading?: (p: SourceProgress) => void;
   /** What ~ expands to in source paths. */
   home?: string;
-  /** Names of the circle's members and agents, which the checks never remove. */
+  /** Names of the circle's members and agents, which the checks never remove, when there is no context. */
   allow?: string[];
   writer?: WriterOptions;
   /**
@@ -387,14 +388,17 @@ export interface NightlyOptions {
   questions?: QuestionsAccess;
   /** The closer's model; by default the writer's harness answers it. */
   closer?: Ask;
-  /** The member's deny list, when the context does not carry it. */
+  /** The member's deny list, when there is no context. */
   deny?: DenyEntry[];
   /** The PII check's model; by default the writer's harness answers it (src/checks.ts). */
   pii?: ModelCheck;
   /** The Rules check; by default the writer's harness answers it over the rules and Learnings. */
   rules?: ModelCheck;
-  /** Brief, rules, Learnings and the deny list, read from the node. */
-  context?: () => Promise<{ brief: string; rules: string; learnings?: string; deny?: DenyEntry[] }>;
+  /**
+   * What the writer and the checks run against, resolved from the node and the member's overrides
+   * (src/context.ts resolveContext). Absent: the writer's own brief and rules, `allow` and `deny`.
+   */
+  context?: () => Promise<RunContext>;
   /** Whether the member saved auto approval, read after writing; absent or failing is no. */
   autoApprove?: () => Promise<boolean>;
   /**
@@ -523,25 +527,17 @@ async function revise(o: NightlyOptions, rv: { noteId: string; sources: string[]
   if (late !== undefined) return unrevised(late);
   // A context that cannot be read leaves the note unwritten: the checks would pass it against no
   // Rules, no Learnings and no deny list (DIG-204).
-  const read = await readContext(o);
-  if (typeof read === "string") return unrevised(read);
-  const context = read;
-  const ctx = o.writer?.brief === undefined && o.writer?.rules === undefined && context ? { brief: context.brief, rules: context.rules } : undefined;
+  const context = await readContext(o);
+  if (typeof context === "string") return unrevised(context);
   // The note is in one version (a pair is never revised): the prompt that writes is the circle's live one.
   const live = o.notePrompt === undefined ? {} : await o.notePrompt().catch(() => ({}));
   const prompt = promptsOf(live, o.writer?.prompt ?? (await releasePrompt())).current;
-  const w = await writeNote(extracted.lines, { ...o.writer, ...(ctx ?? {}), learnings: context?.learnings ?? "", prompt: prompt.text });
+  const w = await writeNote(extracted.lines, { ...o.writer, brief: context.brief, rules: context.rules, learnings: context.learnings, prompt: prompt.text });
   if (w.status !== "note") return unrevised(w.status === "failed" ? `the writer failed: ${w.message}` : `the writer ended with ${w.status}`);
 
   late = begin("check");
   if (late !== undefined) return unrevised(late);
-  const harness = o.writer ?? {};
-  const checked = await runChecks(w.note, {
-    allow: o.allow ?? [],
-    deny: o.deny ?? context?.deny ?? [],
-    pii: o.pii ?? modelPiiCheck(harness),
-    rules: o.rules ?? modelRulesCheck({ ...harness, rules: o.writer?.rules ?? context?.rules ?? "", learnings: context?.learnings ?? "" }),
-  });
+  const checked = await runChecks(w.note, checksOf(o, context));
   for (const run of checked.runs) {
     const what = run.removals.map((r) => `${r.count} from ${r.part} (${r.detector ?? r.cause})`).join(", ");
     await log(`${run.check} check: ${what === "" ? "removed nothing" : `removed ${what}`}`);
@@ -563,20 +559,24 @@ async function revise(o: NightlyOptions, rv: { noteId: string; sources: string[]
   return { status: "revised", date };
 }
 
-type NodeContext = Awaited<ReturnType<NonNullable<NightlyOptions["context"]>>>;
-
 /**
- * Brief, Rules, Learnings and the deny list from the node, or why they could not be read. Absent
- * `o.context` reads nothing; a read that fails is never taken as empty, since the checks would then
- * pass a note against none of them.
+ * What the run's writer and checks use, or why it could not be read. Absent `o.context` reads
+ * nothing and is the options' own; a read that fails is never taken as empty, since the checks
+ * would then pass a note against none of them.
  */
-export async function readContext(o: Pick<NightlyOptions, "context">): Promise<NodeContext | undefined | string> {
-  if (o.context === undefined) return undefined;
+export async function readContext(o: Pick<NightlyOptions, "context" | "writer" | "allow" | "deny">): Promise<RunContext | string> {
+  if (o.context === undefined) return { brief: o.writer?.brief ?? "", rules: o.writer?.rules ?? "", learnings: "", deny: o.deny ?? [], allow: o.allow ?? [] };
   try {
     return await o.context();
   } catch (e) {
     return `the Rules, Learnings and deny list could not be read: ${(e as Error).message}`;
   }
+}
+
+/** Both checks over the run's context; a test's own models stand in for the harness's. */
+function checksOf(o: NightlyOptions, context: RunContext): ChecksOptions {
+  const checks = memberChecks(o.writer ?? {}, context);
+  return { ...checks, ...(o.pii === undefined ? {} : { pii: o.pii }), ...(o.rules === undefined ? {} : { rules: o.rules }) };
 }
 
 async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult> {
@@ -788,9 +788,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
   // note against no Rules, no Learnings and no deny list, and auto approval would send it (DIG-204).
   const read = await readContext(o);
   if (typeof read === "string") return fail(read);
-  const context = read;
-  const ctx = o.writer?.brief === undefined && o.writer?.rules === undefined && context ? { brief: context.brief, rules: context.rules } : undefined;
-  const learned = context?.learnings ?? "";
+  const context: RunContext = read;
   // The prompt the note is written with: the circle's live one, else the release's (ISS-51009).
   // When this member judges a suggestion, the note is written a second time with the suggested
   // prompt, from the same record, and both versions wait for the member to pick one.
@@ -804,7 +802,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     }
   };
   const prompts = promptsOf(await readPrompt(), o.writer?.prompt ?? (await releasePrompt()));
-  const w = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: prompts.current.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
+  const w = await writeNote(lines, { ...o.writer, brief: context.brief, rules: context.rules, learnings: context.learnings, prompt: prompts.current.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
   if (w.status === "note") w.note = await withoutRepeats(w.note);
   if (w.status === "signed_out") {
     await log("the harness has no login");
@@ -823,13 +821,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
   //    the checked text, and the node's signing backstop reads it again.
   late = begin("check");
   if (late !== undefined) return fail(late);
-  const harness = o.writer ?? {};
-  const checked = await runChecks(w.note, {
-    allow: o.allow ?? [],
-    deny: o.deny ?? context?.deny ?? [],
-    pii: o.pii ?? modelPiiCheck(harness),
-    rules: o.rules ?? modelRulesCheck({ ...harness, rules: o.writer?.rules ?? context?.rules ?? "", learnings: context?.learnings ?? "" }),
-  });
+  const checked = await runChecks(w.note, checksOf(o, context));
   for (const run of checked.runs) {
     const what = run.removals.map((r) => `${r.count} from ${r.part} (${r.detector ?? r.cause})`).join(", ");
     await log(`${run.check} check: ${what === "" ? "removed nothing" : `removed ${what}`}`);
@@ -890,7 +882,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     if (begin("write") !== undefined) return undefined;
     let sw;
     try {
-      sw = await writeNote(lines, { ...o.writer, ...(ctx ?? {}), learnings: learned, prompt: s.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
+      sw = await writeNote(lines, { ...o.writer, brief: context.brief, rules: context.rules, learnings: context.learnings, prompt: s.text, ...(earlierQuestions === undefined ? {} : { earlierQuestions }) });
       if (sw.status === "note") sw.note = await withoutRepeats(sw.note);
     } catch (e) {
       await log(`the suggested prompt could not be run: ${(e as Error).message}`);
@@ -901,12 +893,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
       return undefined;
     }
     if (begin("check") !== undefined) return undefined;
-    const sc = await runChecks(sw.note, {
-      allow: o.allow ?? [],
-      deny: o.deny ?? context?.deny ?? [],
-      pii: o.pii ?? modelPiiCheck(harness),
-      rules: o.rules ?? modelRulesCheck({ ...harness, rules: o.writer?.rules ?? context?.rules ?? "", learnings: context?.learnings ?? "" }),
-    });
+    const sc = await runChecks(sw.note, checksOf(o, context));
     for (const run of sc.runs) {
       const what = run.removals.map((x) => `${x.count} from ${x.part} (${x.detector ?? x.cause})`).join(", ");
       await log(`suggested version, ${run.check} check: ${what === "" ? "removed nothing" : `removed ${what}`}`);
