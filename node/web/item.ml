@@ -36,6 +36,7 @@ let subjects =
     "inbox_agent_failed";
     "send_invite";
     "review";
+    "adoption";
   ]
 
 (* Local is a property of the subject, fixed here and never set per item: a local item is never on
@@ -119,12 +120,21 @@ type t = {
   default : string option;  (** a choice's option with no pick *)
   deadline : string option;  (** when a choice's default takes effect *)
   adopted : string option;
-      (** a credit's: how the idea was adopted, [as_work] or
-          [as_how_agent_works] *)
+      (** a credit's or an adoption record's: how the idea was adopted,
+          [as_work] or [as_how_agent_works] *)
   link : string option;
       (** work's or a credit's: where the idea was filed, or already was
-          (DIG-124) *)
+          (DIG-124). An adoption record carries none. *)
+  credit : string option;
+      (** an adoption record's: the hash of the credit envelope it counts *)
 }
+
+(* DIG-807: an adoption record says who adopted an idea; it is sealed to the source readers and
+   never shown as an Inbox item. *)
+let adoption_subject = function Some "adoption" -> true | _ -> false
+
+(* The subjects whose [adopted] is read: a credit's and an adoption record's. *)
+let adopted_subject = function Some ("credit" | "adoption") -> true | _ -> false
 
 (* DIG-124: the subjects that carry where an idea was filed. *)
 let link_subject = function Some ("work" | "credit") -> true | _ -> false
@@ -134,7 +144,7 @@ let link_subject = function Some ("work" | "credit") -> true | _ -> false
 let adopted_values = [ "as_work"; "as_how_agent_works" ]
 
 let adopted_of t =
-  if t.subject <> Some "credit" then None
+  if not (adopted_subject t.subject) then None
   else Some (Option.value t.adopted ~default:"as_work")
 
 type to_ = Circle | Members of string list  (** identities *)
@@ -179,8 +189,9 @@ let to_json t : Yojson.Safe.t =
       ]
     @ opt_pair "about" t.about
     @ (if t.about = None then [] else opt_pair "quote" t.quote)
-    @ (if t.subject = Some "credit" then opt_pair "adopted" t.adopted else [])
+    @ (if adopted_subject t.subject then opt_pair "adopted" t.adopted else [])
     @ (if link_subject t.subject then opt_pair "link" t.link else [])
+    @ (if adoption_subject t.subject then opt_pair "credit" t.credit else [])
     @
     if t.kind = "choice" then
       [ ("options", `List (List.map option_json t.options)) ]
@@ -228,6 +239,16 @@ let of_json j =
     | Some s when List.mem s subjects -> Some s
     | _ -> None
   in
+  let non_blank name =
+    match str_field name j with
+    | Some s when String.trim s <> "" -> Some (String.trim s)
+    | _ -> None
+  in
+  let* () =
+    if subject = Some "adoption" && (non_blank "about" = None || non_blank "credit" = None)
+    then Error "an adoption record needs about and credit"
+    else Ok ()
+  in
   let* options, default, deadline =
     if kind <> "choice" then Ok ([], None, None)
     else
@@ -266,7 +287,7 @@ let of_json j =
       deadline;
       adopted =
         (match str_field "adopted" j with
-        | Some a when subject = Some "credit" && List.mem a adopted_values ->
+        | Some a when adopted_subject subject && List.mem a adopted_values ->
             Some a
         | _ -> None);
       link =
@@ -274,6 +295,7 @@ let of_json j =
         | Some l when link_subject subject && String.trim l <> "" ->
             Some (String.trim l)
         | _ -> None);
+      credit = (if adoption_subject subject then non_blank "credit" else None);
     }
 
 (* What the deny layer reads of an item before it is signed: every word a reader is shown. *)

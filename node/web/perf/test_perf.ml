@@ -267,6 +267,7 @@ let add_items (n : Node.t) =
             deadline = None;
             adopted = None;
             link = None;
+            credit = None;
           }
         in
         let hash, _ =

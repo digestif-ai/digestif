@@ -959,6 +959,7 @@ let send_note_questions c ~note_hash text =
               deadline = None;
               adopted = None;
               link = None;
+              credit = None;
             }
           in
           if deny_check c (Item.words item) = None then (
@@ -3764,6 +3765,7 @@ module Inbox = struct
         | Some sp -> [ ("source", Source.to_json sp) ]
         | None -> [])
       @ opt "adopted" (Item.adopted_of r.item)
+      @ opt "credit" r.item.credit
       @ [ ("options", `List (List.map Item.option_json r.item.options)) ]
       @ opt "default_option" r.item.default
       @ [
@@ -4129,6 +4131,7 @@ module Inbox = struct
                 deadline = None;
                 adopted = None;
                 link = None;
+                credit = None;
               }
             in
             let id = add_draft c ~author:me ~item ~to_ in
@@ -4441,6 +4444,7 @@ module Inbox = struct
         deadline = None;
         adopted = None;
         link = None;
+        credit = None;
       }
 
   (* The words a member is shown for who wrote an item. *)
@@ -5485,6 +5489,7 @@ module Inbox_agent = struct
         link =
           (let l = trimmed "link" j in
            if l <> "" && Item.link_subject (Some subject) then Some l else None);
+        credit = None;
       }
     in
     let to_ () = Inbox.to_of c ~me ~circle ~members in
@@ -5911,6 +5916,7 @@ module Inbox_agent = struct
         deadline = Some (Time_fmt.of_unix (c.now +. behavior_deadline));
         adopted = None;
         link = None;
+        credit = None;
       }
     in
     match Inbox.raise_item c item with
@@ -7133,6 +7139,7 @@ module Approvals = struct
               deadline = None;
               adopted = None;
               link = None;
+              credit = None;
             }
         with
         | Ok id -> A.set_item (log c) a.hash id
@@ -7865,6 +7872,7 @@ module Review = struct
         deadline = None;
         adopted = None;
         link = None;
+        credit = None;
       }
 
   (* An item whose review ended: the member's own notice reads Kept when a Keep ended it, and both
@@ -7953,6 +7961,7 @@ module Review = struct
                 deadline = None;
                 adopted = None;
                 link = None;
+                credit = None;
               }
           with
           | Ok id -> Log.set_config (log c) (k_removed me) id
