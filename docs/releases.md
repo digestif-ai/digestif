@@ -76,9 +76,11 @@ a replayed promotion a later removal undid changes nothing. A node that adopts a
 channel and finds its circle without it posts it there, and every change the node holds that the
 channel lacks is published by the next `sign --next` any admin runs (The channel).
 
-`digestif-update verify --channel <channel>` checks a manifest against the set the channel's
-`signers/` chain leaves, from the build's own; `ci/release.sh` passes it once the channel lists a
-change, so a version the new set signed reaches the test nodes and one the old set signed does not.
+`digestif-update verify --channel <channel>` checks a manifest against the trust a node reading
+the channel holds: the set the channel's `signers/` chain leaves, from the build's own, with the
+channel's revocations applied, so a release is refused while a key of that set is revoked.
+`ci/release.sh` and `relay/scripts/deploy.sh --release` always pass it, so a version the new set
+signed reaches the test nodes and a relay, and one the old set signed does not.
 
 ## Approvals
 
@@ -1504,7 +1506,7 @@ the pending step, its retry time and every refused version.
 
 **Break glass.** `relay/scripts/deploy.sh --release <version>` deploys a signed relay release by
 hand, logged in to the relay's own account: it checks the channel's manifest and signatures with
-`digestif-update verify`, and the bundle's sha256, size and migrations against the manifest, before
+`digestif-update verify --channel`, against the channel's signer set and revocations, and the bundle's sha256, size and migrations against the manifest, before
 it deploys those bytes (relay/README.md, "Operations"). It is how the first relay release reaches a
 relay that cannot accept its announcement yet, and how GOVERNANCE.md's backup holder deploys: always
 signed code, never a build.

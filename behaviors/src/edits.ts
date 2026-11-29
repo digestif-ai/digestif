@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { modelPiiCheck, modelRulesCheck, runChecks, type ModelCheck } from "./checks.ts";
+import { memberChecks, runChecks, type ModelCheck } from "./checks.ts";
 import type { DenyEntry } from "./deny.ts";
 import { reportProblem, runNode } from "./nightly.ts";
 import { agentProblem, askHarness, buildSystemPrompt, PROMPTS_DIR, type AgentProblem, type HarnessOptions } from "./writer.ts";
@@ -113,12 +113,8 @@ export async function checkEdits(o: EditsOptions): Promise<number> {
   for (const e of o.edits) {
     let checkedText = e.text;
     if (!e.checked) {
-      const r = await runChecks(e.text, {
-        allow: o.allow ?? [],
-        deny: o.deny ?? [],
-        pii: o.pii ?? modelPiiCheck(harness),
-        rules: o.rulesCheck ?? modelRulesCheck({ ...harness, rules: o.rules ?? "", learnings }),
-      });
+      const checks = memberChecks(harness, { allow: o.allow ?? [], deny: o.deny ?? [], rules: o.rules ?? "", learnings });
+      const r = await runChecks(e.text, { ...checks, ...(o.pii === undefined ? {} : { pii: o.pii }), ...(o.rulesCheck === undefined ? {} : { rules: o.rulesCheck }) });
       const runs = JSON.stringify(r.runs);
       if (r.status === "could_not_finish") {
         say(`${e.id}: the ${r.check} check could not finish: ${r.reason}`);
