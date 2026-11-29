@@ -157,6 +157,8 @@ export interface Client {
   unreadItem(id: string): Promise<ApiResponse<Item>>;
   /** Ask the agent connected on Setup about a node's own notice with a page; it answers at once and its reply arrives on the item (DIG-378). */
   askAgent(id: string): Promise<ApiResponse<ItemAgentAsk>>;
+  /** Try again on a node's own "Could not file" notice; it answers at once and the reply arrives on the item's retry (DIG-826). */
+  retryFiling(id: string): Promise<ApiResponse<Item>>;
   /** The author closes or reopens an item, naming the answer that unblocked a question. */
   closeItem(id: string, form: ItemCloseForm): Promise<ApiResponse<Item>>;
   members(page?: PageQuery): Promise<ApiResponse<MemberSummary[]>>;
@@ -282,6 +284,7 @@ export function createClient(fetchFn: Fetch = fetch): Client {
     archiveItem: (id, archived) => send(archived ? 'POST' : 'DELETE', path('items', id, 'archive')),
     unreadItem: (id) => send('POST', path('items', id, 'unread')),
     askAgent: (id) => send('POST', path('items', id, 'ask-agent')),
+    retryFiling: (id) => send('POST', path('items', id, 'retry-filing')),
     closeItem: (id, form) => send('PUT', path('items', id, 'close'), form),
     members: (page) => get(withPage(path('members'), page)),
     search: (q, limit) => get(path('search') + '?q=' + encodeURIComponent(q) + '&limit=' + String(limit)),

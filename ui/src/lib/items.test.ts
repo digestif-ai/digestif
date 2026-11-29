@@ -2,6 +2,7 @@ import {
   ItemAgentAskStatus,
   ItemDone,
   ItemKind,
+  ItemRetryStatus,
   ItemState,
   ItemStatus,
   ItemSubject,
@@ -330,6 +331,32 @@ describe('a notice that needs the member (DIG-355)', () => {
     expect(ask(ItemAgentAskStatus.Asked)).toEqual({ action: 'ask', label: 'Ask your agent', disabled: true });
     expect(ask(ItemAgentAskStatus.Answered)).toMatchObject({ disabled: false });
     expect(ask(ItemAgentAskStatus.Failed)).toMatchObject({ disabled: false });
+  });
+  describe('Try again on a Could not file notice (DIG-826)', () => {
+    const at = '2026-11-10T10:00:00.000Z';
+    const unfiled = (over: Partial<Item> = {}): Item =>
+      notice({ voice: Voice.Agent, subject: ItemSubject.Work, about: 'sha256:9', title: 'Could not file Ben’s idea: tidy', path: undefined, ...over });
+    const reply = (text: string, status = ItemRetryStatus.Answered) => ({ text, created_at: at, status });
+    it('shows Try again before any press', () => {
+      expect(noticeActions(unfiled(), here).retry).toEqual({ label: 'Try again', waiting: false });
+    });
+    it('reads as waiting while a press waits', () => {
+      const retry = { status: ItemRetryStatus.Asked, at, replies: [] };
+      expect(noticeActions(unfiled({ retry }), here).retry).toEqual({ label: 'Try again', waiting: true });
+    });
+    it('keeps the button while any idea is still unfiled', () => {
+      const retry = { status: ItemRetryStatus.Answered, at, replies: [reply('Filed a: x\nCould not file b: no access')] };
+      expect(noticeActions(unfiled({ retry }), here).retry).toEqual({ label: 'Try again', waiting: false });
+    });
+    it('drops the button once every idea is filed', () => {
+      const retry = { status: ItemRetryStatus.Answered, at, replies: [reply('Filed a: x\nAlready filed b: y')] };
+      expect(noticeActions(unfiled({ retry }), here).retry).toBeUndefined();
+    });
+    it('offers it on no other notice', () => {
+      expect(noticeActions(notice(), here).retry).toBeUndefined();
+      expect(noticeActions(unfiled({ title: 'Something else' }), here).retry).toBeUndefined();
+      expect(noticeActions(unfiled({ author: ben }), here).retry).toBeUndefined();
+    });
   });
   it('offers no Open and no agent on a notice from someone else', () => {
     const a = noticeActions(notice({ author: ben }), here);
