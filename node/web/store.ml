@@ -3159,6 +3159,29 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       "INSERT OR IGNORE INTO ui_items (id, hash, created_at) VALUES (?, ?, ?)"
       [ Log.s hash; Log.s hash; Log.s created_at ]
 
+  (* DIG-822: the hashes of the items indexed as readable that [authors] signed (every one without). *)
+  let read_hashes ?authors (log : Log.t) =
+    let cond, p = signed_by authors in
+    List.map
+      (function [| h |] -> Log.text h | _ -> assert false)
+      (Log.rows log
+         ("SELECT hash FROM ui_items WHERE kind IS NOT NULL AND local = 0 AND "
+        ^ cond)
+         p)
+
+  (* DIG-822: an item indexed as readable that the fold no longer reads (its author's key was
+     revoked and it is past the cutoff) is dropped and waits, so the next pass keeps it as
+     unreadable. *)
+  let forget_read (log : Log.t) hashes =
+    List.iter
+      (fun h ->
+        Log.exec log "DELETE FROM ui_items WHERE hash = ? AND local = 0"
+          [ Log.s h ];
+        Log.exec log
+          "INSERT OR IGNORE INTO ui_index_waiting (kind, hash) VALUES ('item', ?)"
+          [ Log.s h ])
+      hashes
+
   (* A draft's words and To, and the agent's words kept the first time the member changes them. *)
   let edit (log : Log.t) id ~title ~detail ~to_ ~voice ~drafted =
     let circle, members = to_columns to_ in
