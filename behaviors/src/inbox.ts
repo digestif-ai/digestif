@@ -422,10 +422,14 @@ export async function withFilingLock<T>(stateDir: string, fn: () => Promise<T>):
     try {
       mkdirSync(lock);
       try {
-        writeFileSync(owner, mine);
+        // Exclusive: if the directory is another holder's live lock (a takeover put it back over
+        // this one), its owner file exists and must not be overwritten.
+        writeFileSync(owner, mine, { flag: "wx" });
       } catch (e) {
-        // Another waiter took the new, still unowned directory away: a lost race, so try again.
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        // Another waiter took the new, still unowned directory away, or replaced it with a live
+        // lock: a lost race either way, so try again.
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "EEXIST") continue;
         throw e;
       }
       break;
@@ -985,6 +989,21 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
   const lines = filed.map(({ f, r }) => ("link" in r ? `- Filed ${bare(f.title)}, as ${r.link}.` : "existing" in r ? `- Already filed ${bare(f.title)}, as ${r.existing}.` : `- Could not file ${bare(f.title)}: ${r.error}.`));
   const detail = [`${m.author_name} had them, in their ${noun(m)}: ${where(m)}.`, ...lines].join("\n");
   return { subject: "work", title, detail, about: m.hash, ...quoted, circle: false, members: [] };
+}
+
+/**
+ * The titles of the ideas a work notice lists, in its order (DIG-825): workNotice's lines read back,
+ * or, for a notice of one idea, the tail of its title. None when the notice names none.
+ */
+export function noticeTitles(title: string, detail: string): string[] {
+  const listed = detail.split("\n").flatMap((l) => {
+    // A linked line ends in ", as <link>."; a failed one is "<title>: <reason>." with the title's own colons kept up to the last ": ".
+    const x = /^- (?:Filed|Already filed) (.+), as \S+\.$/.exec(l) ?? /^- Could not file (.+): [^\n]*\.$/.exec(l);
+    return x === null ? [] : [x[1]!];
+  });
+  if (listed.length > 0) return listed;
+  const one = /^(?:Filed|Already filed|Could not file) .+?'s idea: (.+)$/.exec(title);
+  return one === null ? [] : [one[1]!];
 }
 
 /** One filing's outcome as each place shows it: the work notice's title, detail and link, the review line's part, the log's line. */

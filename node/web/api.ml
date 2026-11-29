@@ -3644,6 +3644,61 @@ module Inbox = struct
             else Some j
         | j -> Some j)
 
+  (* DIG-825: Try again on a node's own "Could not file" notice, as the item carries it: one press
+     a row, each with the reply a read run kept for it on this machine, never signed. [status] is
+     asked while any press waits for its reply, else where the newest press ended. A press left
+     asked or handed past the read run's deadline (draft_deadline) reads as failed, as an ask does;
+     a late reply still turns it to answered. *)
+  let retry_json c (r : I.row) : Yojson.Safe.t option =
+    let waits s = s = "asked" || s = "handed" in
+    let late (p : Store.Retries.press) =
+      waits p.p_status
+      &&
+      match Time_fmt.to_unix p.p_at with
+      | Some at -> c.now -. at > draft_deadline
+      | None -> true
+    in
+    let ended (p : Store.Retries.press) =
+      if late p then ("failed", Some "Your agent did not answer in time.")
+      else (p.p_status, p.p_reply)
+    in
+    match
+      List.map
+        (fun (p : Store.Retries.press) -> (p, ended p))
+        (Store.Retries.of_item (log c) r.id)
+    with
+    | [] -> None
+    | ended_presses ->
+        let newest, (newest_status, _) =
+          List.nth ended_presses (List.length ended_presses - 1)
+        in
+        let status =
+          if List.exists (fun (_, (s, _)) -> waits s) ended_presses then "asked"
+          else if newest_status = "answered" then "answered"
+          else "failed"
+        in
+        let replies =
+          List.filter_map
+            (fun ((p : Store.Retries.press), (s, reply)) ->
+              if waits s then None
+              else
+                Some
+                  (`Assoc
+                     [
+                       ("text", str (Option.value reply ~default:""));
+                       ("created_at", str p.p_at);
+                       ("status", str s);
+                     ]))
+            ended_presses
+        in
+        Some
+          (`Assoc
+             [
+               ("status", str status);
+               ("at", str newest.p_at);
+               ("replies", `List replies);
+             ])
+
   (* ISS-85463: the words of the message [about] an item came from, as this node holds them: a note
      or a post by its text, an item by its title and detail. *)
   let message_text c hash =
@@ -3762,6 +3817,9 @@ module Inbox = struct
       @ (match ask_json c r.id with
         | Some j -> [ ("agent_ask", j) ]
         | None -> [])
+      @ (match retry_json c r with
+        | Some j -> [ ("retry", j) ]
+        | None -> [])
       @ opt "sent_at" r.sent_at @ opt "read_at" r.read_at
       @ (if own c r then [] else opt "review" r.review)
       @ (match !approval_of c r with
@@ -3788,6 +3846,33 @@ module Inbox = struct
           (I.find (log c) ~now:c.now id)
           (fun r -> ok ~status (item_json c r))
     | None -> not_found ()
+
+  (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes. *)
+  let retryable c (r : I.row) =
+    r.item.kind = "notice" && own_notice c r
+    && r.item.subject = Some "work"
+    && r.item.about <> None
+    && String.starts_with ~prefix:"Could not file" r.item.title
+
+  (* POST /items/:id/retry-filing: the member presses Try again. Each press adds one row, asked, and
+     is answered 202 at once with the item, whose retry says asked; the next pass hands it to a read
+     run, which files the notice's failed ideas again and writes the press's one reply (POST
+     /inbox_agent/retries). A press while another waits adds its own: one reply a press. *)
+  let retry_filing c id =
+    match find c id with
+    | None -> not_found ()
+    | Some r when not (retryable c r) ->
+        invalid "not_retryable"
+          "Only your node's own Could not file notice can be tried again."
+    | Some r -> (
+        match Log.get_config (log c) (Store.k_behavior "read") with
+        | None ->
+            invalid "no_reader"
+              "No read behavior is set, so nothing can file it again."
+        | Some _ ->
+            Store.Retries.press (log c) r.id ~at:(Time_fmt.now ());
+            c.on_write ();
+            answer_with ~status:202 c id)
 
   (* GET /items: one page of the member's Inbox, Draft and New first and then the newest. Each of
      [status], [state], [kind] and [subject] given more than once reads the items in any of them;
@@ -5945,6 +6030,27 @@ module Inbox_agent = struct
         res
     | None -> otherwise ()
 
+  (* POST /inbox_agent/retries (DIG-825): the reply a read run wrote for one press of Try again on a
+     "Could not file" notice that it was handed. It is kept on this machine beside the press, as one
+     of the item's retry.replies; it is never signed, sent or an answer of the item. A press that
+     was not handed, or has its reply already, takes none. *)
+  let retry_reply c body =
+    match (field "request" body, string_field "text" body) with
+    | Some (`Int id), Some text when String.trim text <> "" ->
+        if
+          Store.Retries.answer (log c) id ~at:(Time_fmt.now ())
+            ~reply:(String.trim text)
+        then begin
+          c.on_write ();
+          ok (`Assoc [ ("request", `Int id); ("status", str "answered") ])
+        end
+        else
+          invalid "not_handed"
+            "No press of Try again was handed to a run under that number."
+    | _ ->
+        invalid "bad_reply"
+          "A reply is a request number and its text, which is not empty."
+
   (* POST /inbox_agent/runs: what one reading run did. Each part is applied on its own: one that
      cannot be is named in [problems], and the rest stand. The read behavior runs the member's
      harness from its own configuration, so a run needs no agent saved here. *)
@@ -6434,6 +6540,27 @@ module Questions = struct
     |> List.filter (to_close c)
     |> List.sort (fun (a : I.row) b -> compare a.created_at b.created_at)
     |> List.map (json c)
+
+  (* DIG-791: every question this member asked in the last [days] days, open or closed, answered
+     or not, oldest first, each with its state and all its replies: the answers from others and the
+     replies to the note it came from. Read-only: it closes nothing, and a reply to the note is
+     listed beside the answers, never counted as one. *)
+  let recent c ~days =
+    Inbox.index c;
+    let since = c.now -. (float_of_int days *. 86400.) in
+    let asked (r : I.row) = unix (Option.value r.sent_at ~default:r.created_at) in
+    I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
+    |> List.filter (fun (r : I.row) ->
+        r.item.kind = "question" && Inbox.own c r && r.hash <> None
+        && asked r >= since)
+    |> List.sort (fun (a : I.row) b -> compare (asked a) (asked b))
+    |> List.map (fun r ->
+        match json c r with
+        | `Assoc fields ->
+            `Assoc
+              (fields
+              @ [ ("state", str (if Inbox.closed c r then "closed" else "open")) ])
+        | j -> j)
 
   (* The agent closes [id], naming [answer]: one of the questions the closer reads, and one of its
      answers from someone else. *)
@@ -8395,6 +8522,7 @@ let route c ~meth ~path ~query ~body =
       Inbox.list c query
   | "GET", [ "items"; "threads"; key ] -> Inbox.thread c key
   | "POST", [ "items"; id; "ask-agent" ] -> Ask_agent.ask c id
+  | "POST", [ "items"; id; "retry-filing" ] -> Inbox.retry_filing c id
   | "POST", [ "items"; id; "picks" ] ->
       Inbox_agent.pick c id body ~otherwise:(fun () ->
           Prompts.route_items c ~meth:"POST" ~rest:[ id; "picks" ] ~body)
@@ -8407,6 +8535,7 @@ let route c ~meth ~path ~query ~body =
   | "DELETE", [ "settings"; "inbox_agent"; "practices"; id ] ->
       Inbox_agent.remove_practice c id
   | "POST", [ "inbox_agent"; "runs" ] -> Inbox_agent.run c body
+  | "POST", [ "inbox_agent"; "retries" ] -> Inbox_agent.retry_reply c body
   | _ -> not_found ()
 
 (* One request: the fold is computed once, from the log as it stands. A GET answers from what is
