@@ -202,20 +202,24 @@ type source = { author : string; readers : Item.to_ }
 
 (* The source note [about]: its author's identity and who may read it. None when this node does not
    hold it. An item is read from the Inbox's store; a note (a summary) is the circle's. *)
-let source c about =
+let source_at c about =
   match Store.Items.by_hash c.log ~now:c.now about with
-  | Some (r : Store.Items.row) -> Some { author = r.author; readers = r.to_ }
+  | Some (r : Store.Items.row) ->
+      Some ({ author = r.author; readers = r.to_ }, r.created_at)
   | None -> (
       match Log.find c.log about with
       | Some (row : Log.row)
         when row.signed.envelope.kind = "summary" && row.retracted_by = None ->
           let k = row.signed.envelope.author in
           Some
-            {
-              author = Option.value (c.identity_of k) ~default:k;
-              readers = Item.Circle;
-            }
+            ( {
+                author = Option.value (c.identity_of k) ~default:k;
+                readers = Item.Circle;
+              },
+              row.signed.envelope.created_at )
       | _ -> None)
+
+let source c about = Option.map fst (source_at c about)
 
 let is_reader (src : source) identity =
   identity <> src.author
@@ -237,6 +241,16 @@ type row = {
    reads the source and is not its author, signed inside that author's cutoff, of a source this
    node holds. The credit a record names is not looked at. *)
 let counted c =
+  (* A source is read once however many records name it. *)
+  let sources = Hashtbl.create 64 in
+  let source c about =
+    match Hashtbl.find_opt sources about with
+    | Some s -> s
+    | None ->
+        let s = source c about in
+        Hashtbl.replace sources about s;
+        s
+  in
   Store.Items.select c.log ~now:c.now "WHERE subject = 'adoption'" []
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
          compare (a.created_at, a.hash) (b.created_at, b.hash))
@@ -296,3 +310,99 @@ let count ?about c =
     (List.filter
        (fun (a, _, _) -> match about with None -> true | Some x -> x = a)
        (counted c))
+
+(* ---- the list (DIG-811) ---- *)
+
+type sort = Newest | Most_adopted
+
+(* An idea with its source's author and time. The time is the source's own: an item's created_at,
+   a note's envelope created_at. *)
+type listed = { idea : row; writer : string; appeared_at : string }
+
+(* A member reads a source when they wrote it or it is the circle's or names them. *)
+let readable (src : source) me = me = src.author || is_reader src me
+
+(* Every idea [me] can read that has a counted adoption, one row each, in no order. [count] gives
+   only ideas with an adopter; a source this node does not hold or [me] cannot read has no row. *)
+let listed c ~me =
+  let seen = Hashtbl.create 64 in
+  let src about =
+    match Hashtbl.find_opt seen about with
+    | Some s -> s
+    | None ->
+        let s = source_at c about in
+        Hashtbl.replace seen about s;
+        s
+  in
+  List.filter_map
+    (fun (r : row) ->
+      match src r.about with
+      | Some (s, at) when readable s me ->
+          Some { idea = r; writer = (s : source).author; appeared_at = at }
+      | _ -> None)
+    (count c)
+
+(* The cursor is hex of a tag and the last row's sort tuple, one part per line: "n" with
+   (appeared_at, key) for newest, "m" with (adoptions, appeared_at, key) for most adopted. *)
+let hex s =
+  String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c))
+                      (List.init (String.length s) (String.get s)))
+
+let unhex s =
+  let n = String.length s in
+  let digit c =
+    match c with
+    | '0' .. '9' -> Some (Char.code c - 48)
+    | 'a' .. 'f' -> Some (Char.code c - 87)
+    | _ -> None
+  in
+  if n mod 2 <> 0 then None
+  else
+    let b = Buffer.create (n / 2) in
+    let rec go i =
+      if i >= n then Some (Buffer.contents b)
+      else
+        match (digit s.[i], digit s.[i + 1]) with
+        | Some h, Some l ->
+            Buffer.add_char b (Char.chr ((h * 16) + l));
+            go (i + 2)
+        | _ -> None
+    in
+    go 0
+
+let cursor_of sort (l : listed) =
+  hex
+    (String.concat "\n"
+       (match sort with
+       | Newest -> [ "n"; l.appeared_at; l.idea.key ]
+       | Most_adopted ->
+           [ "m"; string_of_int l.idea.count; l.appeared_at; l.idea.key ]))
+
+(* What a row's sort tuple is: the part a cursor carries. *)
+type position = At of string * string | Count of int * string * string
+
+let position_of sort (l : listed) =
+  match sort with
+  | Newest -> At (l.appeared_at, l.idea.key)
+  | Most_adopted -> Count (l.idea.count, l.appeared_at, l.idea.key)
+
+(* None when [s] is not a cursor of this sort. *)
+let position_of_cursor sort s =
+  match (Option.map (String.split_on_char '\n') (unhex s), sort) with
+  | Some [ "n"; at; key ], Newest -> Some (At (at, key))
+  | Some [ "m"; n; at; key ], Most_adopted ->
+      Option.map (fun n -> Count (n, at, key)) (int_of_string_opt n)
+  | _ -> None
+
+(* One page: the rows by the sort, highest first, after the cursor's position when there is one. *)
+let page ~sort ?after ~limit rows =
+  let by (a : listed) (b : listed) =
+    compare (position_of sort b) (position_of sort a)
+  in
+  let sorted = List.stable_sort by rows in
+  let rest =
+    match after with
+    | None -> sorted
+    | Some p -> List.filter (fun r -> compare (position_of sort r) p < 0) sorted
+  in
+  List.filteri (fun i _ -> i < limit) rest
