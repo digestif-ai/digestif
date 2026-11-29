@@ -62,10 +62,15 @@ jobs:
             echo "::error::$TAG names $GITHUB_SHA, which is not on main; a relay version is a tag of main"
             exit 1
           fi
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
-            echo "::error::release $TAG is published; a published relay version is never rebuilt"
-            exit 1
-          fi
+          # A read that fails stops the plan: it is no evidence the release is unpublished.
+          state="$(ci/release-state.sh "$TAG")"
+          case "$state" in
+            draft | absent) ;;
+            *)
+              echo "::error::release $TAG is a $state release; a published relay version is never rebuilt"
+              exit 1
+              ;;
+          esac
           # The relay version before this one: what its migrations are new against, and the oldest
           # version it is wire-compatible with (docs/releases.md, Mixed relay versions). The first
           # relay version is compatible with itself alone.
@@ -210,11 +215,30 @@ jobs:
         with:
           subject-path: release/assets/*
 
-      # Never Latest, created or edited: Latest is the node line.
+      # Never Latest, created or edited: Latest is the node line. The release's state is read again
+      # here, and fails closed: the plan's read is minutes old, and a re-run of this job alone
+      # reaches it after the release was published, so only a draft is ever overwritten. This job
+      # runs nothing from the tree, so it holds its own copy of ci/release-state.sh's rule.
       - name: leave the draft release ${{ env.TAG }}
         working-directory: release
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if state="$(gh release view "$TAG" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>"$RUNNER_TEMP/release-state.err")"; then
+            :
+          elif grep -qi 'not found' "$RUNNER_TEMP/release-state.err"; then
+            state=absent
+          else
+            cat "$RUNNER_TEMP/release-state.err" >&2
+            echo "::error::could not read the release $TAG"
+            exit 1
+          fi
+          case "$state" in
+            draft | absent) ;;
+            *)
+              echo "::error::release $TAG is a $state release; only a draft is ever overwritten"
+              exit 1
+              ;;
+          esac
+          if [ "$state" = draft ]; then
             for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
               case "$a" in *.sig.json) gh release delete-asset "$TAG" "$a" --yes ;; esac
             done
