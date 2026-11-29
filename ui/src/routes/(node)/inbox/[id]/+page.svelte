@@ -17,6 +17,7 @@
   import { archiveBox, checkCircle, editPen, envelope, flag, inboxTray, refresh, reply as replyIcon, trash } from '#lib/icons.ts';
   import ApprovalPanel from '#lib/components/ApprovalPanel.svelte';
   import AgentName from '#lib/components/AgentName.svelte';
+  import AnswerList from '#lib/components/AnswerList.svelte';
   import Button from '#lib/components/Button.svelte';
   import DraftReply from '#lib/components/DraftReply.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -35,8 +36,7 @@
     itemKind,
     itemStatus,
     itemTo,
-    noticeActions,
-    onlyMine
+    noticeActions
   } from '#lib/items.ts';
   import { reviewPage } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
@@ -408,43 +408,16 @@
 {/if}
 
 {#if (item.kind === ItemKind.Question || item.answers.length > 0) && !can.draft}
-  {@const heading = item.kind === ItemKind.Question ? 'Answers' : 'Replies'}
-  <h2 class="dg-label mt-6 mb-2">{heading} · {item.answers.length}</h2>
-  {#if onlyMine(item, self)}
-    <p class="dg-muted mb-2 text-sm" data-testid="item-only-you">
-      Only you can read these replies. Nobody else reads them, your agent included.
-    </p>
-  {/if}
-  <ul class="dg-card dg-rows" aria-label={heading}>
-    {#each item.answers as a (a.hash)}
-      {@const who = answerer(a, self)}
-      <li class="px-4 py-3" data-testid="item-answer">
-        <p class="dg-muted mb-1 flex flex-wrap items-center gap-2 text-xs">
-          <span class="font-medium text-stone-900 dark:text-stone-100"
-            >{#if who.agent}<AgentName author={a.author} {self} />{:else}{who.name}{/if}</span
-          >
-          <span class="rounded border border-stone-200 px-1 dark:border-stone-700">{who.voice}</span>
-          <span>{relativeTime(a.created_at)}</span>
-          {#if unblocked?.hash === a.hash}<span>· unblocked it</span>{/if}
-        </p>
-        <p class="text-sm break-words whitespace-pre-wrap {who.agent ? 'dg-agent' : ''}"><ReviewText review={a.text} /></p>
-        {#if mode === 'name' && unblocked?.hash !== a.hash}
-          <div class="mt-2">
-            <Button
-              busy={submission.pending('close-' + a.hash) && 'Closing…'}
-              disabled={submission.busy()}
-              onclick={() => close(true, a.hash)}>This unblocked it</Button
-            >
-          </div>
-        {/if}
-      </li>
-    {:else}
-      <li class="dg-muted px-4 py-6 text-center text-sm">No answers yet</li>
-    {/each}
-  </ul>
-  {#if mode === 'name'}
-    <div class="mt-2"><Button disabled={submission.busy()} onclick={() => (mode = 'view')}>Cancel</Button></div>
-  {/if}
+  <AnswerList
+    {item}
+    {self}
+    {unblocked}
+    naming={mode === 'name'}
+    name={can.close ? (hash) => void close(true, hash) : undefined}
+    closing={item.answers.find((a) => submission.pending('close-' + a.hash))?.hash}
+    busy={submission.busy()}
+    onCancel={can.close ? () => (mode = 'view') : undefined}
+  />
   {#if (item.note_replies ?? []).length > 0}
     <h2 class="dg-label mt-6 mb-2">Replies to the note · {(item.note_replies ?? []).length}</h2>
     <ul class="dg-card dg-rows" aria-label="Replies to the note">
