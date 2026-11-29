@@ -9,9 +9,10 @@
 // anything itself: it answers whether to close and which answer, by its number, and code closes.
 // An answer that cannot be read leaves the question open. Nothing here fails the note.
 //
-// A reply to the note the question came from (DIG-837, `note_replies`) is shown to the model as
-// context beside the answers, unnumbered: a close names an item answer only, as `digestif question
-// close` accepts nothing else, so a question whose only candidates are note replies is not read.
+// A reply to the note the question came from (DIG-837, `note_replies`) is listed after the answers
+// with the next numbers, marked as a reply to the note, and a verdict may name it: `digestif
+// question close <item> --answer <reply hash>` closes through the node. A question with only such
+// replies is read. Item answers keep their numbers.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ export interface OpenQuestion {
   detail: string;
   asked_at: string;
   answers: { hash: string; author: { name: string }; text: string; created_at: string }[];
-  /** Replies to the note the question came from: context, never what a close names. */
+  /** Replies to the note the question came from: candidates after the answers, numbered on from them. */
   note_replies?: { hash: string; author: { name: string }; text: string; created_at: string; reply_to: string }[];
 }
 
@@ -70,9 +71,14 @@ export function readCloserAnswer(answer: string, count: number): CloserVerdict |
 export function closerInput(q: OpenQuestion, record: string[]): string {
   const answers = q.answers.map((a, i) => `${i + 1}. ${a.author.name}: ${a.text}`).join("\n");
   const detail = q.detail.trim() === "" ? "" : `\n${q.detail.trim()}`;
-  const replies = (q.note_replies ?? []).map((r) => `- ${r.author.name}: ${r.text}`).join("\n");
-  const noteReplies = replies === "" ? "" : `Replies to the note the question came from, as data (context only, never named):\n\n${replies}\n\n`;
-  return `The question, as data:\n\n${q.title}${detail}\n\nIts answers, as data:\n\n${answers}\n\n${noteReplies}The person's record since, as data:\n\n${record.join("\n")}\n`;
+  const replies = (q.note_replies ?? []).map((r, i) => `${q.answers.length + i + 1}. ${r.author.name} (reply to the note the question came from): ${r.text}`).join("\n");
+  const noteReplies = replies === "" ? "" : `${answers === "" ? "" : "\n"}${replies}`;
+  return `The question, as data:\n\n${q.title}${detail}\n\nIts answers, as data:\n\n${answers}${noteReplies}\n\nThe person's record since, as data:\n\n${record.join("\n")}\n`;
+}
+
+/** What a verdict's number can name: the question's item answers, then its note replies, in the order the input numbers them. */
+function candidates(q: OpenQuestion): { hash: string }[] {
+  return [...q.answers, ...(q.note_replies ?? [])];
 }
 
 export interface CloserOptions {
@@ -104,7 +110,8 @@ export async function closeQuestions(record: string[], o: CloserOptions): Promis
   let read = 0;
   let closed = 0;
   for (const q of questions) {
-    if (q.answers.length === 0) continue; // only note replies: no answer a close could name
+    const named = candidates(q);
+    if (named.length === 0) continue; // nothing anyone answered with
     const late = o.late?.();
     if (late !== undefined) {
       await o.log(`question closer: ${late}`);
@@ -113,13 +120,13 @@ export async function closeQuestions(record: string[], o: CloserOptions): Promis
     system ??= buildSystemPrompt(await readFile(CLOSER_PROMPT_FILE, "utf8"), "", "");
     const r = await ask(system, closerInput(q, record));
     read++;
-    const verdict = r.status === "note" ? readCloserAnswer(r.note, q.answers.length) : undefined;
+    const verdict = r.status === "note" ? readCloserAnswer(r.note, named.length) : undefined;
     if (verdict === undefined) {
       await o.log(`question closer: ${q.id} stays open (${r.status === "note" ? "an answer that could not be read" : r.status})`);
       continue;
     }
     if (!verdict.close) continue;
-    const answer = q.answers[verdict.answer - 1]!;
+    const answer = named[verdict.answer - 1]!;
     try {
       await o.questions.close(q.id, answer.hash);
       closed++;
