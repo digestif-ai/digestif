@@ -3966,13 +3966,53 @@ module Inbox = struct
     index c;
     let find id = I.find (log c) ~now:c.now id in
     let known id = find id <> None in
+    (* DIG-796: the values of a repeatable parameter, each of which [valid] accepts, or 422 naming
+       the parameter. An empty value is no value, as in [list]. *)
+    let many name valid =
+      let values =
+        List.filter_map
+          (fun (k, v) -> if k = name && v <> "" then Some v else None)
+          query
+      in
+      match List.find_opt (fun v -> not (valid v)) values with
+      | Some _ -> Error (invalid ~field:name name ("Not a valid " ^ name ^ "."))
+      | None -> Ok (if values = [] then None else Some values)
+    in
+    let member_known id =
+      List.exists (fun (k : Fold.key_state) -> k.key = id) (identities c)
+    in
+    (* A date-time with an offset (Z or +hh:mm), read as an instant. *)
+    let instant name =
+      match List.assoc_opt name query with
+      | None | Some "" -> Ok None
+      | Some v -> (
+          match Ptime.of_rfc3339 ~sub:true v with
+          | Ok (t, _, n) when n = String.length v -> Ok (Some (Ptime.to_float_s t))
+          | _ ->
+              Error
+                (invalid ~field:name name
+                   ("Not a date-time with an offset (" ^ name ^ ").")))
+    in
     match
       let* limit = limit_param query ~default:25 in
       let* after = cursor_param query ~known in
-      Ok (limit, after)
+      let* askers = many "asker" member_known in
+      let* voices = many "voice" (fun v -> v = "person" || v = "agent") in
+      let* answerers = many "answerer" member_known in
+      let* since = instant "since" in
+      let* until = instant "until" in
+      let* () =
+        match (since, until) with
+        | Some s, Some u when s >= u ->
+            Error (invalid ~field:"since" "since" "since must be before until.")
+        | _ -> Ok ()
+      in
+      Ok (limit, after, askers, voices, answerers, since, until)
     with
     | Error e -> e
-    | Ok (limit, after) -> (
+    | Ok (limit, after, askers, voices, answerers, since, until) -> (
+        let z = Option.map Time_fmt.of_unix in
+        let since = z since and until = z until in
         match self_identity c with
         | None -> ok (`List [])
         | Some me ->
@@ -3983,7 +4023,8 @@ module Inbox = struct
             ok
               (`List
                  (List.map (question_summary c)
-                    (I.questions (log c) ~now:c.now ~me ?after ~limit ()))))
+                    (I.questions (log c) ~now:c.now ~me ?askers ?voices
+                       ?answerers ?since ?until ?after ~limit ()))))
 
   (* GET /items/threads/:key (DIG-225): one Inbox thread, oldest first, read by its key. *)
   let thread c key =

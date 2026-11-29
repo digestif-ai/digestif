@@ -2341,6 +2341,11 @@ export interface CreateProblemRetryByIdOptions {
 }
 
 export interface GetQuestionsOptions {
+  asker?: string[];
+  voice?: Voice[];
+  answerer?: string[];
+  since?: ISODateTimeString;
+  until?: ISODateTimeString;
   cursor?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -4977,6 +4982,21 @@ export class ApiClient {
   async getQuestions(context: CallContext, limit: number, options?: GetQuestionsOptions): Promise<QuestionSummary[]> {
     return context.recorder.call(context, 'GET /api/v0/questions', async (note) => {
       const queryParts: string[] = [];
+      if (options?.asker !== undefined && options?.asker !== null) {
+        options?.asker.forEach((value) => queryParts.push(`asker=${encodeURIComponent(String(value))}`));
+      }
+      if (options?.voice !== undefined && options?.voice !== null) {
+        options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
+      }
+      if (options?.answerer !== undefined && options?.answerer !== null) {
+        options?.answerer.forEach((value) => queryParts.push(`answerer=${encodeURIComponent(String(value))}`));
+      }
+      if (options?.since !== undefined && options?.since !== null) {
+        queryParts.push(`since=${encodeURIComponent(options?.since)}`);
+      }
+      if (options?.until !== undefined && options?.until !== null) {
+        queryParts.push(`until=${encodeURIComponent(options?.until)}`);
+      }
       queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
       if (options?.cursor !== undefined && options?.cursor !== null) {
         queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);

@@ -5870,6 +5870,36 @@
           "description": "Every question the member can read, newest first, one page at a time, each with its answers summarised: the questions they wrote, those to the circle and those that name them, archived ones and the member's own included. It writes nothing. A question is closed when its close or the clock has closed it; the answers counted are the ones GET /items/:id lists.",
           "parameters": [
             {
+              "name": "asker",
+              "type": "[string]",
+              "required": false,
+              "description": "Given more than once, the questions written by any of these identities. A member's agent writes under the member's identity, so it is included; narrow with voice. An identity the node's fold does not know answers 422 (a revoked one it knows is accepted)."
+            },
+            {
+              "name": "voice",
+              "type": "[voice]",
+              "required": false,
+              "description": "Given more than once, the questions written in any of the voices named: person or agent. A question that names no voice is the agent's. Any other voice answers 422."
+            },
+            {
+              "name": "answerer",
+              "type": "[string]",
+              "required": false,
+              "description": "Given more than once, the questions answered by any of these identities, by an answer that counts (as in answer_count: late answers and ones not signed in the Z form count). An identity the node's fold does not know answers 422."
+            },
+            {
+              "name": "since",
+              "type": "date-time-iso8601",
+              "required": false,
+              "description": "Only questions created at or after this instant, a date-time with an offset. The node compares it in the protocol's Z form with milliseconds against created_at, so a question within one second of the bound can fall on either side."
+            },
+            {
+              "name": "until",
+              "type": "date-time-iso8601",
+              "required": false,
+              "description": "Only questions created before this instant, a date-time with an offset; the range is half-open. Read as since is, and it must be later than since."
+            },
+            {
               "name": "limit",
               "type": "integer",
               "required": true,
@@ -5890,7 +5920,7 @@
             },
             "422": {
               "type": "[node_error]",
-              "description": "A limit out of range, or a cursor the node does not hold."
+              "description": "A limit out of range, a cursor the node does not hold, an asker or answerer the node does not know, an unknown voice, a since or until that is not a date-time with an offset, or a since that is not before until. The error names the field. Different filters combine with AND, the values of one with OR."
             }
           }
         }
