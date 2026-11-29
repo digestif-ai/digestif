@@ -20,6 +20,7 @@ import {
 import { bytesOf, type Json } from "../../conformance/src/encoding.ts";
 import { parseUnique } from "../../conformance/src/strict-json.ts";
 import built from "../../node/update/release-signers.json";
+import { readCapped } from "./body.ts";
 import { Refusal } from "./errors.ts";
 import { manifestPage, renderInstall, RenderError } from "./install-render.ts";
 import { INSTALL_TEMPLATE } from "./install-template.ts";
@@ -82,10 +83,12 @@ async function read(url: string): Promise<Uint8Array> {
     cf: { cacheTtl: MAX_AGE, cacheEverything: true },
   });
   if (!response.ok) throw new Unverified(`${url} answered ${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > MAX_DOCUMENT_BYTES)
-    throw new Unverified(`${url} is larger than ${MAX_DOCUMENT_BYTES} bytes`);
-  return bytes;
+  return readCapped(
+    response.body,
+    response.headers.get("content-length"),
+    MAX_DOCUMENT_BYTES,
+    (max) => new Unverified(`${url} is larger than ${max} bytes`),
+  );
 }
 
 function parse(bytes: Uint8Array, what: string): Json {

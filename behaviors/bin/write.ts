@@ -2,15 +2,15 @@
 // digestif-write: the digest lines on stdin, the note on stdout. The node's DIGESTIF_WRITER
 // contract: exit 0 with a non-empty note, non-zero otherwise. See behaviors/README.md.
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { DEFAULT_MAX_BUDGET_USD, DEFAULT_QUIET_MS, fetchContext, writeNote } from "../src/writer.ts";
+import { resolveContext } from "../src/context.ts";
+import { DEFAULT_MAX_BUDGET_USD, DEFAULT_QUIET_MS, writeNote } from "../src/writer.ts";
 
 const usage = `usage: digestif-write [--brief <file>] [--rules <file>] [--harness <path>]
                       [--quiet-seconds <n>] [--max-budget-usd <n>] < digest
 
-  --brief, --rules     files holding the member's brief and rules; used when DIGESTIF_NODE and
-                       DIGESTIF_SESSION are not both set (when they are, the node's local API is read)
+  --brief, --rules     files holding the member's brief and rules; each takes the place of the one
+                       the node's local API serves when DIGESTIF_NODE and DIGESTIF_SESSION are set
   --harness            the harness binary (default: claude on PATH)
   --quiet-seconds      kill the harness as hung once it writes nothing for this long, not counting
                        time the machine sleeps (default ${DEFAULT_QUIET_MS / 1000})
@@ -55,16 +55,13 @@ async function main(): Promise<number> {
     return 2;
   }
   const task = taskName === "brief" ? "brief" : "note";
-  let brief = "";
-  let rules = "";
+  let brief: string;
+  let rules: string;
   try {
     const node = process.env["DIGESTIF_NODE"];
     const session = process.env["DIGESTIF_SESSION"];
-    if (node && session) ({ brief, rules } = await fetchContext({ node, session }));
-    else {
-      if (args.brief !== undefined) brief = await readFile(args.brief, "utf8");
-      if (args.rules !== undefined) rules = await readFile(args.rules, "utf8");
-    }
+    const config = { ...(args.brief === undefined ? {} : { brief: args.brief }), ...(args.rules === undefined ? {} : { rules: args.rules }) };
+    ({ brief, rules } = await resolveContext(node && session ? { node, session } : null, config));
   } catch (e) {
     console.error(`digestif-write: ${(e as Error).message}`);
     return 2;

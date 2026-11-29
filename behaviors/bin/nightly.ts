@@ -7,7 +7,8 @@ import { holdAwake } from "../src/awake.ts";
 import { runHook } from "../src/hook.ts";
 import { DEFAULT_NOTE_TIME, defaultStateDir, nightly } from "../src/nightly.ts";
 import { parseSelection } from "../src/sources.ts";
-import { fetchAutoApprove, fetchContext } from "../src/writer.ts";
+import { resolveContext } from "../src/context.ts";
+import { fetchAutoApprove } from "../src/writer.ts";
 
 const usage = `usage: digestif-nightly --sources <file> [--state-dir <dir>] [--note-time <HH:MM>]
                          [--node <digestif>] [--harness <path>] [--brief <file>] [--rules <file>]
@@ -71,10 +72,12 @@ async function main(): Promise<number> {
     const node = process.env["DIGESTIF_NODE"];
     const session = process.env["DIGESTIF_SESSION"];
     if (!args["dry-run"]) holdAwake();
-    const writer = {
-      ...(args.harness === undefined ? {} : { harness: args.harness }),
-      ...(args.brief === undefined ? {} : { brief: await readFile(args.brief, "utf8") }),
-      ...(args.rules === undefined ? {} : { rules: await readFile(args.rules, "utf8") }),
+    const writer = args.harness === undefined ? {} : { harness: args.harness };
+    const access = node && session ? { node, session } : null;
+    const config = {
+      ...(args.brief === undefined ? {} : { brief: args.brief }),
+      ...(args.rules === undefined ? {} : { rules: args.rules }),
+      allow: args.allow ?? [],
     };
     const r = await nightly({
       stateDir: args["state-dir"] ?? defaultStateDir(),
@@ -84,9 +87,9 @@ async function main(): Promise<number> {
       ...(args.node === undefined ? {} : { node: args.node }),
       ...(args.home === undefined ? {} : { home: args.home }),
       ...(args["dry-run"] ? { dryRun: true } : {}),
-      allow: args.allow ?? [],
       writer,
-      ...(node && session ? { context: () => fetchContext({ node, session }), autoApprove: () => fetchAutoApprove({ node, session }) } : {}),
+      context: () => resolveContext(access, config),
+      ...(access === null ? {} : { autoApprove: () => fetchAutoApprove(access) }),
     });
     if (r.status === "dry_run") {
       if (r.note !== undefined) process.stdout.write(r.note + "\n");

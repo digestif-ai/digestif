@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test as nodeTest, type TestContext } from "node:test";
+import { MEMBERS_PAGE } from "../src/context.ts";
 import { USAGE_LIMIT_MARGIN_MS } from "../src/nightly.ts";
 import { buildReadPrompt, emptyState, LEFT_MORE, loadConfig, loadState, localDay, parseReadContext, READ_RETRY_DELAYS_MS, readStateDir, runRead, saveState, sentence } from "../src/read.ts";
 import { CHECK_FIRST, INBOX_PROMPT_FILE, QUOTE_MAX, TAKEN_MAX, checkFiled, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
@@ -44,8 +45,12 @@ let url: string;
 let feed: Item[]; // newest first
 let requests: string[];
 let hang: Set<string>;
+/** Paths the node answers with HTTP 404, as one that does not serve them. */
+let missing: Set<string>;
 let stall: Set<string>; // answered with 200 headers and the body's first byte, then nothing
-let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; status?: string }[];
+let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; agent_name?: string; status?: string }[];
+/** Members the node lists before the two the tests read, to push them past a page. */
+let leadingMembers: typeof extraMembers;
 let messages: Record<string, { voice: string; reply_to?: string; text?: string; kind?: string; author?: { identity: string }; created_at?: string }>; // what GET /messages/:hash knows
 let quiet: { start: string; end: string; active: boolean; ends_at?: string } | null; // GET /rules/quiet_hours; null is a 404
 let nodeLog: string; // the fake `digestif` appends its arguments here
@@ -101,6 +106,7 @@ beforeEach(async () => {
   mkdirSync(join(data, "behaviors", "nightly"), { recursive: true });
   writeFileSync(join(data, "behaviors", "nightly", "config.json"), JSON.stringify({ harness: join(dir, "harness"), agent: "claude_code" }));
   extraMembers = [];
+  leadingMembers = [];
   inbox = [];
   inboxPrompt = { text: "INBOX PROMPT: file work with gh in acme/digestif." };
   denyList = [];
@@ -110,6 +116,7 @@ beforeEach(async () => {
   messages = {};
   requests = [];
   hang = new Set();
+  missing = new Set();
   stall = new Set();
   feed = [item(6), item(5, ME), item(4, OTHER, "quiet"), item(3), item(2), item(1)];
   server = createServer((req, res) => {
@@ -121,6 +128,9 @@ beforeEach(async () => {
     } else if (stall.has(u.pathname)) {
       res.writeHead(200);
       res.write("["); // the headers and a byte of the body, then the node stalls
+    } else if (missing.has(u.pathname)) {
+      res.statusCode = 404;
+      res.end("{}");
     } else if (req.headers["x-test"] !== "yes") {
       res.statusCode = 401;
       res.end("{}");
@@ -128,7 +138,11 @@ beforeEach(async () => {
       const before = u.searchParams.get("before");
       res.end(JSON.stringify(feed.filter((i) => before === null || i.created_at < before).slice(0, PAGE)));
     } else if (u.pathname === "/api/v0/members") {
-      res.end(JSON.stringify([{ identity: OTHER, name: "Ed", is_self: false }, { identity: ME, name: "Ada", is_self: true }, ...extraMembers]));
+      // Paged by limit and cursor, as node/web/api.ml member_page serves it.
+      const all = [...leadingMembers, { identity: OTHER, name: "Ed", is_self: false }, { identity: ME, name: "Ada", is_self: true }, ...extraMembers];
+      const cursor = u.searchParams.get("cursor");
+      const from = cursor === null ? 0 : all.findIndex((m) => m.identity === cursor) + 1;
+      res.end(JSON.stringify(all.slice(from, from + Number(u.searchParams.get("limit") ?? 100))));
     } else if (u.pathname === "/api/v0/items") {
       res.end(JSON.stringify(inbox));
     } else if (u.pathname.startsWith("/api/v0/items/") && inbox.some((i) => i["id"] === decodeURIComponent(u.pathname.slice(14)))) {
@@ -399,6 +413,14 @@ test("a muted member's message is dropped if it is present, and a message is dec
   assert.ok(logged.some((l) => l.includes("muted member") && l.includes("sha256:2")), "a muted item in the feed is logged");
   assert.deepEqual(seenHashes(), ["sha256:1", "sha256:2"]);
   assert.deepEqual(state().recent.map((r: { author: string }) => r.author), [OTHER]);
+});
+
+test("the member's own entry and a muted member past the first page of GET /members are read", async () => {
+  leadingMembers = Array.from({ length: MEMBERS_PAGE + 3 }, (_, i) => ({ identity: `ed25519:m${i}`, name: `M${i}`, is_self: false }));
+  extraMembers = [{ identity: "ed25519:loud", is_self: false, muted: true }];
+  feed = [item(2, "ed25519:loud"), item(1)];
+  assert.deepEqual((await plan()).lines, ["sha256:1 keep kept", "sha256:2 drop muted"]);
+  assert.ok(requests.some((q) => q.includes("cursor=")), "a second page was read");
 });
 
 test("a seen message is not decided again", async () => {
@@ -1156,6 +1178,28 @@ test("every answer and credit the run would send passes the brief, the deny laye
   );
   const credit = posted[0]!.items.find((i) => i["subject"] === "credit")!;
   assert.equal(credit["send"], true, "a credit is sent past the same guards");
+});
+
+test("a deny list the node does not serve fails the run: no answer is checked against an empty one (DIG-204)", async () => {
+  missing.add("/api/v0/rules/deny");
+  inbox = [inboxItem(1)];
+  feed = [];
+  setAnswer({ reviews: [], answers: [{ ref: "m1", text: "It ships Friday.", within_brief: true }] });
+  const lines: string[] = [];
+  assert.equal(await go(lines), 1);
+  assert.equal(inboxRuns().length, 0, "the agent is not run");
+  assert.equal(posted.length, 0, "nothing is sent or recorded");
+  assert.ok(lines.some((l) => l.includes("rules/deny: HTTP 404")), lines.join("\n"));
+});
+
+test("a circle member's agent name on the deny list is never cut from an answer, as the node signs it", async () => {
+  extraMembers = [{ identity: "ed25519:cy", name: "Cy", agent_name: "Hermes", is_self: false }];
+  denyList = [{ kind: "name", value: "Hermes" }];
+  inbox = [inboxItem(1)];
+  feed = [];
+  setAnswer({ reviews: [], answers: [{ ref: "m1", text: "Hermes has the fix.", within_brief: true }] });
+  assert.equal(await go(), 0);
+  assert.deepEqual(posted[0]!.answers.map((a) => [a.item, a.send]), [["sha256:i1", true]]);
 });
 
 test("a failed run leaves its batch unreviewed and reads it again with a later sync's, spaced out, at most three times", async () => {

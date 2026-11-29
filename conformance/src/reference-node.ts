@@ -61,6 +61,7 @@ export type NodeBreak =
   | "host-device-window"
   | "admin-revoke"
   | "admin-revoke-admin"
+  | "signer-set-replay"
   | "replicate"
   | "join-floor"
   | "keep-admin"
@@ -141,6 +142,7 @@ function foldInOrder(root: string, envelopes: Held[], excluded: ReadonlySet<stri
   if (breaks.has("host-device-window")) foldBreaks.push("host-device-window");
   if (breaks.has("admin-revoke")) foldBreaks.push("admin-revoke");
   if (breaks.has("admin-revoke-admin")) foldBreaks.push("admin-revoke-admin");
+  if (breaks.has("signer-set-replay")) foldBreaks.push("signer-set-replay");
   // The fold holds the circle's signer set, which an admin-signed revoke is judged by (docs/protocol.md,
   // revoke): a circle root's admins, changed by each signer_set that verifies against them. A node
   // holds no release signer set the suite can name, so a dinner root starts from none and its

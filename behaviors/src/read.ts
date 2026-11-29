@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AwakeClock } from "./awake.ts";
-import { readDenyList } from "./deny.ts";
+import { readMembers, resolveContext } from "./context.ts";
 import { endNow } from "./end.ts";
 import { harnessOf, readConfig } from "./hook.ts";
 import { INBOX_PROMPT_FILE, MAX_READS, practicesOf, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
@@ -395,8 +395,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
       if (oldest === before) break;
       before = oldest;
     }
-    const members = await get("members");
-    const rows = Array.isArray(members) ? (members as { identity?: string; name?: string; is_self?: boolean; muted?: boolean; status?: string }[]) : [];
+    const rows = (await readMembers((path, params) => get(path, params))) as { identity?: string; name?: string; is_self?: boolean; muted?: boolean; status?: string }[];
     const self = rows.find((m) => m.is_self === true)?.identity;
     if (self === undefined) throw new Error("members: no entry is the member's own");
     const muted = new Set(rows.filter((m) => m.muted === true).map((m) => m.identity));
@@ -476,16 +475,19 @@ export async function runRead(options: ReadOptions): Promise<number> {
         return isStr(t) ? t : "";
       };
       const saved = await get("settings/inbox_agent", {}, true);
+      // Read strictly, through this run's own reader so the deadline holds: an answer is never
+      // checked against an empty deny list because a read failed (DIG-204).
+      const context = await resolveContext((path, params) => get(path, params), hookConfig);
       return {
         stateDir,
         harness: harnessOf(hookConfig),
         inboxPrompt: saved === null ? await readFile(INBOX_PROMPT_FILE, "utf8") : textOf(saved),
         practices: practicesOf(saved),
-        brief: textOf(await get("brief")),
-        rules: textOf(await get("rules")),
-        learnings: textOf(await get("learnings", {}, true)),
-        deny: readDenyList(await get("rules/deny", {}, true)),
-        allow: [...(hookConfig.allow ?? []), ...rows.map((m) => m.name).filter(isStr)],
+        brief: context.brief,
+        rules: context.rules,
+        learnings: context.learnings,
+        deny: context.deny,
+        allow: context.allow,
         // A revoked identity is a row of Members (DES-376) but no one the agent can address.
         members: rows.filter((m) => isStr(m.identity) && m.status !== "revoked").map((m): Member => ({ identity: m.identity!, name: m.name ?? m.identity!, is_self: m.is_self === true })),
         ownNotes: await ownNotes(),
