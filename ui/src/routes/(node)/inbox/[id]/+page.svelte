@@ -114,7 +114,7 @@
   const pick = (id: string): Promise<void> => act('pick-' + id, () => client.pickItem(item.id, id));
   const askAgent = (): Promise<void> => act('ask-agent', () => client.askAgent(item.id));
   const retryFiling = (): Promise<void> => act('retry-filing', () => client.retryFiling(item.id));
-  const markSent = ():Promise<void> => act('mark-sent', () => client.acknowledgeItem(item.id));
+  const markSent = (): Promise<void> => act('mark-sent', () => client.acknowledgeItem(item.id));
   const moveBack = (): Promise<void> => act('archive', () => client.archiveItem(item.id, false));
 
   /** Archive and Mark unread are done with the item for now: the Inbox opens again, as in a mail client. */
