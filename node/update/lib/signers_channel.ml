@@ -27,8 +27,8 @@ let read path =
   | exception Sys_error e -> Error e
 
 let write path contents =
-  State.mkdir_p (Filename.dirname path);
-  State.write_atomic path contents
+  Fs.mkdir_p (Filename.dirname path);
+  Fs.write_atomic path contents
 
 (* The changes of [held] the channel at [dir] does not list yet, oldest first. *)
 let missing ~dir (held : signer_set signed list) =

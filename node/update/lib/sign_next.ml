@@ -492,11 +492,6 @@ let clone_path repo =
 (* sign --next's timing log ({!Timing}). *)
 let timing_path () = Filename.concat (state_dir ()) "sign-next-timings.log"
 
-let rec mkdir_p dir =
-  if not (Sys.file_exists dir) then (
-    mkdir_p (Filename.dirname dir);
-    try Sys.mkdir dir 0o755 with Sys_error _ when Sys.file_exists dir -> ())
-
 (* Whether [clone] is a partial clone, one made without file contents (--filter=blob:none), which
    fetches a file from GitHub the first time it is read. *)
 let partial ~git ~clone =
@@ -518,7 +513,7 @@ let sync_clone ~git ~say ~repo ~clone =
       Stage.remove_tree clone);
     if Sys.file_exists clone then Ok ()
     else (
-      mkdir_p (Filename.dirname clone);
+      Fs.mkdir_p ~perm:0o755 (Filename.dirname clone);
       say
         (Printf.sprintf
            "Cloning %s into %s, once; later runs only fetch its new tags..."

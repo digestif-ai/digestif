@@ -299,7 +299,7 @@ let remove f = try Sys.remove f with Sys_error _ -> ()
 let run_each cmds = List.iter (fun argv -> ignore (run_all [ argv ])) cmds
 
 let install p =
-  Node.mkdir_p (Filename.dirname p.path);
+  Fs.mkdir_p (Filename.dirname p.path);
   run_each p.unload;
   List.iter remove p.retire;
   Out_channel.with_open_bin p.path (fun oc -> output_string oc p.contents);

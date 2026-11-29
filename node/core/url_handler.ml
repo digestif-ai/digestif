@@ -146,7 +146,7 @@ let plan ~exe ~dir =
     }
 
 let install p =
-  Node.mkdir_p (Filename.dirname p.source_path);
+  Fs.mkdir_p (Filename.dirname p.source_path);
   Out_channel.with_open_bin p.source_path (fun oc -> output_string oc p.source);
   Service.run_all p.install
 
