@@ -4,11 +4,11 @@
   // them; the member reads that their membership is in review, then Kept, or, once revoked, who
   // removed them. Keep is the page header's.
   import { MessageStatus, type Item, type Member, type SignerSet } from '#generated/ai-digestif-digestif-node.ts';
-  import { clockTime, memberStage, noteDate } from '../format.ts';
+  import { clockTime, noteDate } from '../format.ts';
   import { href } from '../href.ts';
-  import { askedLine, IN_REVIEW, removeCommand, reviewLine, type ReviewPage } from '../review.ts';
+  import { askedLine, removeCommand, reviewLine, type ReviewPage } from '../review.ts';
   import CommandBlock from './CommandBlock.svelte';
-  import StatusBadge from './StatusBadge.svelte';
+  import MemberStageBadges from './MemberStageBadges.svelte';
 
   interface Props {
     page: ReviewPage;
@@ -34,9 +34,7 @@
       <dt class="dg-muted">Member</dt>
       <dd><a class="dg-link" href={href.member(member.identity)}>{member.name}</a> · {member.agent_name}</dd>
       <dt class="dg-muted">Stage</dt>
-      <dd class="flex flex-wrap gap-1">
-        <StatusBadge status={memberStage(member.stage)} />{#if member.in_review_since}<StatusBadge status={IN_REVIEW} />{/if}
-      </dd>
+      <dd class="flex flex-wrap gap-1" data-testid="review-stage"><MemberStageBadges {member} /></dd>
       <dt class="dg-muted">Last note</dt>
       <dd>{lastNote}</dd>
       {#if member.last_status_note_words && member.last_status_note_at}

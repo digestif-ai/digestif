@@ -28,7 +28,10 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 
-# A gh that holds every version as a prerelease with its manifest and combined signatures.
+# A gh that holds every version as a prerelease with its manifest and combined signatures. GH_VIEW
+# makes its read of a release's state answer otherwise: `draft` or `published`, `absent` (gh's
+# "release not found"), or `fail` (an error that says nothing about the release, as a rate limit or
+# an outage does).
 bin="$tmp/bin"
 mkdir -p "$bin"
 export GH_LOG="$tmp/gh.log"
@@ -38,7 +41,13 @@ echo "$*" >>"$GH_LOG"
 case "$1 $2" in
   "release view")
     case "$*" in
-      *isDraft,isPrerelease*) echo prerelease ;;
+      *isDraft,isPrerelease*)
+        case "${GH_VIEW:-prerelease}" in
+          fail) echo "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2; exit 1 ;;
+          absent) echo "release not found" >&2; exit 1 ;;
+          *) echo "${GH_VIEW:-prerelease}" ;;
+        esac
+        ;;
       *assets*) printf '%s\n' manifest.json manifest.sig.json digestif-linux-x86_64.tar.gz \
         digestif-update-linux-x86_64 ;;
       *) exit 1 ;;
@@ -78,7 +87,7 @@ repo="$tmp/repo"
 git init --quiet --initial-branch=main "$repo"
 git -C "$repo" remote add origin "$tmp/origin.git"
 mkdir -p "$repo/ci"
-cp "$root/ci/release.sh" "$root/ci/release-paths" "$root/ci/relay-release-paths" "$repo/ci/"
+cp "$root/ci/release.sh" "$root/ci/release-state.sh" "$root/ci/release-paths" "$root/ci/relay-release-paths" "$repo/ci/"
 echo '{ "platforms": [ { "platform": "linux-x86_64", "runner": "ubuntu" } ] }' >"$repo/ci/platforms.json"
 
 # A commit on main as fetched: publish commits to main as well.
@@ -257,5 +266,38 @@ commit "another"
 if release build --changelog "$tmp/not-a-ledger.json" >/dev/null; then
   fail "build took a ledger that is not an array"
 fi
+
+# The one read of a release's state: each answer gh gives, and a failed read that is no answer.
+for state in draft prerelease published absent; do
+  expect "$state" "$(GH_VIEW=$state "$repo/ci/release-state.sh" v0.2.9 2>/dev/null)" "release-state.sh $state"
+done
+if out="$(GH_VIEW=fail "$repo/ci/release-state.sh" v0.2.9 2>/dev/null)"; then
+  fail "release-state.sh answered '$out' for a read that failed"
+fi
+expect "" "${out:-}" "release-state.sh prints nothing for a read that failed"
+
+# A failed read stops every verb that reads a release's state, and none of them writes: publish
+# lists nothing, candidate edits nothing, signatures does not answer gone or published, and drop
+# deletes nothing.
+before="$(git -C "$tmp/origin.git" rev-parse main channel)"
+: >"$GH_LOG"
+: >"$tmp/stderr"
+for verb in publish candidate signatures drop; do
+  if out="$(GH_VIEW=fail release "$verb" --version 0.2.9)"; then
+    fail "$verb went on after a failed read of the release, printing '$out'"
+  fi
+done
+expect "$before" "$(git -C "$tmp/origin.git" rev-parse main channel)" "a failed read writes nothing"
+if grep -E '^release (edit|upload|delete|delete-asset)|^workflow run' "$GH_LOG"; then
+  fail "a failed read went on to write the release"
+fi
+[ "$(grep -c 'could not read the release v0.2.9' "$tmp/stderr")" -ge 4 ] ||
+  fail "a failed read is not said: $(cat "$tmp/stderr")"
+# A release that is not there is still told apart from one that cannot be read.
+expect gone "$(GH_VIEW=absent release signatures --version 0.2.9)" "signatures of an absent release"
+if GH_VIEW=absent release publish --version 0.2.9 >/dev/null; then
+  fail "publish went on for an absent release"
+fi
+grep -q 'the release v0.2.9 is gone' "$tmp/stderr" || fail "publish does not say the release is gone"
 
 echo "release-channel-test.sh: ok"

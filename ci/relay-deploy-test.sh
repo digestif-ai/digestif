@@ -3,7 +3,10 @@
 # Tests `relay/scripts/deploy.sh --release` (relay/README.md "Operations", Break glass) against a
 # release store in a scratch directory, with two throwaway release keys standing in for the signer set:
 # a release both keys signed passes its dry run; one signature, a bundle that is not the signed
-# one, and a manifest of another version are each refused before anything else runs; and wrangler
+# one, and a manifest of another version are each refused before anything else runs; the
+# signatures are checked against the channel's trust, so a release signed by a set the channel's
+# signers/ chain replaced is refused and one signed by the new set passes, and a revocation in the
+# channel refuses a release every key signed; and wrangler
 # accepts the configuration the script writes and deploys the bundle's module as it stands, not a
 # build of the checkout. No step calls Cloudflare or GitHub.
 #
@@ -72,15 +75,24 @@ publish() {
   done
   # The release's combined signatures, as relay-publish uploads them: verify --out, or for a test
   # of a missing signer the one signature as it is.
-  if ! "$tmp/digestif-update" verify "$rel/manifest.json" "${sigs[@]}" \
+  if ! "$tmp/digestif-update" verify "$rel/manifest.json" "${sigs[@]}" --channel "$tmp/channel" \
     --out "$rel/manifest.sig.json" >/dev/null 2>&1; then
     cp "${sigs[0]}" "$rel/manifest.sig.json"
   fi
 }
 
+# The channel the deploy reads the signer set's changes and the revocations from, as release/ on
+# main lays it out; fresh() empties it.
+fresh() {
+  rm -rf "$tmp/channel"
+  mkdir -p "$tmp/channel"
+  printf '%s\n' '{ "format": "digestif-feed-v0", "releases": [], "revocations": [] }' >"$tmp/channel/index.json"
+}
+fresh
+
 deploy() {
   (cd "$relay" && DIGESTIF_UPDATE="$tmp/digestif-update" DIGESTIF_RELEASES="$tmp/releases" \
-    bash scripts/deploy.sh dinners --dry-run --release "$@") >"$tmp/out" 2>&1
+    DIGESTIF_CHANNEL="$tmp/channel" bash scripts/deploy.sh dinners --dry-run --release "$@") >"$tmp/out" 2>&1
 }
 
 publish 0.1.0 0.1.0 a b
@@ -111,6 +123,40 @@ grep -qF 'relay 0.3.0 is not published' "$tmp/out" || fail "the absent version i
 if (cd "$relay" && bash scripts/deploy.sh dinners --release latest --dry-run) >"$tmp/out" 2>&1; then
   fail "--release latest was accepted"
 fi
+
+# A revocation in the channel: Signer A revokes Signer B's key, and a release both keys signed is
+# refused, as every node halts on it, until a signer-set change without the key takes effect.
+"$update" revoke "$(tr -d '[:space:]' <"$tmp/b.pub")" --reason "test" --key "$tmp/a.key" \
+  --channel "$tmp/channel" >/dev/null || fail "could not write the revocation into the channel"
+if deploy 0.1.0; then fail "a release was deployed while a key of the set is revoked: $(cat "$tmp/out")"; fi
+grep -qF 'Signer B' "$tmp/out" || fail "the revoked signer is not named: $(cat "$tmp/out")"
+grep -qF 'do not verify' "$tmp/out" || fail "the revocation refusal is not said: $(cat "$tmp/out")"
+fresh
+
+# A rotation in the channel: the set {A, B} becomes {A, C}, signed by every key of both. A release
+# A and C signed deploys; one A and B signed, valid under the set built into the tool, is refused.
+"$update" keygen "$tmp/c.key" >"$tmp/c.pub"
+mkdir -p "$tmp/channel/signers"
+set_doc="$tmp/channel/signers/rotation.json"
+cat >"$set_doc" <<EOF
+{ "format": "digestif-signers-v0", "created_at": "2026-11-28T00:00:00Z",
+  "signers": [ { "name": "Signer A", "key": "$(tr -d '[:space:]' <"$tmp/a.pub")" },
+               { "name": "Signer C", "key": "$(tr -d '[:space:]' <"$tmp/c.pub")" } ] }
+EOF
+for k in a b c; do
+  "$update" sign --key "$tmp/$k.key" "$set_doc" >/dev/null || fail "could not sign the signer-set change with $k"
+done
+node -e '
+  const fs = require("fs"), f = process.argv[1], i = JSON.parse(fs.readFileSync(f, "utf8"));
+  i.signers = [{ document: "signers/rotation.json", signatures: "signers/rotation.sig.json" }];
+  fs.writeFileSync(f, JSON.stringify(i));
+' "$tmp/channel/index.json"
+if deploy 0.1.0; then fail "a release the replaced set signed was deployed: $(cat "$tmp/out")"; fi
+grep -qF 'missing Signer C' "$tmp/out" || fail "the new signer is not named missing: $(cat "$tmp/out")"
+publish 0.1.4 0.1.4 a c
+deploy 0.1.4 || fail "a release the channel's new set signed was refused: $(cat "$tmp/out")"
+grep -qF 'signed Signer C' "$tmp/out" || fail "the new signer is not printed: $(cat "$tmp/out")"
+fresh
 
 # The configuration: this environment's settings, the bundle's bytes, and wrangler accepts it. A
 # dry run deploy writes the module it would upload, which must be the bundle's, unchanged.

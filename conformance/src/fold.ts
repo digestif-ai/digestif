@@ -108,6 +108,7 @@ export type FoldBreak =
   | "release-recall-shape"
   | "relay-release-shape"
   | "signer-set-shape"
+  | "signer-set-replay"
   | "prompt-shape";
 
 /**
@@ -181,7 +182,10 @@ export class Fold {
       ...(signers === undefined ? {} : { admission: { cutover: this.admissionCutover ?? 0, signers: signers.keys } }),
     });
     for (const key of signers?.revoked ?? []) copy.signerSet?.revoked.add(key);
-    if (signers !== undefined && copy.signerSet !== undefined) copy.signerSet.identities = new Map(signers.identities);
+    if (signers !== undefined && copy.signerSet !== undefined) {
+      copy.signerSet.identities = new Map(signers.identities);
+      for (const bytes of signers.adopted) copy.signerSet.adopted.add(bytes);
+    }
     copy.rootFolded = this.rootFolded;
     copy.epoch = this.epoch;
     for (const [key, state] of this.keys) {
@@ -325,7 +329,11 @@ export class Fold {
   /** A signer_set of the right shape, adopted only when it verifies against the set the fold holds: posting one grants nothing. */
   private foldSignerSet(body: Json | undefined): FoldError | null {
     const error = this.checkReleaseDocument(body, "signer-set-shape");
-    if (error === null) this.signerSet?.adopt(body);
+    if (error === null) {
+      // The self-test's broken fold forgets every document it adopted, so a replay adopts again.
+      if (this.breaks.has("signer-set-replay")) this.signerSet?.adopted.clear();
+      this.signerSet?.adopt(body);
+    }
     return error;
   }
 

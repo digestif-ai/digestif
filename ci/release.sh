@@ -352,7 +352,7 @@ cmd_build() {
 }
 
 cmd_signatures() {
-  local version="" tag draft err dir tool out code
+  local version="" tag state dir tool out code
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) [ $# -ge 2 ] || usage; version="${2#v}"; shift 2 ;;
@@ -362,20 +362,13 @@ cmd_signatures() {
   [ -n "$version" ] || usage
   valid_version "$version" || die "$version is not MAJOR.MINOR.PATCH"
   tag="v$version"
-  err="$(mktemp "${TMPDIR:-/tmp}/release-signatures.XXXXXX")"
-  if ! draft="$(gh release view "$tag" --repo "$(repo)" --json isDraft --jq .isDraft 2>"$err")"; then
-    if grep -qi 'not found' "$err"; then
-      rm -f "$err"
-      echo "release.sh: the release $tag is gone" >&2
-      echo gone
-      return
-    fi
-    cat "$err" >&2
-    rm -f "$err"
-    die "could not read the release $tag"
+  state="$(release_state "$tag")"
+  if [ "$state" = absent ]; then
+    echo "release.sh: the release $tag is gone" >&2
+    echo gone
+    return
   fi
-  rm -f "$err"
-  if [ "$draft" = false ]; then
+  if [ "$state" != draft ]; then
     echo "release.sh: $tag is published" >&2
     echo published
     return
@@ -449,13 +442,10 @@ version_option() {
   echo "$version"
 }
 
-# draft, prerelease, published, or absent.
+# draft, prerelease, published, or absent (ci/release-state.sh); a read that fails is no answer, and
+# fails the caller, which takes it with `state="$(release_state ...)"` so set -e stops there.
 release_state() {
-  local s
-  s="$(gh release view "$1" --repo "$(repo)" --json isDraft,isPrerelease \
-    --jq 'if .isDraft then "draft" elif .isPrerelease then "prerelease" else "published" end' \
-    2>/dev/null)" || s=absent
-  echo "$s"
+  bash "$root/ci/release-state.sh" "$1" --repo "$(repo)" || die "could not read the release $1"
 }
 
 # The identity the channel branch's commits carry: the release's own, never the git config of the
@@ -821,11 +811,12 @@ relay_reads_latest() {
 }
 
 cmd_publish() {
-  local version tag dir have latest
+  local version tag state dir have latest
   version="$(version_option "$@")"
   tag="v$version"
   fetch
-  [ "$(release_state "$tag")" != absent ] || die "the release $tag is gone"
+  state="$(release_state "$tag")"
+  [ "$state" != absent ] || die "the release $tag is gone"
   scratch_dir
   dir="$scratch_path"
   # The combined signatures the list names: candidate uploads them; a version sent to the test
@@ -851,23 +842,11 @@ cmd_publish() {
 }
 
 cmd_drop() {
-  local version tag err state
+  local version tag state
   version="$(version_option "$@")"
   tag="v$version"
   fetch
-  err="$(mktemp "${TMPDIR:-/tmp}/release-drop.XXXXXX")"
-  if state="$(gh release view "$tag" --repo "$(repo)" --json isDraft,isPrerelease \
-    --jq 'if .isDraft then "draft" elif .isPrerelease then "prerelease" else "published" end' \
-    2>"$err")"; then
-    :
-  elif grep -qi 'not found' "$err"; then
-    state=absent
-  else
-    cat "$err" >&2
-    rm -f "$err"
-    die "could not read the release $tag"
-  fi
-  rm -f "$err"
+  state="$(release_state "$tag")"
   case "$state" in
     published)
       echo "release.sh: $tag is published, which only a recall undoes; nothing is dropped" >&2
@@ -1293,16 +1272,15 @@ channel_read() {
   fold_branch_takebacks "$dir"
 }
 
-# The signer set every `digestif-update verify` here checks against (docs/releases.md, The channel):
-# once the channel lists a signer-set change under signers/, the set its chain leaves from the
-# build's own, read with --channel from the channel channel_read lays out in $1/channel; the build's
-# own set while it lists none. Sets channel_args.
+# The trust every `digestif-update verify` here checks against (docs/releases.md, The channel): the
+# one a node reading the channel holds, read with --channel from the channel channel_read lays out in
+# $1/channel: the build's set advanced by the channel's signers/ chain, with its revocations applied.
+# Sets channel_args.
 channel_args=()
 signer_set_args() {
   local dir="$1"
   channel_args=()
   channel_read "$dir/channel"
-  jq -e '(.signers // []) | length > 0' "$dir/channel/index.json" >/dev/null || return 0
   channel_args=(--channel "$dir/channel/")
 }
 

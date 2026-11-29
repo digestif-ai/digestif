@@ -82,10 +82,15 @@ jobs:
               echo "::error::$TAG names $GITHUB_SHA, which is not on main; a version is a tag of main"
               exit 1
             fi
-            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
-              echo "::error::release $TAG is published; a published version is never rebuilt"
-              exit 1
-            fi
+            # A read that fails stops the plan: it is no evidence the release is unpublished.
+            state="$(ci/release-state.sh "$TAG")"
+            case "$state" in
+              draft | absent) ;;
+              *)
+                echo "::error::release $TAG is a $state release; a published version is never rebuilt"
+                exit 1
+                ;;
+            esac
             publish=true
           fi
           {
@@ -268,9 +273,19 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: assets/*
+      # Read again here, and fail closed: the plan's read is minutes old, and a re-run of this job
+      # alone reaches it after the release was published. Only a draft is ever overwritten.
       - name: leave the draft release ${{ env.TAG }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          state="$(ci/release-state.sh "$TAG")"
+          case "$state" in
+            draft | absent) ;;
+            *)
+              echo "::error::release $TAG is a $state release; only a draft is ever overwritten"
+              exit 1
+              ;;
+          esac
+          if [ "$state" = draft ]; then
             for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
               case "$a" in *.sig.json) gh release delete-asset "$TAG" "$a" --yes ;; esac
             done
