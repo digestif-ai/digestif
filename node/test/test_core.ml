@@ -1867,7 +1867,45 @@ let admin_revokes_member () =
   Alcotest.(check (list (pair string (option string))))
     "the set at a time is the set after the change ordered at or before it"
     (Fold.admin_bindings f)
-    (Fold.admin_bindings_at f ~at:(at 3))
+    (Fold.admin_bindings_at f ~at:(at 3));
+  (* ISS-188182 (protocol.md, The admission fold, step 6): a promotion the set adopted, posted again
+     after a removal undid it, verifies against the smaller set again and is never adopted twice, so
+     the removed key revokes nobody. *)
+  let c3 = Crypto.generate_signing_key () in
+  let change ~seq ~n keys =
+    let document =
+      Approval.signers_document ~created_at:(at n)
+        (List.map
+           (fun (name, k) ->
+             {
+               Approval.name;
+               key = Keys.public k;
+               identity = Some host_identity;
+             })
+           keys)
+    in
+    Envelope.create ~key:host_device ~seq ~created_at:(at n) ~epoch:1
+      ~kind:"signer_set"
+      (release_body ~domain:Approval.signers_domain document [ a; b; c3 ])
+  in
+  let promotion = change ~seq:51 ~n:2 [ ("A", a); ("B", b); ("C", c3) ] in
+  let removal = change ~seq:52 ~n:3 [ ("A", a); ("B", b) ] in
+  let replay =
+    Envelope.create ~key:host_device ~seq:53 ~created_at:(at 4) ~epoch:1
+      ~kind:"signer_set"
+      (Option.get promotion.body)
+  in
+  Alcotest.(check bool)
+    "the promoted key revokes a member while seated" true
+    (revoked (fold [ both; promotion; revoke ~seq:52 ~n:3 c3 ]) roman_identity);
+  let f = fold [ both; promotion; removal; replay; revoke ~seq:54 ~n:5 c3 ] in
+  Alcotest.(check (list (pair string (option string))))
+    "the replayed promotion seats nobody"
+    [ (Keys.public a, Some host_identity); (Keys.public b, Some host_identity) ]
+    (Fold.admin_bindings f);
+  Alcotest.(check bool)
+    "the removed key revokes nobody after the replay" false
+    (revoked f roman_identity)
 
 (* docs/protocol.md, circle: a root naming one admin and no identity binds that admin's key to its
    host; a root naming the identity binds it as named. *)

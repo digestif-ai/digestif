@@ -9,7 +9,7 @@ import { Signer } from "../keys.ts";
 import type { NodeRunner } from "../node-runner.ts";
 import type { NodeState } from "../reference-node.ts";
 import { EncryptionKey, seal } from "../sealing.ts";
-import type { World } from "../world.ts";
+import type { Member, World } from "../world.ts";
 import { LINES } from "./lines.ts";
 
 export interface CircleRelays {
@@ -350,6 +350,32 @@ export const nodeCases: Case<NodeContext>[] = [
       check(key(state, second!.identity.key)?.revoked === false, "the sitting admin is not revoked");
       check(key(state, second!.device.key)?.revoked === false, "nor their device");
       check(key(state, member!.identity.key)?.revoked === false, "the member is not revoked by a key outside the set, nor from another member's device");
+    },
+  },
+  {
+    id: "node.signer-set.replay-adopts-nothing",
+    covers: LINES.signerSetReplay,
+    title:
+      "Served by a relay that accepted it, a removed admin's revoke after the promotion that seated them was posted again revokes nobody",
+    async run(context) {
+      const { world, a, hostile } = await context.ownCircle();
+      const [first, second, third, member] = await world.members(["replay first admin", "replay second admin", "replay removed admin", "replay member"], [a, hostile]);
+      const [firstKey, secondKey] = await world.bindAdmins([first!, second!], [a, hostile]);
+      const thirdKey = Signer.random();
+      const all = [firstKey!, secondKey!, thirdKey];
+      const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
+      // Each step a second after the one before, so the node's (created_at, hash) order is the order posted.
+      const base = Date.now();
+      const at = (step: number) => new Date(base + step * 1000);
+      const promotion = world.adminSet([...sitting, [third!, thirdKey]], all, at(1));
+      const epoch = await world.epoch(a);
+      await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", promotion, epoch, at(1)));
+      await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", world.adminSet(sitting, all, at(3)), epoch, at(3)));
+      await world.publish([a, hostile], third!.device, third!.device.next("signer_set", promotion, epoch, at(4)));
+      await world.publish([hostile], third!.device, await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device], a, at(5)));
+      const state = await context.node.sync(world.host.device.signer, [a, hostile]);
+      check(key(state, member!.identity.key)?.revoked === false, "the member the removed admin revoked after the replay is not revoked");
+      check(key(state, member!.device.key)?.revoked === false, "nor their device");
     },
   },
   {

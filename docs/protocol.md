@@ -406,8 +406,14 @@ A relay and every node compute the admitted set the same way, in relay order:
    `mail_read`.
 
 6. `signer_set` from an admitted device, verified against the signer set the fold holds: the set it
-   names is the one later dinners are judged by. `release_revocation` verified against that set
-   marks its key revoked in it.
+   names is the one later dinners are judged by. The fold keeps the bytes of every signers document
+   it adopted and never adopts one twice, as a node's release signer set does (docs/releases.md,
+   Changing the signer set): a removal followed by a replay of the promotion it undid verifies
+   again against the smaller set, and adopting it would seat the removed admin. The set the fold
+   starts from, the root's `admins` or the release signers, was adopted from no document, so no
+   document counts as seen before the first `signer_set` adopted. A replay is accepted and changes
+   nothing, as any `signer_set` that does not verify. `release_revocation` verified against that
+   set marks its key revoked in it.
 
 `card`, `relay`, `release_recall` and `relay_release` change no admission and require an admitted, unrevoked
 author, as do `signer_set` and `release_revocation`.
@@ -1339,6 +1345,9 @@ The repo's conformance suite runs these against any relay and any node:
 - Relay release: a relay serves it to every reader, a newcomer included, without checking its
   release signatures, and refuses one without a `document` and a `signatures` list.
 - Signer set: a relay refuses a `signer_set` without a `document` and a `signatures` list.
+- Signer-set replay: a `signer_set` whose document the fold already adopted changes nothing when
+  posted again, so an admin a later set removed is not seated again and their admin key revokes
+  nobody.
 - Prompt: a relay serves it to every reader, a newcomer included, and refuses one whose
   `suggestion` and `text` are not strings.
 - Relay version: `GET /v0/circle` and an unsigned `GET /v0/version` report the same
