@@ -126,6 +126,24 @@ test('filters combined paging: every filter is in one request and More reads wit
   expect(seen[1]?.searchParams.get('cursor')).toBe('itm-gen-024');
 });
 
+test('filters date range: Apply writes From and To to the URL, and clearing both removes the range', async ({ page }) => {
+  await seeCircle(page);
+  await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [row(1)] }));
+  await page.goto('/questions');
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  await page.getByLabel('From').fill('2026-11-01');
+  await page.getByLabel('To').fill('2026-11-30');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/\/questions\?from=2026-11-01&to=2026-11-30$/);
+  await expect(page.getByText('Filters (on)')).toBeVisible();
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  await page.getByLabel('From').fill('');
+  await page.getByLabel('To').fill('');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/\/questions$/);
+  await expect(page.getByText('Filters (on)')).toHaveCount(0);
+});
+
 test('filters summary and clear: the summary line names the filters and Clear filters empties them', async ({ page }) => {
   await seeCircle(page);
   await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [row(1)] }));

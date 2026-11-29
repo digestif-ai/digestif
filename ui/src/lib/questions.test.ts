@@ -90,8 +90,13 @@ describe('filters round trip', () => {
     expect(url.searchParams.getAll('asker')).toEqual(['ed25519:ben']);
     expect(url.searchParams.getAll('voice')).toEqual(['person']);
     expect(url.searchParams.getAll('answerer')).toEqual(['ed25519:cy']);
-    expect(url.searchParams.get('since')).toBe(localDayStart('2026-11-01'));
-    expect(url.searchParams.get('until')).toBe(localDayStart('2026-11-30', 1));
+    // Local midnight of 1 Nov and of 1 Dec, from the Date constructor, whatever zone the run is in.
+    const since = url.searchParams.get('since') ?? '';
+    const until = url.searchParams.get('until') ?? '';
+    expect(since).toMatch(/^2026-11-01T00:00:00[+-]\d\d:\d\d$/);
+    expect(until).toMatch(/^2026-12-01T00:00:00[+-]\d\d:\d\d$/);
+    expect(Date.parse(since)).toBe(new Date(2026, 10, 1).getTime());
+    expect(Date.parse(until)).toBe(new Date(2026, 11, 1).getTime());
     expect([url.searchParams.get('limit'), url.searchParams.get('cursor')]).toEqual(['26', 'itm-9']);
   });
 

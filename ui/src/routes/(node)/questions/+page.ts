@@ -14,7 +14,8 @@ export const load: PageLoad = async ({ fetch, url }) => {
   const view = questionView(url.searchParams);
   const [member, members, answered] = await Promise.all([
     selfOf(client),
-    allMembers(client),
+    // A failed read of Members only loses the pickers' names: the list and its filters still work, names fall back to identities.
+    allMembers(client).catch(() => []),
     readQuestions(client, questionFilter(view), pageQuery(undefined, QUESTIONS_PAGE))
   ]);
   const refused = isApiError(answered) && answered.status === 422 ? answered.errors : [];

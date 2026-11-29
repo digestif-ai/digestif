@@ -71,7 +71,7 @@
       href: href.questions({ ...view, answerer: toggle(view.answerer, m.identity) })
     }))
   );
-  const mineHref = $derived(data.self === undefined ? clear : href.questions(toggleAskedByMe(view, data.self)));
+  const mineHref = $derived(data.self === undefined ? href.questions(view) : href.questions(toggleAskedByMe(view, data.self)));
 
   // The date range: two local days. Apply writes both to the URL; both empty removes the range.
   let from = $derived(view.from ?? '');
