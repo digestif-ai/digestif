@@ -10347,6 +10347,246 @@ let second_device n p =
           ~role:Bodies.Device));
   { p with p_device = key; p_seq = 1; p_prev = None }
 
+(* DIG-810: the ideas a credit names, as (title, quote) pairs. *)
+let credit_ideas ?quote title detail =
+  List.map
+    (fun (i : Ideas.idea) -> (i.title, i.quote))
+    (Ideas.ideas_of_credit ~title ~detail ~quote)
+
+let ideas_pairs = Alcotest.(list (pair string (option string)))
+let grouped_title = "Ada is adopting 2 of your ideas"
+
+(* The grouped filing credit's detail, as DIG-855's tests in behaviors/test/read.test.ts pin it. *)
+let grouped_detail =
+  String.concat "\n"
+    [
+      "From your note of 2026-11-01:";
+      "- Back off retries, filed as acme/digestif#12.";
+      "  > The loader retries in a tight loop.";
+      "- Treat rate limits as a wait, filed as acme/digestif#13. Taken from \
+       it: Your rate limit idea.";
+      "- Test the read ceiling, filed as acme/digestif#14.";
+      "  > Read at most twenty lines.";
+      "  > A second quote line.";
+    ]
+
+let credit_parser_shapes () =
+  Alcotest.check ideas_pairs "a single filing"
+    [ ("Back off retries", Some "The loader retries in a tight loop.") ]
+    (credit_ideas ~quote:"The loader retries in a tight loop."
+       "Ada is adopting your idea: Back off retries"
+       "Taken into how their agent works, from your note of 2026-11-01.");
+  Alcotest.check ideas_pairs "a single practice"
+    [ ("Answer with two times.", None) ]
+    (credit_ideas "Ada is adopting your idea: Answer with two times." "");
+  Alcotest.check ideas_pairs "grouped filings, the head line skipped"
+    [
+      ("Back off retries", Some "The loader retries in a tight loop.");
+      ("Treat rate limits as a wait", None);
+      ("Test the read ceiling", Some "Read at most twenty lines.");
+    ]
+    (credit_ideas grouped_title grouped_detail);
+  Alcotest.check ideas_pairs "merged practices"
+    [ ("Answer with two times", None); ("Say what you shipped first", None) ]
+    (credit_ideas grouped_title
+       "2026-11-01:\n- Answer with two times.\n- Say what you shipped first.");
+  Alcotest.check ideas_pairs "an unparseable title and detail"
+    [ ("Something else", None) ]
+    (credit_ideas ~quote:"Never given to an idea" "Something else" "words");
+  Alcotest.check ideas_pairs "a grouped title over a detail with no idea line"
+    [ (grouped_title, None) ]
+    (credit_ideas ~quote:"The credit's quote" grouped_title "just words")
+
+let grouped_credit_quote_lines () =
+  Alcotest.check ideas_pairs
+    "each idea has its own quote line; a second quote line is skipped"
+    [
+      ("A", Some "first");
+      ("B", None);
+      ("C", Some "third");
+    ]
+    (credit_ideas grouped_title
+       "- A, filed as x#1.\n  > first\n  > second\n- B, filed as x#2.\n- C, \
+        filed as x#3.\n  > third");
+  Alcotest.check ideas_pairs "a quote line after no idea line is skipped"
+    [ ("A", None) ]
+    (credit_ideas ~quote:"credit level" grouped_title
+       "Head:\n  > orphan\n- A, filed as x#1.");
+  Alcotest.check ideas_pairs "a line between an idea and a quote line ends it"
+    [ ("A", None) ]
+    (credit_ideas grouped_title "- A, filed as x#1.\nnote\n  > not A's");
+  let long = String.make 20000 'q' in
+  Alcotest.check ideas_pairs "a quote line of any length is taken whole"
+    [ ("A", Some long) ]
+    (credit_ideas grouped_title ("- A, filed as x#1.\n  > " ^ long))
+
+let lone_cr_in_a_title_forges_no_quote_line () =
+  Alcotest.check ideas_pairs "in a grouped credit"
+    [ ("Back off\r  > x", None) ]
+    (credit_ideas grouped_title "- Back off\r  > x, filed as acme/digestif#12.");
+  Alcotest.check ideas_pairs "in a single credit"
+    [ ("Back off\r  > x", None) ]
+    (credit_ideas "Ada is adopting your idea: Back off\r  > x" "")
+
+let non_breaking_space_is_not_collapsed () =
+  let nb = "Wait\xc2\xa0for it" in
+  Alcotest.(check string)
+    "norm keeps it" "wait\xc2\xa0for it"
+    (Ideas.norm ("  " ^ String.uppercase_ascii "wait" ^ "\xc2\xa0for it. "));
+  Alcotest.(check string)
+    "and collapses the four whitespace characters" "a b c d"
+    (Ideas.norm " A \t b\r\n c  D ;");
+  let about = "sha256:note" in
+  let single =
+    Ideas.credit_keys ~about ~title:"Ada is adopting your idea: One"
+      ~detail:"" ~quote:(Some nb)
+  and grouped =
+    Ideas.credit_keys ~about ~title:grouped_title
+      ~detail:("- One, filed as x#1.\n  > " ^ nb) ~quote:None
+  in
+  Alcotest.(check (list string)) "a single and a grouped credit agree" single
+    grouped;
+  Alcotest.(check bool)
+    "a plain space is another quote" true
+    (single
+    <> Ideas.credit_keys ~about ~title:"Ada is adopting your idea: One"
+         ~detail:"" ~quote:(Some "Wait for it"))
+
+let idea_keys () =
+  let about = "sha256:note" in
+  let q s : Ideas.idea = { title = "Any"; quote = Some s }
+  and t s : Ideas.idea = { title = s; quote = None } in
+  let key = Ideas.key ~about in
+  Alcotest.(check int) "twenty characters" 20 (String.length (key (q "x")));
+  Alcotest.(check string)
+    "the same quote, spelled alike, is one key" (key (q "Answer  with two times."))
+    (key (q " answer with\ttwo times"));
+  Alcotest.(check bool)
+    "different quotes are two keys" true (key (q "one") <> key (q "two"));
+  Alcotest.(check bool)
+    "another source is another key" true
+    (key (q "one") <> Ideas.key ~about:"sha256:other" (q "one"));
+  Alcotest.(check string)
+    "no quote gives a title key, whatever the title's case"
+    (key (t "Back off retries")) (key (t "back off retries."));
+  Alcotest.(check bool)
+    "q: and t: never collide" true (key (q "x") <> key (t "x"));
+  Alcotest.(check bool)
+    "an empty quote falls back to the title" true
+    (key ({ title = "x"; quote = Some " " } : Ideas.idea) = key (t "x"))
+
+let source_readers () =
+  let src readers : Ideas.source = { author = "a"; readers } in
+  Alcotest.(check (list bool))
+    "the author is no reader; a named member and the circle's are"
+    [ false; true; false; true ]
+    [
+      Ideas.is_reader (src (Item.Members [ "a"; "b" ])) "a";
+      Ideas.is_reader (src (Item.Members [ "a"; "b" ])) "b";
+      Ideas.is_reader (src (Item.Members [ "a"; "b" ])) "c";
+      Ideas.is_reader (src Item.Circle) "c";
+    ]
+
+let ideas_ctx n : Ideas.ctx =
+  let fold = Node.fold n in
+  {
+    fold;
+    log = n.Node.log;
+    now = Unix.gettimeofday ();
+    identity_of = Fold.identity_of fold;
+  }
+
+(* A row's quote and count. *)
+let counted_rows rows =
+  List.sort compare
+    (List.map (fun (r : Ideas.row) -> (r.quote, r.count)) rows)
+
+let adoption_count_rules () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let rory = join_peer n "Rory Vale" in
+  let quinn2 = second_device n quinn in
+  let src = peer_item n pia (question "A note") in
+  let record who ?(credit = Some "sha256:no-such-credit") ?(about = src) ?title
+      quote =
+    peer_item n who
+      (adoption ~about:(Some about) ~credit
+         ~quote:quote (Option.value title ~default:"Back off retries"))
+  in
+  (* Inside the departed key's cutoff, then the revoke, then past it. *)
+  ignore (record quinn2 "Q1");
+  ignore
+    (peer_write n quinn "revoke"
+       (Bodies.make_revoke ~by:quinn.p_identity
+          ~target:(Keys.public quinn2.p_device)
+          ~after_seq:[ (Keys.public quinn2.p_device, 1) ]
+          ~mail_read:[]));
+  ignore (record quinn2 "Q2");
+  (* A tombstone made by retract, and a record naming a credit that was retracted. *)
+  let tomb = record rory "Q3" in
+  ignore (peer_write n rory "retract" (Bodies.make_retract ~target:tomb));
+  let credit = peer_item n rory (question "A credit") in
+  ignore (peer_write n rory "retract" (Bodies.make_retract ~target:credit));
+  ignore (record rory ~credit:(Some credit) "Q6");
+  (* One adopter filing and taking a practice counts once; another adopter makes two. *)
+  ignore (record rory "Q4");
+  ignore (record rory ~title:"Answer with two times" "Q4");
+  ignore (record quinn "Q4");
+  (* The source author's own record, and a source this node does not hold. *)
+  ignore (record pia "Q5");
+  ignore (record rory ~about:"sha256:not-held" "Q7");
+  let c = ideas_ctx n in
+  Alcotest.(check (list (pair (option string) int)))
+    "only what can be checked counts"
+    [ (Some "Q1", 1); (Some "Q4", 2); (Some "Q6", 1) ]
+    (counted_rows (Ideas.count ~about:src c));
+  Alcotest.(check (list (pair (option string) int)))
+    "a source this node does not hold has no rows" []
+    (counted_rows (Ideas.count ~about:"sha256:not-held" c))
+
+let grouped_and_single_credit_one_row () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let rory = join_peer n "Rory Vale" in
+  let src = peer_item n pia (question "A note") in
+  let as_record who (i : Ideas.idea) =
+    ignore
+      (peer_item n who
+         (adoption ~about:(Some src) ?quote:i.quote i.title))
+  in
+  let first l = List.hd (Ideas.ideas_of_credit ~title:(fst l) ~detail:(snd l) ~quote:(Some "The loader retries in a tight loop.")) in
+  as_record quinn
+    (List.hd
+       (Ideas.ideas_of_credit ~title:grouped_title ~detail:grouped_detail
+          ~quote:(Some "never given to an idea")));
+  as_record rory
+    (first
+       ( "Ada is adopting your idea: Back off retries",
+         "Taken into how their agent works." ));
+  let rows = Ideas.count ~about:src (ideas_ctx n) in
+  Alcotest.(check (list (pair (option string) int)))
+    "one row with two adopters"
+    [ (Some "The loader retries in a tight loop.", 2) ]
+    (counted_rows rows)
+
+let grouped_credit_without_quote_lines_gives_title_keys () =
+  let about = "sha256:note" in
+  let detail =
+    "From your note of 2026-11-01:\n- Back off retries, filed as acme/digestif#12.\n- \
+     Test the read ceiling, filed as acme/digestif#14."
+  in
+  let t s : Ideas.idea = { title = s; quote = None } in
+  Alcotest.(check (list string))
+    "each idea has a title key"
+    [
+      Ideas.key ~about (t "Back off retries");
+      Ideas.key ~about (t "Test the read ceiling");
+    ]
+    (Ideas.credit_keys ~about ~title:grouped_title ~detail
+       ~quote:(Some "the credit's quote is never an idea's"))
+
 (* DIG-554: a member answers a circle question and then leaves. An answer inside the cutoff keeps
    counting, on a node that indexed it before the revoke and on one that indexes it after; one
    past the cutoff does not. An author never admitted does not count. *)
@@ -17687,6 +17927,20 @@ let () =
             adoption_record_not_in_unfiltered_page;
           Alcotest.test_case "adoption record received" `Quick
             adoption_record_received;
+          Alcotest.test_case "credit parser shapes" `Quick credit_parser_shapes;
+          Alcotest.test_case "grouped credit quote lines" `Quick
+            grouped_credit_quote_lines;
+          Alcotest.test_case "a lone CR in a title forges no quote line" `Quick
+            lone_cr_in_a_title_forges_no_quote_line;
+          Alcotest.test_case "non-breaking space is not collapsed" `Quick
+            non_breaking_space_is_not_collapsed;
+          Alcotest.test_case "idea keys" `Quick idea_keys;
+          Alcotest.test_case "source readers" `Quick source_readers;
+          Alcotest.test_case "adoption count rules" `Quick adoption_count_rules;
+          Alcotest.test_case "grouped and single credit one row" `Quick
+            grouped_and_single_credit_one_row;
+          Alcotest.test_case "grouped credit without quote lines gives title keys"
+            `Quick grouped_credit_without_quote_lines_gives_title_keys;
           Alcotest.test_case "inbox: the index's watermark" `Quick
             inbox_index_mark;
           Alcotest.test_case "a check that cannot finish" `Quick
