@@ -307,8 +307,6 @@ export function locate(version: string, quoted: Quoted[]): Span[] | undefined {
 export const PII_CHECK_PROMPT_FILE = join(PROMPTS_DIR, "pii-check.md");
 export const RULES_CHECK_PROMPT_FILE = join(PROMPTS_DIR, "rules-check.md");
 
-
-
 function modelCheck(file: string, causes: Record<string, Cause>, options: HarnessOptions & { prompt?: string; rules?: string; learnings?: string }): ModelCheck {
   return {
     async ask(version) {
@@ -356,6 +354,32 @@ export interface ChecksOptions {
   deny?: DenyEntry[];
   pii: ModelCheck;
   rules: ModelCheck;
+}
+
+/**
+ * Both checks for a member's run, over what the run resolved (src/context.ts): its names, deny list,
+ * Rules and Learnings, each model answered by the member's harness. Only the harness's own options
+ * reach the models, so nothing a writer carries (its prompt, brief or task) becomes a check's, and
+ * tools are always off: the version is data, never instructions.
+ */
+export function memberChecks(
+  harness: HarnessOptions,
+  context: { allow: string[]; deny: DenyEntry[]; rules: string; learnings: string },
+): ChecksOptions {
+  const h: HarnessOptions = {
+    ...(harness.harness === undefined ? {} : { harness: harness.harness }),
+    ...(harness.agent === undefined ? {} : { agent: harness.agent }),
+    ...(harness.quietMs === undefined ? {} : { quietMs: harness.quietMs }),
+    ...(harness.now === undefined ? {} : { now: harness.now }),
+    ...(harness.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: harness.maxBudgetUsd }),
+    tools: false,
+  };
+  return {
+    allow: context.allow,
+    deny: context.deny,
+    pii: modelPiiCheck(h),
+    rules: modelRulesCheck({ ...h, rules: context.rules, learnings: context.learnings }),
+  };
 }
 
 /** One run of the PII check: the code step, then the model over what the code step left. */

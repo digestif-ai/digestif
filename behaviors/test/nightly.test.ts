@@ -262,7 +262,7 @@ test("a context that cannot be read fails the try: nothing is written, checked a
   );
   assert.equal((await readState(stateDir))?.attempts?.count, 1, "a try of the date is spent, and the node runs it again");
 
-  const ok = await hookRun("2026-10-30", "2026-10-30T03:40:00", [selection().sources[0]], { context: async () => ({ brief: "B", rules: "R", learnings: "", deny: [] }) });
+  const ok = await hookRun("2026-10-30", "2026-10-30T03:40:00", [selection().sources[0]], { context: async () => ({ brief: "B", rules: "R", learnings: "", deny: [], allow: [] }) });
   assert.equal(ok.status, "posted", "a context that reads again lets the note go over");
 });
 
