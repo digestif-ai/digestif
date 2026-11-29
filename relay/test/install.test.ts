@@ -234,6 +234,11 @@ describe("the hosted install script", () => {
     expect((await get("https://digestif.test/install.sh")).status).toBe(502);
   });
 
+  it("refuses a channel document over the most it reads", async () => {
+    channel({ ...real, "index.json": " ".repeat(1024 * 1024 + 1) });
+    expect((await get("https://digestif.test/install.sh")).status).toBe(502);
+  });
+
   it("refuses when the channel cannot be read", async () => {
     channel({});
     expect((await get("https://digestif.test/install.sh")).status).toBe(502);

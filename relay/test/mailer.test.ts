@@ -19,7 +19,7 @@ import type { Author } from "../../conformance/src/envelope.ts";
 import { circleEpoch, foldLog, keyJson, loadKeys } from "../src/db.ts";
 import { releaseSignersOf } from "../src/signers.ts";
 import { DEFAULT_LIMITS } from "../src/env.ts";
-import { confirmLink } from "../src/links.ts";
+import { confirmLink, MAX_LINK_FORM_BYTES } from "../src/links.ts";
 import { mailIdempotencyKey } from "../src/mail.ts";
 import { countRows, dumpTables, FakeResend, Node, RELAY, type ChoiceSpec, type Digest } from "./helpers.ts";
 
@@ -144,6 +144,27 @@ describe("POST /v0/mail", () => {
       expect(result.status, body).toBe(422);
       expect(result.body).toEqual([expect.objectContaining({ code: "malformed" })]);
     }
+  });
+
+  it("refuses an unsigned body over the envelope limit as too_large, on its Content-Length or as it streams", async () => {
+    const limit = DEFAULT_LIMITS.max_envelope_bytes;
+    const declared = await SELF.fetch(`${ADDRESS}/v0/mail`, { method: "POST", body: "x".repeat(limit + 1) });
+    expect(declared.status).toBe(422);
+    expect(await declared.json()).toEqual([expect.objectContaining({ code: "too_large" })]);
+    const chunk = new TextEncoder().encode("x".repeat(4096));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > limit * 4) return controller.close();
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    const streamed = await SELF.fetch(`${ADDRESS}/v0/mail`, { method: "POST", body });
+    expect(streamed.status).toBe(422);
+    expect(await streamed.json()).toEqual([expect.objectContaining({ code: "too_large" })]);
+    expect(sent).toBeLessThan(limit * 4);
+    expect(resend.sent).toHaveLength(0);
   });
 
   it("answers 404 unknown_digest for a hash it does not hold, or holds as something else", async () => {
@@ -383,6 +404,24 @@ describe("POST /v0/links/:id", () => {
     expect(await confirm(linkUrlOf(digest, "Not now"), "C".repeat(43))).toContain("Link incomplete");
     expect(await confirm(linkUrlOf(digest, "Not now"), "")).toContain("Link incomplete");
     expect(await confirm(`${ADDRESS}/v0/links/${"D".repeat(22)}?s=x`)).toContain("Unknown link");
+    expect(await decisionsHeld()).toHaveLength(before);
+    expect(await countRows(env.DB, "links", "ask = ? AND used_at IS NULL", item)).toBe(2);
+  });
+
+  it("refuses a form over its limit before checking the link, appending nothing", async () => {
+    const item = await node.choice(BEHAVIOR);
+    const digest = await node.digest([{ hash: item, spec: BEHAVIOR }], { mailKey });
+    expect((await post(mike, await node.mailRequest(digest))).status).toBe(202);
+    const before = (await decisionsHeld()).length;
+    const target = new URL(linkUrlOf(digest, "Not now"));
+    const form = new URLSearchParams({ s: target.searchParams.get("s")!, pad: "x".repeat(MAX_LINK_FORM_BYTES) }).toString();
+    const response = await SELF.fetch(`${RELAY}${target.pathname}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: form,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(`the form is over ${MAX_LINK_FORM_BYTES} bytes`);
     expect(await decisionsHeld()).toHaveLength(before);
     expect(await countRows(env.DB, "links", "ask = ? AND used_at IS NULL", item)).toBe(2);
   });
