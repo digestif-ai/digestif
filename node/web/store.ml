@@ -2209,6 +2209,42 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
     approval log = "every_note_waits" && unchanged log >= suggest_after
 end
 
+(* DIG-808: the node's setting for writing adoption records, off until DIG-853 turns it on by
+   default. Only an explicit choice is stored, so a node whose member never chose follows whatever
+   the default is. The node keeps the time writing was last turned on: no credit signed before it
+   ever gets a record. *)
+module Adoption = struct
+  let k = "adoption_records"
+  let k_since = "adoption_records_since"
+  let default = false
+
+  let enabled log =
+    match config log k with
+    | Some "true" -> true
+    | Some "false" -> false
+    | _ -> default
+
+  (* An explicit choice. Turning it on keeps the time once; turning it off clears it. *)
+  let set log on =
+    set_config log k (if on then "true" else "false");
+    if on then begin
+      if config log k_since = None then set_config log k_since (now ())
+    end
+    else Log.unset_config log k_since
+
+  (* When writing was last turned on: None with the setting off. A setting found on with no time
+     kept (the default turned it on) stores the current time. *)
+  let since log =
+    if not (enabled log) then None
+    else
+      match config log k_since with
+      | Some t -> Some t
+      | None ->
+          let t = now () in
+          set_config log k_since t;
+          Some t
+end
+
 (* The setup chat's progress (docs/design.md, The setup chat and the first note): each confirmed
    item is saved at once, so a chat closed halfway resumes at the first item not done. *)
 module Setup = struct
