@@ -473,22 +473,18 @@ let load_watch ?log dir =
 let current_cursor dir =
   match load_watch dir with Ok w -> w.cursor | Error _ -> None
 
-(* Written to a temporary file and renamed over the old one, so a crash leaves one or the other.
+(* Replaced whole (Fs.write_atomic), so a crash or a power loss leaves one or the other.
    [keep] are items [load_readable] could not read, written back after the records. [cursor] is the
    join watcher's; without it the file's own is kept. *)
 let save ?(keep = []) ?cursor dir ledger =
   let p = file dir in
-  let tmp = p ^ ".tmp" in
   let cursor =
     match cursor with Some _ -> cursor | None -> current_cursor dir
   in
   let json =
     match to_json ?cursor ledger with `List rs -> `List (rs @ keep) | j -> j
   in
-  match
-    Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] 0o600 tmp
-      (fun oc -> Yojson.Safe.pretty_to_channel oc json);
-    Sys.rename tmp p
-  with
+  match Digestif_core.Fs.write_atomic p (Yojson.Safe.pretty_to_string json) with
   | () -> Ok ()
-  | exception Sys_error m -> Error m
+  | exception Unix.Unix_error (e, _, arg) ->
+      Error (Printf.sprintf "%s: %s" arg (Unix.error_message e))

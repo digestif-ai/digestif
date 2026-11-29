@@ -166,14 +166,8 @@ let () =
           ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; d ])))
         !made)
 
-let rec mkdir_p d =
-  if not (Sys.file_exists d) then begin
-    mkdir_p (Filename.dirname d);
-    Unix.mkdir d 0o755
-  end
-
 let write p text =
-  mkdir_p (Filename.dirname p);
+  Fs.mkdir_p ~perm:0o755 (Filename.dirname p);
   Out_channel.with_open_bin p (fun oc -> output_string oc text)
 
 (* A month ago: no clone's HEAD has moved in the digest's window, as on most of a heavy machine. *)
