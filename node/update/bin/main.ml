@@ -45,8 +45,8 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 let sign_document ~key ~doc ~revocation =
   let sig_path = Filename.remove_extension doc ^ ".sig.json" in
   let bytes = read doc in
-  (* A manifest is a node release's or a relay release's, told apart by its format, and each is
-     signed over its own domain line. *)
+  (* A manifest is a node release's or a relay release's, and a signer-set change a
+     digestif-signers-v0, told apart by their format, and each is signed over its own domain line. *)
   let parsed =
     if revocation then
       Result.map
@@ -58,6 +58,10 @@ let sign_document ~key ~doc ~revocation =
           Result.map
             (fun _ -> Release.relay_release_domain)
             (Release.relay_manifest_of_string bytes)
+      | Ok (Release.Other f) when f = Release.signer_set_format ->
+          Result.map
+            (fun _ -> Release.signer_set_domain)
+            (Release.signer_set_of_string bytes)
       | _ ->
           Result.map
             (fun _ -> Release.release_domain)
@@ -491,7 +495,10 @@ let sign_cmd =
     | false, Some key, Some doc -> sign_document ~key ~doc ~revocation
   in
   Cmd.v
-    (Cmd.info "sign" ~doc:"Add your signature beside a manifest or revocation.")
+    (Cmd.info "sign"
+       ~doc:
+         "Add your signature beside a manifest, a revocation or a signer-set \
+          change.")
     Term.(const go $ key $ doc $ revocation $ next $ auto)
 
 (* The release key a recall or a revocation is signed with, and the channel's repository: --key's
@@ -652,17 +659,16 @@ let revoke_cmd =
       $ takeback_repo_arg)
 
 (* Whether a manifest carries every signature a node needs, checked with a node's own Policy.check
-   against the signer set this binary was built with (docs/releases.md, The channel). It is what
-   `ci/release.sh candidate` runs before a version reaches a test node, and every node checks again
-   with the set it holds. Revocations are not read: a revoked signer still halts every node.
+   (docs/releases.md, The channel). It is what `ci/release.sh` runs before a version reaches a test
+   node and what `relay/scripts/deploy.sh --release` runs before it deploys a relay release by hand.
 
    A relay manifest (digestif-relay-release-v1) is checked the same way, over its own domain line,
    with Policy.check_relay: the rule a node's fold of a relay_release announcement applies.
 
-   With [channel], the set is the one the channel's signers/ chain leaves, each change checked
-   against the set before it from the build's own (Policy.adopt_sets), exactly as a node reading
-   that channel reaches it: what `ci/release.sh` checks a version against once the admins changed
-   the set. *)
+   The trust is the build's set (or --signers'). With [channel] it is the one a node reading that
+   channel holds (Signers_channel.trust): the set the channel's signers/ chain leaves, each change
+   checked against the set before it, with the channel's revocations applied, so a revoked signer
+   refuses the release as it halts every node. Without [channel] no revocation is known. *)
 let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
   let ( let* ) = Result.bind in
   let bytes = read manifest in
@@ -686,21 +692,15 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
       | None -> Ok (Trust_root.signers ())
       | Some f -> Trust_root.signers_of_string (read f)
     in
-    let* set =
+    let* feed =
       match channel with
-      | None -> Ok set
+      | None -> Ok None
       | Some base ->
-          let* feed =
-            Feed.read Feed.default_fetch ~base
-              ~installed:(Trust_root.version ())
-          in
-          let a =
-            Policy.adopt_sets
-              { signers = set; revoked = [] }
-              ~revocations:feed.revocations feed.signer_sets
-          in
-          Ok a.adopted_trust.signers
+          Result.map Option.some
+            (Feed.read Feed.default_fetch ~base
+               ~installed:(Trust_root.version ()))
     in
+    let trust = Signers_channel.trust ~build:set ~channel:feed ~held:[] in
     let* lists =
       Release.all (fun f -> Release.signatures_of_string (read f)) sig_files
     in
@@ -718,11 +718,11 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
                want)
       | _ -> Ok ()
     in
-    Ok (doc, set, List.concat lists)
+    Ok (doc, trust, List.concat lists)
   in
   match parsed with
   | Error e -> exit_err e
-  | Ok (doc, set, sigs) -> (
+  | Ok (doc, (trust : Policy.trust), sigs) -> (
       let next_signers, domain =
         match doc with
         | `Node _ -> ([], Release.release_domain)
@@ -734,7 +734,7 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
             if List.exists (fun (a : Release.signer) -> a.key = s.key) acc then
               acc
             else acc @ [ s ])
-          [] (set @ next_signers)
+          [] (trust.signers @ next_signers)
       in
       let kept =
         Release.verified_signatures ~domain
@@ -751,7 +751,6 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
             (if signed then "signed" else "missing")
             w.name)
         wanted;
-      let trust : Policy.trust = { signers = set; revoked = [] } in
       let checked =
         match doc with
         | `Node doc ->
@@ -799,7 +798,8 @@ let verify_cmd =
           ~doc:
             "A release channel (a URL or a directory laid out as release/ on \
              main) whose signers/ changes the set is advanced by, each checked \
-             against the set before it.")
+             against the set before it, and whose revocations apply: a release \
+             is refused while a key of the set is revoked.")
   in
   let version =
     Arg.(

@@ -266,9 +266,12 @@ It runs nothing against the account until every check has passed:
    `https://github.com/digestif-ai/digestif/releases/download/relay-v<version>/`
    (`DIGESTIF_RELEASES` names another place holding `relay-v<version>/`, a url or a directory), and
    refuses a version with no published release;
-2. checks the signatures with `digestif-update verify --expect-version <version>`, which prints
-   `signed NAME` or `missing NAME` per signer and passes only when every key of the release signer
-   set signed and none is revoked. The `digestif-update` is never the release's own: `DIGESTIF_UPDATE`
+2. checks the signatures with `digestif-update verify --channel <channel> --expect-version
+   <version>`, which prints `signed NAME` or `missing NAME` per signer and passes only when every
+   key of the release signer set signed and none is revoked. The set and the revocations are the
+   ones a node reading the channel holds: the set built into the `digestif-update`, advanced by the
+   channel's `signers/` chain, with the channel's revocations applied. The channel is release/ on
+   main (`DIGESTIF_CHANNEL` names another, a url or a directory laid out the same way). The `digestif-update` is never the release's own: `DIGESTIF_UPDATE`
    names one, else the node's (`<data dir>/good/bin/digestif-update`), else one on `PATH`, else the
    `digestif-update-<platform>` of the newest version the release list on main names that no recall
    takes out (the channel branch's list while main's names none);
