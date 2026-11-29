@@ -37,10 +37,18 @@ const MEMBER_PAGE = 200;
  * identity is a row of Members (DES-376) but no longer in the circle, so it is left out here.
  */
 export async function everyMember(client: { members(page?: PageQuery): Promise<ApiResponse<MemberSummary[]>> }): Promise<MemberSummary[]> {
+  return (await allMembers(client)).filter((m) => m.status !== MemberStatus.Revoked);
+}
+
+/**
+ * Every row of Members, page after page by the cursor, the revoked identities included: for a list that names who wrote
+ * or answered something, which a revoked member may have (DIG-802).
+ */
+export async function allMembers(client: { members(page?: PageQuery): Promise<ApiResponse<MemberSummary[]>> }): Promise<MemberSummary[]> {
   const all: MemberSummary[] = [];
   for (;;) {
     const page = unwrap(await client.members({ limit: MEMBER_PAGE, cursor: all[all.length - 1]?.identity }));
     all.push(...page);
-    if (page.length < MEMBER_PAGE) return all.filter((m) => m.status !== MemberStatus.Revoked);
+    if (page.length < MEMBER_PAGE) return all;
   }
 }

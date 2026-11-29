@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Voice, type QuestionSummary } from '#generated/ai-digestif-digestif-node.ts';
+  import type { Snippet } from 'svelte';
   import { agentOwner, mailTime } from '../format.ts';
   import { byPerson, itemSender } from '../items.ts';
   import { href } from '../href.ts';
@@ -15,9 +16,11 @@
     self: string | undefined;
     empty: string;
     label: string;
+    /** A link under the empty text (DIG-802): Clear filters, or the way to ask a first question. */
+    action?: Snippet;
   }
 
-  let { rows, self, empty, label }: Props = $props();
+  let { rows, self, empty, label, action }: Props = $props();
 
   const answersLine = (q: QuestionSummary): string =>
     q.answer_count === 0
@@ -70,7 +73,7 @@
           </td>
         </tr>
       {:else}
-        <tr><td colspan="5"><Empty text={empty} /></td></tr>
+        <tr><td colspan="5"><Empty text={empty} children={action} /></td></tr>
       {/each}
     </tbody>
   </table>

@@ -108,8 +108,17 @@ export async function request<T>(fetchFn: Fetch, method: string, url: string, bo
   return { data: (text === '' ? undefined : JSON.parse(text)) as T, status: response.status };
 }
 
-/** The questions list's filters as the node reads them: none yet. */
-export type QuestionFilter = Record<string, never>;
+/**
+ * The questions list's filters as the node reads them (GetQuestionsOptions): askers and answerers by identity, the
+ * voices asked in, and a range of `since` (in) to `until` (out) as instants (DIG-802).
+ */
+export interface QuestionFilter {
+  asker?: string[];
+  voice?: Voice[];
+  answerer?: string[];
+  since?: string;
+  until?: string;
+}
 
 /** The Inbox's filters as the node reads them (ISS-86956, DIG-128). */
 export interface ItemFilter {
@@ -144,8 +153,8 @@ export interface Client {
   items(statuses: ItemStatus[], page?: PageQuery, filter?: ItemFilter): Promise<ApiResponse<ItemSummary[]>>;
   item(id: string): Promise<ApiResponse<Item>>;
   /**
-   * Every question the member can read, newest first, each with its answers summarised (DIG-795). It has no filter yet;
-   * [filter] is the place the next story's filters go.
+   * Every question the member can read, newest first, each with its answers summarised (DIG-795), through [filter]
+   * (DIG-802): different filters combine with AND, the values of one with OR.
    */
   questions(filter?: QuestionFilter, page?: PageQuery): Promise<ApiResponse<QuestionSummary[]>>;
   /** Ideas members have adopted, 25 a page after [page].cursor (DIG-815); [filter] narrows by author and adopter and picks the sort. */
@@ -293,7 +302,16 @@ export function createClient(fetchFn: Fetch = fetch): Client {
       const q = params.toString();
       return get(withPage(path('ideas') + (q === '' ? '' : '?' + q), { limit: IDEAS_PAGE, cursor: page?.cursor }));
     },
-    questions: (_filter, page) => get(withPage(path('questions'), page)),
+    questions: (filter, page) => {
+      const params = new URLSearchParams();
+      for (const v of filter?.asker ?? []) params.append('asker', v);
+      for (const v of filter?.voice ?? []) params.append('voice', v);
+      for (const v of filter?.answerer ?? []) params.append('answerer', v);
+      if (filter?.since !== undefined) params.set('since', filter.since);
+      if (filter?.until !== undefined) params.set('until', filter.until);
+      const q = params.toString();
+      return get(withPage(path('questions') + (q === '' ? '' : '?' + q), page));
+    },
     itemThread: (key) => get(path('items', 'threads', key)),
     createItem: (form) => send('POST', path('items'), form),
     editItem: (id, form) => send('PUT', path('items', id), form),
