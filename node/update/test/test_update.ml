@@ -546,12 +546,7 @@ let test_outsider_revocation_ignored () =
 (* End to end through a channel on disk *)
 
 let write path s =
-  let rec mkdir_p d =
-    if not (Sys.file_exists d) then (
-      mkdir_p (Filename.dirname d);
-      Unix.mkdir d 0o755)
-  in
-  mkdir_p (Filename.dirname path);
+  Fs.mkdir_p ~perm:0o755 (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc s)
 
 let channel dir releases ~tamper =
@@ -701,7 +696,7 @@ let test_cli_links_are_the_standard_nodes () =
   let setup () =
     let home = temp_dir () in
     let bin_dir = Filename.concat home ".local/bin" in
-    Digestif_core.Node.mkdir_p bin_dir;
+    Digestif_core.Fs.mkdir_p bin_dir;
     (home, bin_dir)
   in
   (* A second node: its own data directory, nowhere near the standard one. *)
@@ -722,7 +717,7 @@ let test_cli_links_are_the_standard_nodes () =
   Unix.symlink (pinned first) (Filename.concat bin_dir "digestif");
   with_home home (fun () ->
       let standard = Digestif_core.Node.standard_dir () in
-      Digestif_core.Node.mkdir_p (Filename.dirname standard);
+      Digestif_core.Fs.mkdir_p (Filename.dirname standard);
       Unix.symlink first standard;
       Cli_links.link_default ~dir:standard ());
   Alcotest.(check bool)
@@ -5323,13 +5318,13 @@ let test_titles_from_clone () =
     List.iter
       (fun (path, text) ->
         let full = Filename.concat src path in
-        Sign_next.mkdir_p (Filename.dirname full);
+        Fs.mkdir_p ~perm:0o755 (Filename.dirname full);
         Out_channel.with_open_bin full (fun oc -> output_string oc text);
         ignore (g [ "add"; path ]))
       files;
     ignore (g [ "commit"; "--quiet"; "-m"; title ^ "\n\nA body line." ])
   in
-  Sign_next.mkdir_p src;
+  Fs.mkdir_p ~perm:0o755 src;
   ignore (ok (real_git [ "init"; "--quiet"; src ]));
   commit "Start" [ ("relay/src/a.ts", "a") ];
   ignore (g [ "tag"; "relay-v0.2.0" ]);
@@ -5943,7 +5938,7 @@ let test_partial_clone_recloned () =
   ignore (g [ "tag"; "v0.1.0" ]);
   ignore (g [ "config"; "uploadpack.allowfilter"; "true" ]);
   let clone = Filename.concat (temp_dir ()) "update/o-r.git" in
-  Sign_next.mkdir_p (Filename.dirname clone);
+  Fs.mkdir_p ~perm:0o755 (Filename.dirname clone);
   ignore
     (ok
        (real_git
@@ -6037,7 +6032,7 @@ let run_out_of_date ?(running = "0.2.0") ?(channel = Ok empty_channel) ~gh self
 let node_tool () =
   let data = temp_dir () in
   let bin = Filename.concat data "releases/0.2.0/bin" in
-  Sign_next.mkdir_p bin;
+  Fs.mkdir_p ~perm:0o755 bin;
   let tool = Filename.concat bin "digestif-update" in
   Out_channel.with_open_bin tool (fun oc -> Out_channel.output_string oc "");
   let link = Filename.concat (temp_dir ()) "digestif-update" in
@@ -7436,8 +7431,8 @@ let keychain_home () =
   let home = temp_dir () in
   let env = [ "HOME=" ^ home ] in
   let keychains = Filename.concat home "Library/Keychains" in
-  Sign_next.mkdir_p keychains;
-  Sign_next.mkdir_p (Filename.concat home "Library/Preferences");
+  Fs.mkdir_p ~perm:0o755 keychains;
+  Fs.mkdir_p ~perm:0o755 (Filename.concat home "Library/Preferences");
   let security args =
     match
       Proc.run ~timeout:60. ~env (Array.of_list ("/usr/bin/security" :: args))
@@ -7622,7 +7617,7 @@ let test_launcher_written_by_good_only () =
   let dir = temp_dir () in
   let binary v =
     let root = Layout.release_dir dir v in
-    Digestif_core.Node.mkdir_p (Filename.concat root "bin");
+    Digestif_core.Fs.mkdir_p (Filename.concat root "bin");
     Out_channel.with_open_bin (Layout.binary_in root) (fun oc ->
         output_string oc "bin");
     Layout.binary_in root

@@ -5,7 +5,7 @@
 type t = { version : string; pid : int; at : float }
 
 let write dir t =
-  State.write_atomic (Layout.health_path dir)
+  Fs.write_atomic (Layout.health_path dir)
     (Yojson.Safe.to_string
        (`Assoc
           [

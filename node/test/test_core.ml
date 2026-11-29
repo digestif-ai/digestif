@@ -2233,7 +2233,7 @@ let service_per_node_units () =
   let other = Filename.concat home "elsewhere" in
   let write_plan dir =
     let p = Service.plan ~exe:"/x/digestif" ~dir ~path:"/bin" () in
-    Node.mkdir_p (Filename.dirname p.path);
+    Fs.mkdir_p (Filename.dirname p.path);
     Out_channel.with_open_bin p.path (fun oc -> output_string oc p.contents);
     p.path
   in
@@ -2291,7 +2291,7 @@ let service_per_data_directory () =
   with_temp_home @@ fun home ->
   let standard = Node.standard_dir () in
   let second = Filename.concat home "circles/Second Circle" in
-  Node.mkdir_p second;
+  Fs.mkdir_p second;
   check_str "the standard node's label" "com.digestif.node"
     (Service.label_of standard);
   check_str "the standard node's unit" "digestif.service"
@@ -2333,7 +2333,7 @@ let service_per_data_directory () =
     [ ("Cookie", "digestif_session_7421=t"); ("Digestif-Local", "1") ]
     (Local_session.headers ~url:"http://127.0.0.1:7421" "t");
   let other = Filename.concat home "elsewhere/Second Circle" in
-  Node.mkdir_p other;
+  Fs.mkdir_p other;
   Alcotest.(check bool)
     "one base name in two places is two services" true
     (Service.label_of other <> label);
@@ -2345,7 +2345,7 @@ let service_per_data_directory () =
   (* A fixed-name file that runs this directory was this node's, installed before the names were
      derived: the install retires it. One that runs the standard node stays. *)
   let fixed = (plan standard).path in
-  Node.mkdir_p (Filename.dirname fixed);
+  Fs.mkdir_p (Filename.dirname fixed);
   let write_fixed dir =
     Out_channel.with_open_bin fixed (fun oc ->
         output_string oc (plan dir).contents)
@@ -2428,7 +2428,7 @@ let check_writers path n codes =
 
 let fresh_log_path () =
   let dir = tmpdir () in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   Filename.concat dir "log.sqlite3"
 
 (* A connection reopened on a log this process opened answers its reads and writes without the
@@ -2754,6 +2754,232 @@ let proc_group_missing_program () =
   | Ok r -> Alcotest.(check int) "exit 127" 127 r.Proc.code
   | Error e -> Alcotest.failf "unexpected error: %s" e
 
+(* Fs: the one atomic write and mkdir -p every node file goes through *)
+
+let read_all p = In_channel.with_open_bin p In_channel.input_all
+let mode p = (Unix.stat p).Unix.st_perm
+
+let fs_write_atomic_replaces () =
+  let dir = tmpdir () in
+  let p = Filename.concat (Filename.concat dir "a/b") "f.json" in
+  Fs.mkdir_p (Filename.dirname p);
+  Fs.write_atomic p "first";
+  Alcotest.(check string) "written" "first" (read_all p);
+  Alcotest.(check int) "0600 by default" 0o600 (mode p);
+  Fs.write_atomic p "second";
+  Alcotest.(check string) "replaced" "second" (read_all p);
+  Alcotest.(check bool)
+    "no temporary file left" false
+    (Sys.file_exists (p ^ ".tmp"))
+
+let fs_write_atomic_keeps_mode () =
+  let dir = tmpdir () in
+  Fs.mkdir_p dir;
+  let old = Unix.umask 0o077 in
+  Fun.protect
+    ~finally:(fun () -> ignore (Unix.umask old))
+    (fun () ->
+      let exe = Filename.concat dir "exe" in
+      Fs.write_atomic ~perm:0o755 exe "#!";
+      Alcotest.(check int) "the umask does not narrow it" 0o755 (mode exe);
+      let pinned = Filename.concat dir "pinned" in
+      Fs.write_atomic ~perm:0o555 pinned "v1";
+      Alcotest.(check int) "read-only" 0o555 (mode pinned);
+      Fs.write_atomic ~perm:0o555 pinned "v2";
+      Alcotest.(check string)
+        "a read-only file is still replaced" "v2" (read_all pinned))
+
+let fs_write_atomic_failure_keeps_old () =
+  let dir = tmpdir () in
+  Fs.mkdir_p dir;
+  let p = Filename.concat dir "f" in
+  Fs.write_atomic p "old";
+  (* A stale temporary file a crash left, read-only, does not stop the next write. *)
+  Out_channel.with_open_bin (p ^ ".tmp") (fun oc -> output_string oc "torn");
+  Unix.chmod (p ^ ".tmp") 0o400;
+  Fs.write_atomic p "new";
+  Alcotest.(check string)
+    "written past a stale temporary file" "new" (read_all p);
+  (* A rename that fails (the target is a directory) leaves no temporary file. *)
+  let d = Filename.concat dir "d" in
+  Fs.mkdir_p (Filename.concat d "inside");
+  (match Fs.write_atomic d "x" with
+  | () -> Alcotest.fail "a write over a directory succeeded"
+  | exception Unix.Unix_error _ -> ());
+  Alcotest.(check bool)
+    "its temporary file is removed" false
+    (Sys.file_exists (d ^ ".tmp"))
+
+let fs_mkdir_p_concurrent () =
+  let dir = tmpdir () in
+  let deep = Filename.concat dir "a/b/c/d/e" in
+  let children =
+    List.init 8 (fun _ ->
+        match Unix.fork () with
+        | 0 -> (
+            match Fs.mkdir_p ~perm:0o755 deep with
+            | () -> Unix._exit 0
+            | exception _ -> Unix._exit 1)
+        | pid -> pid)
+  in
+  List.iter
+    (fun pid ->
+      match Unix.waitpid [] pid with
+      | _, Unix.WEXITED 0 -> ()
+      | _ -> Alcotest.fail "a process creating the same tree failed")
+    children;
+  Alcotest.(check bool) "made" true (Sys.is_directory deep);
+  Alcotest.(check int) "with its mode" 0o755 (mode deep)
+
+(* ISS-188202: Curl, over the real curl, against a one-request HTTP server on loopback. It answers
+   [status] with [reply] and hands back the raw request it read. *)
+let one_request_server ~status ~reply =
+  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt sock Unix.SO_REUSEADDR true;
+  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen sock 1;
+  let port =
+    match Unix.getsockname sock with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> Alcotest.fail "no port"
+  in
+  let got = ref "" in
+  let serve () =
+    let fd, _ = Unix.accept sock in
+    let buf = Buffer.create 65536 and chunk = Bytes.create 65536 in
+    let read_more () =
+      match Unix.read fd chunk 0 (Bytes.length chunk) with
+      | 0 -> false
+      | n ->
+          Buffer.add_subbytes buf chunk 0 n;
+          true
+    in
+    let find sub s =
+      let n = String.length sub in
+      let rec go i =
+        if i + n > String.length s then None
+        else if String.sub s i n = sub then Some i
+        else go (i + 1)
+      in
+      go 0
+    in
+    let rec head () =
+      match find "\r\n\r\n" (Buffer.contents buf) with
+      | Some i -> i + 4
+      | None -> if read_more () then head () else Buffer.length buf
+    in
+    let body_at = head () in
+    let headers = String.lowercase_ascii (Buffer.sub buf 0 body_at) in
+    let length =
+      match find "content-length: " headers with
+      | None -> 0
+      | Some i ->
+          let j = String.index_from headers i '\r' in
+          int_of_string (String.sub headers (i + 16) (j - i - 16))
+    in
+    let say s = ignore (Unix.write_substring fd s 0 (String.length s)) in
+    if find "expect: 100-continue" headers <> None then
+      say "HTTP/1.1 100 Continue\r\n\r\n";
+    while Buffer.length buf < body_at + length && read_more () do
+      ()
+    done;
+    got := Buffer.contents buf;
+    say
+      (Printf.sprintf
+         "HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+         status (String.length reply) reply);
+    Unix.close fd;
+    Unix.close sock
+  in
+  let t = Thread.create serve () in
+  ( Printf.sprintf "http://127.0.0.1:%d/a/path" port,
+    fun () ->
+      Thread.join t;
+      !got )
+
+let contains ~sub s =
+  let n = String.length sub in
+  let rec go i =
+    i + n <= String.length s && (String.sub s i n = sub || go (i + 1))
+  in
+  go 0
+
+(* A relay request: every header, the session cookie among them, and a body that is large, starts
+   with @ and holds every character the config quotes, all reach the server through the config on
+   stdin and nothing of them is an argument. The status and body come back split. *)
+let curl_relay_request () =
+  let url, got = one_request_server ~status:201 ~reply:"line one\nline two" in
+  let body =
+    "@not-a-file \"quoted\" back\\slash\ttab\r\nnewline "
+    ^ String.make (4 * 1024 * 1024) 'x'
+  in
+  let r =
+    ok
+      (Relay_client.curl ~meth:"POST" ~url
+         ~headers:[ ("Cookie", "digestif_local=s3cret") ]
+         ~body:(Some body))
+  in
+  let raw = got () in
+  Alcotest.(check int) "status" 201 r.status;
+  check_str "body, its trailer split off" "line one\nline two" r.body;
+  Alcotest.(check bool)
+    "the cookie arrives" true
+    (contains ~sub:"Cookie: digestif_local=s3cret\r\n" raw);
+  Alcotest.(check bool)
+    "the method and path arrive" true
+    (contains ~sub:"POST /a/path " raw);
+  Alcotest.(check bool)
+    "the body arrives as it stands" true
+    (String.ends_with ~suffix:("\r\n\r\n" ^ body) raw);
+  let argv = Curl.argv ~proto:"=http,https" ~connect_timeout:10 ~max_time:60 in
+  Alcotest.(check bool)
+    "no argument carries a request value" false
+    (Array.exists
+       (fun a -> contains ~sub:"s3cret" a || contains ~sub:"127.0.0.1" a)
+       argv)
+
+(* An upload: a form part's file read by curl from the path the config names. *)
+let curl_form_upload () =
+  let file = Filename.temp_file "curl-form" ".js" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove file)
+    (fun () ->
+      Out_channel.with_open_bin file (fun oc ->
+          output_string oc "export default {}");
+      let url, got = one_request_server ~status:200 ~reply:"{}" in
+      let r =
+        ok
+          (Curl.request ~proto:"=http" ~meth:"PUT"
+             ~headers:[ ("Authorization", "Bearer t0ken") ]
+             ~payload:
+               (Curl.Form
+                  [
+                    {
+                      Curl.name = "worker.js";
+                      file;
+                      content_type = "application/javascript+module";
+                    };
+                  ])
+             url)
+      in
+      let raw = got () in
+      Alcotest.(check int) "status" 200 r.status;
+      Alcotest.(check bool)
+        "the token arrives" true
+        (contains ~sub:"Authorization: Bearer t0ken\r\n" raw);
+      Alcotest.(check bool)
+        "the file arrives" true
+        (contains ~sub:"export default {}" raw);
+      Alcotest.(check bool)
+        "as its part" true
+        (contains ~sub:"name=\"worker.js\"" raw))
+
+(* A scheme outside the allow list is refused by curl, and the error names curl's exit. *)
+let curl_refused_scheme () =
+  match Curl.request ~proto:"=https" ~meth:"GET" "http://127.0.0.1:9/" with
+  | Ok _ -> Alcotest.fail "http should be refused"
+  | Error e -> Alcotest.(check bool) e true (contains ~sub:"curl exited 1:" e)
+
 let () =
   Ci_alcotest.run "digestif-core"
     [
@@ -2765,6 +2991,17 @@ let () =
           Alcotest.test_case "rejects" `Quick jcs_rejects;
         ] );
       ("encoding", [ Alcotest.test_case "base64url" `Quick b64 ]);
+      ( "fs",
+        [
+          Alcotest.test_case "write_atomic replaces" `Quick
+            fs_write_atomic_replaces;
+          Alcotest.test_case "write_atomic keeps the mode" `Quick
+            fs_write_atomic_keeps_mode;
+          Alcotest.test_case "write_atomic failure keeps the old file" `Quick
+            fs_write_atomic_failure_keeps_old;
+          Alcotest.test_case "mkdir_p by many processes at once" `Quick
+            fs_mkdir_p_concurrent;
+        ] );
       ( "log",
         [
           Alcotest.test_case "created by many processes at once" `Quick
@@ -2860,6 +3097,12 @@ let () =
           Alcotest.test_case "a root binds its admins" `Quick root_admin_binding;
           Alcotest.test_case "retract" `Quick retract;
           Alcotest.test_case "epoch floor" `Quick epoch_floor;
+        ] );
+      ( "curl",
+        [
+          Alcotest.test_case "a relay request" `Quick curl_relay_request;
+          Alcotest.test_case "a form upload" `Quick curl_form_upload;
+          Alcotest.test_case "a refused scheme" `Quick curl_refused_scheme;
         ] );
       ( "platform",
         [

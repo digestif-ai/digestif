@@ -927,7 +927,7 @@ let setup_words () =
 (* The two runs, with a runner that plays the agent: [runs] says whether it runs the command. *)
 let agent_runs () =
   let dir = tmpdir () in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   let exe = "/home/x/.local/bin/digestif" in
   let play ~answer ~runs : Agents.runner =
    fun argv ->
