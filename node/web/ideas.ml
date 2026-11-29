@@ -133,7 +133,30 @@ let grouped_title title =
 (* A filing line reads "- <title>, filed as <link>.<taken>"; a practice line "- <line>.". *)
 let line_title line =
   let t = String.sub line 2 (String.length line - 2) in
-  match find_sub t ", filed as " with
+  let marker = ", filed as " in
+  let mlen = String.length marker in
+  (* The title may itself contain the marker. The cut is the first marker followed by a link: a
+     token with no space and no comma that ends in the "." closing it. A line with no such marker
+     is cut at its first one. *)
+  let is_link_after i =
+    let from = i + mlen in
+    let rest = String.sub t from (String.length t - from) in
+    let tok =
+      match String.index_opt rest ' ' with
+      | Some k -> String.sub rest 0 k
+      | None -> rest
+    in
+    ends_with ~suffix:"." tok && not (String.contains tok ',')
+  in
+  let rec cut from =
+    match find_sub (String.sub t from (String.length t - from)) marker with
+    | None -> None
+    | Some k -> if is_link_after (from + k) then Some (from + k) else cut (from + k + 1)
+  in
+  let found =
+    match cut 0 with Some i -> Some i | None -> find_sub t marker
+  in
+  match found with
   | Some i -> String.sub t 0 i
   | None ->
       let n = ref (String.length t) in
