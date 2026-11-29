@@ -6,6 +6,18 @@ import svelteParser from 'svelte-eslint-parser';
 import globals from 'globals';
 import prettierConfig from 'eslint-config-prettier';
 
+// eslint-plugin-svelte 3's `configs.recommended` is a flat-config ARRAY, so its `.rules` is undefined
+// and spreading it adds nothing: the rules are merged from every element, and a plugin that offers
+// none fails the lint rather than linting components with fewer rules than it claims. ISS-187820
+const svelteRecommended = Object.assign({}, ...sveltePlugin.configs.recommended.map((entry) => entry.rules ?? {}));
+if (Object.keys(svelteRecommended).length === 0) {
+  throw new Error('eslint.config.js: eslint-plugin-svelte configs.recommended holds no rules');
+}
+// It asks every goto(), href and redirect target to pass through resolve() from $app/paths, which
+// prefixes kit.paths.base. The node serves this app from the root of its own origin and the app sets
+// no base, so resolve() would return its argument unchanged.
+delete svelteRecommended['svelte/no-navigation-without-resolve'];
+
 const noUnusedVars = ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_' }];
 const runes = { $state: 'readonly', $derived: 'readonly', $effect: 'readonly', $props: 'readonly', $bindable: 'readonly' };
 const tsRules = {
@@ -55,7 +67,7 @@ export default [
     },
     plugins: { svelte: sveltePlugin, '@typescript-eslint': tseslint },
     rules: {
-      ...sveltePlugin.configs.recommended.rules,
+      ...svelteRecommended,
       'svelte/no-at-html-tags': 'error',
       ...tsRules
     }
