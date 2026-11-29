@@ -734,7 +734,8 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
             if List.exists (fun (a : Release.signer) -> a.key = s.key) acc then
               acc
             else acc @ [ s ])
-          [] (trust.signers @ next_signers)
+          []
+          (trust.signers @ next_signers)
       in
       let kept =
         Release.verified_signatures ~domain
