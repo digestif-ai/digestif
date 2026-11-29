@@ -308,8 +308,11 @@ draft the member sends. When a check would cut what was taken, the credit goes w
 that files several ideas from one message is one event: the member gets one work notice for the
 message, its title counting them from the outcome it leads with ("Filed 3 of Ed's ideas") and its
 detail one line per idea with its outcome and link, and the author one credit, "Mike is adopting 3
-of your ideas", whose detail lists each idea on its own line with what was taken and its link. Each
-idea is judged as its own credit would be, so the ideas that pass go out as that one credit (sent
+of your ideas", whose detail lists each idea on its own line with what was taken and its link, each
+followed by a quote line, `  > <the idea's quote on one line>`, when the idea has a quote and the
+detail stays within 16 KiB (the credit-level `quote` of a grouped credit is never an idea's quote,
+so each idea's own is what lets the adoption count see one idea adopted alone and in a group as one).
+Each idea is judged as its own credit would be, so the ideas that pass go out as that one credit (sent
 only when the checks pass it whole too) and the rest wait as one draft. A later update about one
 idea is its own message. A work
 notice, a practice and a credit carry the words of the message the run took them from, and the
@@ -326,7 +329,8 @@ and checks it as it does a filed idea's, and the node holds it beside the line a
 once it saves the line, so Not now, a lapsed offer, a line already held and a full list of 20 send
 nothing, and removing a line later retracts nothing. Several lines one run adopts from one message
 are one event: the node sends their author one credit, "Mike is adopting 3 of your ideas", whose
-detail is the message's day and then each line saved, sent only when every line's own credit would
+detail is the message's day and then each line saved, each followed by a quote line, `  > <the
+idea's quote on one line>`, when it has a quote and the detail stays within 16 KiB, sent only when every line's own credit would
 have been and otherwise one draft; offers adopted one by one later stay one credit each, since each
 Adopt is its own event. The node reads whose practice it was from the
 message it names, never from the run, and refuses a link, the member's own message and a practice

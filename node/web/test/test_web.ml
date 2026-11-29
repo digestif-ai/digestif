@@ -14773,9 +14773,9 @@ let inbox_practice_credits () =
          ~text:"My agent answers a scheduling question with two times."
          ~voice:"agent" ())
   in
-  let practice ?(send = true) text =
+  let practice ?(send = true) ?quote text =
     `Assoc
-      [
+      ([
         ("text", `String text);
         ("about", `String note);
         ( "credit",
@@ -14787,6 +14787,7 @@ let inbox_practice_credits () =
               ("send", `Bool send);
             ] );
       ]
+      @ match quote with None -> [] | Some q -> [ ("quote", `String q) ])
   in
   let run ps =
     let st, r =
@@ -14958,8 +14959,9 @@ let inbox_practice_credits () =
   let r =
     run
       [
-        practice "Lead with the answer.";
-        practice "Name who asked.";
+        practice ~quote:"Say the answer first." "Lead with the answer.";
+        practice ~quote:"Who asked\n what matters,\r\n\t always.\xc2\xa0Really."
+          "Name who asked.";
         practice "Close with the next step.";
       ]
   in
@@ -14972,11 +14974,15 @@ let inbox_practice_credits () =
       Alcotest.(check string)
         "one credit counting them" "Ada Park is adopting 3 of your ideas"
         (s "title" cr);
+      (* DIG-855: each line with a quote is followed by its own quote line, on one line, a
+         non-breaking space kept; a line without a quote has none. *)
       Alcotest.(check string)
         "each line in the detail"
         "Taken into how their agent works, from your note:\n\
          - Lead with the answer.\n\
+        \  > Say the answer first.\n\
          - Name who asked.\n\
+        \  > Who asked what matters, always.\xc2\xa0Really.\n\
          - Close with the next step."
         (s "detail" cr);
       Alcotest.(check bool) "sent at once" true (s "status" cr <> "draft");
@@ -15002,6 +15008,57 @@ let inbox_practice_credits () =
          agent lists them, where you remove them."
         (s "detail" nt)
   | l -> Alcotest.failf "one practice notice, not %d" (List.length l));
+  (* DIG-855: merged credit quote lines stop at 16 KiB, in order; a later short one still fits. *)
+  fill 0;
+  let big = String.make 999 'b' in
+  let long =
+    List.init 18 (fun i ->
+        practice
+          ~quote:(String.make 1 (Char.chr (97 + i)) ^ big)
+          (Printf.sprintf "Rule %c." (Char.chr (65 + i))))
+  in
+  let r = run (long @ [ practice ~quote:"short" "Rule last." ]) in
+  (match run_credits r with
+  | [ cr ] ->
+      let _, cr = call ("items/" ^ s "id" cr) in
+      let detail = s "detail" cr in
+      let lines = String.split_on_char '\n' detail in
+      let quoted =
+        List.filter
+          (fun l -> String.length l > 4 && String.sub l 0 4 = "  > ")
+          lines
+      in
+      Alcotest.(check bool)
+        "the whole detail is within 16 KiB" true
+        (String.length detail <= 16384);
+      Alcotest.(check bool)
+        "some long quotes written, not all" true
+        (List.length quoted > 1 && List.length quoted < 18);
+      Alcotest.(check string)
+        "a later short quote still gets its line" "  > short"
+        (List.nth lines (List.length lines - 1));
+      Alcotest.(check bool)
+        "the next long quote would not have fit" true
+        (String.length detail + 1005 > 16384)
+  | l -> Alcotest.failf "one credit, not %d" (List.length l));
+  (* DIG-855: a denied word in a practice quote stops the merged credit before signing; the two
+     quotes differ, so the credit has no credit-level quote the deny layer already scans. *)
+  fill 0;
+  let denied = Store.add_deny n.log ~kind:"name" ~value:"Zephyr" () in
+  let r =
+    run
+      [
+        practice ~quote:"Zephyr asked first." "Answer in order.";
+        practice ~quote:"Then the rest." "Keep it brief.";
+      ]
+  in
+  (match run_credits r with
+  | [ cr ] ->
+      let _, cr = call ("items/" ^ s "id" cr) in
+      Alcotest.(check string) "held as a draft" "draft" (s "status" cr)
+  | l -> Alcotest.failf "one draft credit, not %d" (List.length l));
+  Store.remove_deny n.log denied.d_id;
+  fill 0;
   (* One line past the brief: the one credit is a draft. *)
   let r =
     run
