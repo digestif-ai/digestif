@@ -2754,6 +2754,155 @@ let proc_group_missing_program () =
   | Ok r -> Alcotest.(check int) "exit 127" 127 r.Proc.code
   | Error e -> Alcotest.failf "unexpected error: %s" e
 
+(* ISS-188202: Curl, over the real curl, against a one-request HTTP server on loopback. It answers
+   [status] with [reply] and hands back the raw request it read. *)
+let one_request_server ~status ~reply =
+  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt sock Unix.SO_REUSEADDR true;
+  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen sock 1;
+  let port =
+    match Unix.getsockname sock with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> Alcotest.fail "no port"
+  in
+  let got = ref "" in
+  let serve () =
+    let fd, _ = Unix.accept sock in
+    let buf = Buffer.create 65536 and chunk = Bytes.create 65536 in
+    let read_more () =
+      match Unix.read fd chunk 0 (Bytes.length chunk) with
+      | 0 -> false
+      | n ->
+          Buffer.add_subbytes buf chunk 0 n;
+          true
+    in
+    let find sub s =
+      let n = String.length sub in
+      let rec go i =
+        if i + n > String.length s then None
+        else if String.sub s i n = sub then Some i
+        else go (i + 1)
+      in
+      go 0
+    in
+    let rec head () =
+      match find "\r\n\r\n" (Buffer.contents buf) with
+      | Some i -> i + 4
+      | None -> if read_more () then head () else Buffer.length buf
+    in
+    let body_at = head () in
+    let headers = String.lowercase_ascii (Buffer.sub buf 0 body_at) in
+    let length =
+      match find "content-length: " headers with
+      | None -> 0
+      | Some i ->
+          let j = String.index_from headers i '\r' in
+          int_of_string (String.sub headers (i + 16) (j - i - 16))
+    in
+    let say s = ignore (Unix.write_substring fd s 0 (String.length s)) in
+    if find "expect: 100-continue" headers <> None then
+      say "HTTP/1.1 100 Continue\r\n\r\n";
+    while Buffer.length buf < body_at + length && read_more () do
+      ()
+    done;
+    got := Buffer.contents buf;
+    say
+      (Printf.sprintf
+         "HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+         status (String.length reply) reply);
+    Unix.close fd;
+    Unix.close sock
+  in
+  let t = Thread.create serve () in
+  ( Printf.sprintf "http://127.0.0.1:%d/a/path" port,
+    fun () ->
+      Thread.join t;
+      !got )
+
+let contains ~sub s =
+  let n = String.length sub in
+  let rec go i =
+    i + n <= String.length s && (String.sub s i n = sub || go (i + 1))
+  in
+  go 0
+
+(* A relay request: every header, the session cookie among them, and a body that is large, starts
+   with @ and holds every character the config quotes, all reach the server through the config on
+   stdin and nothing of them is an argument. The status and body come back split. *)
+let curl_relay_request () =
+  let url, got = one_request_server ~status:201 ~reply:"line one\nline two" in
+  let body =
+    "@not-a-file \"quoted\" back\\slash\ttab\r\nnewline "
+    ^ String.make (4 * 1024 * 1024) 'x'
+  in
+  let r =
+    ok
+      (Relay_client.curl ~meth:"POST" ~url
+         ~headers:[ ("Cookie", "digestif_local=s3cret") ]
+         ~body:(Some body))
+  in
+  let raw = got () in
+  Alcotest.(check int) "status" 201 r.status;
+  check_str "body, its trailer split off" "line one\nline two" r.body;
+  Alcotest.(check bool)
+    "the cookie arrives" true
+    (contains ~sub:"Cookie: digestif_local=s3cret\r\n" raw);
+  Alcotest.(check bool)
+    "the method and path arrive" true
+    (contains ~sub:"POST /a/path " raw);
+  Alcotest.(check bool)
+    "the body arrives as it stands" true
+    (String.ends_with ~suffix:("\r\n\r\n" ^ body) raw);
+  let argv = Curl.argv ~proto:"=http,https" ~connect_timeout:10 ~max_time:60 in
+  Alcotest.(check bool)
+    "no argument carries a request value" false
+    (Array.exists
+       (fun a -> contains ~sub:"s3cret" a || contains ~sub:"127.0.0.1" a)
+       argv)
+
+(* An upload: a form part's file read by curl from the path the config names. *)
+let curl_form_upload () =
+  let file = Filename.temp_file "curl-form" ".js" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove file)
+    (fun () ->
+      Out_channel.with_open_bin file (fun oc ->
+          output_string oc "export default {}");
+      let url, got = one_request_server ~status:200 ~reply:"{}" in
+      let r =
+        ok
+          (Curl.request ~proto:"=http" ~meth:"PUT"
+             ~headers:[ ("Authorization", "Bearer t0ken") ]
+             ~payload:
+               (Curl.Form
+                  [
+                    {
+                      Curl.name = "worker.js";
+                      file;
+                      content_type = "application/javascript+module";
+                    };
+                  ])
+             url)
+      in
+      let raw = got () in
+      Alcotest.(check int) "status" 200 r.status;
+      Alcotest.(check bool)
+        "the token arrives" true
+        (contains ~sub:"Authorization: Bearer t0ken\r\n" raw);
+      Alcotest.(check bool)
+        "the file arrives" true
+        (contains ~sub:"export default {}" raw);
+      Alcotest.(check bool)
+        "as its part" true
+        (contains ~sub:"name=\"worker.js\"" raw))
+
+(* A scheme outside the allow list is refused by curl, and the error names curl's exit. *)
+let curl_refused_scheme () =
+  match Curl.request ~proto:"=https" ~meth:"GET" "http://127.0.0.1:9/" with
+  | Ok _ -> Alcotest.fail "http should be refused"
+  | Error e -> Alcotest.(check bool) e true (contains ~sub:"curl exited 1:" e)
+
 let () =
   Ci_alcotest.run "digestif-core"
     [
@@ -2860,6 +3009,12 @@ let () =
           Alcotest.test_case "a root binds its admins" `Quick root_admin_binding;
           Alcotest.test_case "retract" `Quick retract;
           Alcotest.test_case "epoch floor" `Quick epoch_floor;
+        ] );
+      ( "curl",
+        [
+          Alcotest.test_case "a relay request" `Quick curl_relay_request;
+          Alcotest.test_case "a form upload" `Quick curl_form_upload;
+          Alcotest.test_case "a refused scheme" `Quick curl_refused_scheme;
         ] );
       ( "platform",
         [

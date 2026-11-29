@@ -129,46 +129,15 @@ type fetched =
 (* An HTTP GET with the token as its bearer: the status and body, or why there is none. *)
 type http = token:string -> string -> (int * string, string) result
 
-(* curl, the token handed over on stdin as a config line (-K -) so it is never in an argument
-   list another process can read. *)
+(* curl, the token among the headers Curl hands over on stdin, never in an argument list another
+   process can read. platform holds the request [wait] seconds; curl gives it 20 more. *)
 let curl : http =
  fun ~token url ->
-  let config = Printf.sprintf "header = \"Authorization: Bearer %s\"\n" token in
-  match
-    Proc.run ~stdin:config
-      ~timeout:(float_of_int (wait + 30))
-      [|
-        "curl";
-        "-sS";
-        "--proto";
-        "=https,http";
-        "--proto-redir";
-        "=https";
-        "--connect-timeout";
-        "10";
-        "--max-time";
-        string_of_int (wait + 20);
-        "-K";
-        "-";
-        "-w";
-        "\n%{http_code}";
-        "--";
-        url;
-      |]
-  with
-  | Error e -> Error ("curl: " ^ e)
-  | Ok { code = 0; stdout; _ } -> (
-      match String.rindex_opt stdout '\n' with
-      | None -> Error "curl: no status"
-      | Some i -> (
-          match
-            int_of_string_opt
-              (String.sub stdout (i + 1) (String.length stdout - i - 1))
-          with
-          | Some status -> Ok (status, String.sub stdout 0 i)
-          | None -> Error "curl: no status"))
-  | Ok { code; stderr; _ } ->
-      Error (Printf.sprintf "curl exited %d: %s" code (String.trim stderr))
+  Result.map
+    (fun (r : Curl.response) -> (r.status, r.body))
+    (Curl.request ~proto:"=https,http" ~max_time:(wait + 20)
+       ~headers:[ ("Authorization", "Bearer " ^ token) ]
+       ~meth:"GET" url)
 
 let fetch ~(http : http) ~api ~token ~seen =
   match http ~token (decisions_url ~api ~seen) with
