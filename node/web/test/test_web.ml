@@ -10420,6 +10420,18 @@ let grouped_credit_quote_lines () =
     [ ("A", Some long) ]
     (credit_ideas grouped_title ("- A, filed as x#1.\n  > " ^ long))
 
+let title_containing_filed_as_keeps_it_whole () =
+  Alcotest.check ideas_pairs "the cut is the marker before the link"
+    [
+      ("Retry, filed as before", None);
+      ("Plain", None);
+      ("Wait, filed as late", Some "q");
+    ]
+    (credit_ideas grouped_title
+       "- Retry, filed as before, filed as acme/digestif#12.\n- Plain, filed \
+        as acme/digestif#13. Taken from it: a, filed as b.\n- Wait, filed as \
+        late, filed as x#1.\n  > q")
+
 let lone_cr_in_a_title_forges_no_quote_line () =
   Alcotest.check ideas_pairs "in a grouped credit"
     [ ("Back off\r  > x", None) ]
@@ -18199,6 +18211,8 @@ let () =
           Alcotest.test_case "credit parser shapes" `Quick credit_parser_shapes;
           Alcotest.test_case "grouped credit quote lines" `Quick
             grouped_credit_quote_lines;
+          Alcotest.test_case "a title containing \", filed as \" stays whole" `Quick
+            title_containing_filed_as_keeps_it_whole;
           Alcotest.test_case "a lone CR in a title forges no quote line" `Quick
             lone_cr_in_a_title_forges_no_quote_line;
           Alcotest.test_case "non-breaking space is not collapsed" `Quick
