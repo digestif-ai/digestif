@@ -12,6 +12,8 @@ import type {
   DenyEntry,
   DenyEntryKind,
   FeedItem,
+  IdeaRow,
+  IdeaSort,
   InboxAgentLog,
   InboxPrompt,
   Item,
@@ -115,6 +117,16 @@ export interface ItemFilter {
   voices?: Voice[];
 }
 
+/** The Ideas list's sort and filters as the node reads them (GetIdeasOptions). */
+export interface IdeaFilter {
+  sort?: IdeaSort | undefined;
+  author?: string | undefined;
+  adopter?: string | undefined;
+}
+
+/** Ideas a page reads. */
+export const IDEAS_PAGE = 25;
+
 export interface Client {
   status(): Promise<ApiResponse<NodeStatus>>;
   /** Newest first; [page] reads `limit` rows older than `before`. */
@@ -136,6 +148,8 @@ export interface Client {
    * [filter] is the place the next story's filters go.
    */
   questions(filter?: QuestionFilter, page?: PageQuery): Promise<ApiResponse<QuestionSummary[]>>;
+  /** Ideas members have adopted, 25 a page after [page].cursor (DIG-815); [filter] narrows by author and adopter and picks the sort. */
+  ideas(filter?: IdeaFilter, page?: { cursor?: string | undefined }): Promise<ApiResponse<IdeaRow[]>>;
   /** One Inbox thread by its key (lib/threads.ts, itemThreadKey): every item the member has under it, oldest first (DIG-225). */
   itemThread(key: string): Promise<ApiResponse<ItemSummary[]>>;
   /** New item: saved as a Draft, or sent at once with `send`. */
@@ -271,6 +285,14 @@ export function createClient(fetchFn: Fetch = fetch): Client {
       return get(withPage(path('items') + (params.length === 0 ? '' : '?' + params.join('&')), page));
     },
     item: (id) => get(path('items', id)),
+    ideas: (filter, page) => {
+      const params = new URLSearchParams();
+      if (filter?.sort !== undefined) params.set('sort', filter.sort);
+      if (filter?.author !== undefined) params.set('author', filter.author);
+      if (filter?.adopter !== undefined) params.set('adopter', filter.adopter);
+      const q = params.toString();
+      return get(withPage(path('ideas') + (q === '' ? '' : '?' + q), { limit: IDEAS_PAGE, cursor: page?.cursor }));
+    },
     questions: (_filter, page) => get(withPage(path('questions'), page)),
     itemThread: (key) => get(path('items', 'threads', key)),
     createItem: (form) => send('POST', path('items'), form),
