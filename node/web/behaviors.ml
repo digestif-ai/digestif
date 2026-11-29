@@ -273,7 +273,8 @@ let edits_json (log : Log.t) (vs : Store.Notes.version list) : Yojson.Safe.t =
            ])
        vs)
 
-let context ?log ?(edits = `Null) ?drafts ?revise ~hook ~dir ~digestif ~api
+let context ?log ?(edits = `Null) ?drafts ?(retries = []) ?revise ~hook ~dir
+    ~digestif ~api
     ~sources ~now ~deadline () : Yojson.Safe.t =
   let strings l = `List (List.map (fun s -> `String s) l) in
   let record_fields (s : Store.source) =
@@ -289,6 +290,24 @@ let context ?log ?(edits = `Null) ?drafts ?revise ~hook ~dir ~digestif ~api
       | Some (hashes, read) ->
           [ ("draft_replies", strings hashes); ("read_circle", `Bool read) ]
       | None -> [])
+    (* DIG-825: the presses of Try again on a "Could not file" notice, each (request, item id, hash of
+       the note the notice is about), the way draft_replies arrives; listed only when there is one. *)
+    @ (match retries with
+      | [] -> []
+      | l ->
+          [
+            ( "filing_retries",
+              `List
+                (List.map
+                   (fun (request, item, hash) ->
+                     `Assoc
+                       [
+                         ("request", `Int request);
+                         ("item", `String item);
+                         ("hash", `String hash);
+                       ])
+                   l) );
+          ])
     (* DIG-133: the waiting note a revise run may hand a revised version to, and the command
        sources whose failure it waits on. *)
     @ (match revise with
@@ -452,8 +471,22 @@ let spawn ?(now = Unix.gettimeofday ()) ?(read_circle = true) ?revise t h =
               read_circle )
         else None
       in
+      (* DIG-825: each press of Try again is handed to a read run once, with the note its notice is
+         about; one whose notice is gone is handed to none and settles failed when the run ends. *)
+      let retries =
+        if h = Read then
+          List.filter_map
+            (fun (p : Store.Retries.press) ->
+              match Store.Items.find t.node.log ~now p.p_item with
+              | Some (r : Store.Items.row) ->
+                  Option.map (fun hash -> (p.p_id, p.p_item, hash)) r.item.about
+              | None -> None)
+            (Store.Retries.hand t.node.log ~at:(Time_fmt.of_unix now))
+        else []
+      in
       let ctx =
-        context ~log:t.node.log ~edits ?drafts ?revise ~hook:h ~dir:t.node.dir
+        context ~log:t.node.log ~edits ?drafts ~retries ?revise ~hook:h
+          ~dir:t.node.dir
           ~digestif:t.digestif ~api
           ~sources:(chosen_sources t.node.log)
           ~now ~deadline ()
@@ -836,6 +869,12 @@ let reap ?(now = Unix.gettimeofday ()) t =
           ~why:
             (if succeeded Read status then "Your agent wrote no reply."
              else "The run that drafts it failed.");
+      (* A press of Try again the run was handed and wrote no reply for has failed (DIG-825). *)
+      if r.hook = Read then
+        Store.Retries.settle t.node.log ~at:(Time_fmt.of_unix now)
+          ~why:
+            (if succeeded Read status then "No reply to it was recorded."
+             else "The run that retries it failed.");
       if r.hook = Read then settle_read ~now t.node.log r status;
       if r.hook = Read && status = read_left_more then
         Store.Stages.set_read_more t.node.log true;
@@ -921,7 +960,8 @@ let after_pass ?(now = Unix.gettimeofday ()) t ~stored:_ =
         Store.Stages.set_read_more log false;
         [ (Read, true) ]
       end
-      else if Store.Reviews.drafts_waiting log then [ (Read, false) ]
+      else if Store.Reviews.drafts_waiting log || Store.Retries.waiting log then
+        [ (Read, false) ]
       else []
     else []
   in

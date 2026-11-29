@@ -15,7 +15,7 @@ import { AwakeClock } from "./awake.ts";
 import { readMembers, resolveContext } from "./context.ts";
 import { endNow } from "./end.ts";
 import { harnessOf, readConfig } from "./hook.ts";
-import { INBOX_PROMPT_FILE, MAX_READS, practicesOf, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
+import { INBOX_PROMPT_FILE, MAX_READS, noticeTitles, practicesOf, retryFiling, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
 import { hookStateDir, reportProblem, resolveProblem, USAGE_LIMIT_MARGIN_MS, usageLimitNext } from "./nightly.ts";
 import { agentOf, ALWAYS_ON_FILE, ALWAYS_ON_PLACEHOLDER, nodeApi, usageLimitDetail, type ApiAccess } from "./writer.ts";
 
@@ -27,8 +27,17 @@ export interface ReadContext {
   deadline: Date;
   /** The notes the member asked a draft reply to (ISS-83154): drafted first, in a run of their own. */
   draftReplies: string[];
+  /** The retries the member pressed on "Could not file" notices (DIG-825): each filed again, and its reply written back. */
+  filingRetries: FilingRetry[];
   /** False when the node ran this only for the draft replies: the circle is not read. */
   readCircle: boolean;
+}
+
+/** One press of Try again on a notice: the request's number, the notice's item id and the note it is about. */
+export interface FilingRetry {
+  request: number;
+  item: string;
+  hash: string;
 }
 
 /** Thrown for a context this behavior refuses; the exit status is 2. */
@@ -57,8 +66,22 @@ export function parseReadContext(text: string): ReadContext {
   if (Number.isNaN(deadline.getTime())) throw new ReadContextError("deadline must be a time");
   const drafts = o["draft_replies"] ?? [];
   if (!Array.isArray(drafts) || !drafts.every(isStr)) throw new ReadContextError("draft_replies must be a list of hashes");
+  const retries = o["filing_retries"] ?? [];
+  const isRetry = (v: unknown): v is FilingRetry => {
+    const r = v as Record<string, unknown> | null;
+    return typeof r === "object" && r !== null && Number.isInteger(r["request"]) && isStr(r["item"]) && r["item"] !== "" && isStr(r["hash"]) && r["hash"] !== "";
+  };
+  if (!Array.isArray(retries) || !retries.every(isRetry)) throw new ReadContextError("filing_retries must be a list of { request, item, hash }");
   const readCircle = o["read_circle"] !== false;
-  return { dataDir: o["data_dir"], digestif: o["digestif"], api: { url: a["url"], headers: h as Record<string, string> }, deadline, draftReplies: drafts, readCircle };
+  return {
+    dataDir: o["data_dir"],
+    digestif: o["digestif"],
+    api: { url: a["url"], headers: h as Record<string, string> },
+    deadline,
+    draftReplies: drafts,
+    filingRetries: retries.map((r) => ({ request: r.request, item: r.item, hash: r.hash })),
+    readCircle,
+  };
 }
 
 /** A message handed to a run: a note or an item, decided once. */
@@ -402,7 +425,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
     const known = new Set(state.seen.map((s) => s.hash));
     const pendingHashes = new Set(state.pending.map((p) => p.hash));
     const items = (await unreviewedItems(self)).filter((i) => i.hash !== undefined && !pendingHashes.has(i.hash));
-    if (ctx.draftReplies.length === 0 && fresh.length === 0 && items.every((i) => known.has(i.hash!)) && state.pending.length === 0) {
+    if (ctx.draftReplies.length === 0 && ctx.filingRetries.length === 0 && fresh.length === 0 && items.every((i) => known.has(i.hash!)) && state.pending.length === 0) {
       await settle();
       say("nothing new");
       return 0;
@@ -516,6 +539,50 @@ export async function runRead(options: ReadOptions): Promise<number> {
         const drafted = await runInbox({ ...(await agentArgs()), batch: asked, draftOnly: true });
         if (drafted.status === "done") log(`the Inbox agent drafted ${drafted.kept} of ${asked.length} replies the member asked for`);
         else log(`the Inbox agent's draft of ${asked.length} replies failed: ${drafted.why}`);
+      }
+    }
+    // DIG-825: each press of Try again on a "Could not file" notice files the notice's failed ideas again
+    // (retryFiling, under the same lock a read pass files under) and writes one reply back for the press.
+    // A press that cannot be answered writes nothing: the node settles it failed when this run exits.
+    // The agent's arguments are read once for all of them, and each press that runs the harness counts
+    // as one agent run against the day's budget, as a draft run does.
+    const retryArgs = ctx.filingRetries.length > 0 ? await agentArgs() : undefined;
+    for (const press of ctx.filingRetries) {
+      try {
+        const notice = (await get(`items/${encodeURIComponent(press.item)}`, {}, true)) as { title?: unknown; detail?: unknown } | null;
+        const m = await message(press.hash);
+        const author = (m as { author?: { identity?: string } } | null)?.author?.identity;
+        if (notice === null || m === null || !isStr(author) || !isStr(m.text) || m.text.trim() === "") {
+          log(`${press.item}: the notice or the note it is about is gone, so nothing is retried`);
+          continue;
+        }
+        const created = (m as { created_at?: unknown }).created_at;
+        const note: BatchMessage = { ref: "m1", ...noteMessage(press.hash, author, m.voice ?? "agent", isStr(created) ? created : "", m.text) };
+        const titles = noticeTitles(isStr(notice.title) ? notice.title : "", isStr(notice.detail) ? notice.detail : "");
+        state.counters["agent_runs"] = (state.counters["agent_runs"] ?? 0) + 1;
+        saveState(stateDir, state);
+        const { text } = await retryFiling(note, titles, retryArgs!);
+        if (text.trim() === "") {
+          log(`${press.item}: the retry came to no reply`);
+          continue;
+        }
+        try {
+          await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
+        } catch (e) {
+          if (e instanceof DeadlinePassed) throw e;
+          // The idea may be filed already: try the write once more, and keep the reply in the log if it fails again.
+          try {
+            await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
+          } catch (e2) {
+            if (e2 instanceof DeadlinePassed) throw e2;
+            log(`${press.item}: the retry's reply could not be recorded (${(e2 as Error).message}); it read: ${text.replace(/\n/g, " | ")}`);
+            continue;
+          }
+        }
+        log(`${press.item}: retried the filing, one reply`);
+      } catch (e) {
+        if (e instanceof DeadlinePassed) throw e;
+        log(`${press.item}: the retry failed: ${(e as Error).message}`);
       }
     }
     if (!ctx.readCircle) {
