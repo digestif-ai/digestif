@@ -101,6 +101,12 @@ export enum ItemKind {
   Notice = 'notice'
 }
 
+export enum ItemRetryStatus {
+  Asked = 'asked',
+  Answered = 'answered',
+  Failed = 'failed'
+}
+
 export enum ItemState {
   You = 'you',
   Others = 'others',
@@ -796,6 +802,8 @@ export interface Item {
   agent_connected?: boolean;
   /** Once the member asked their agent about a node's own notice: where that stands. Kept on this machine alone. */
   agent_ask?: ItemAgentAsk;
+  /** Once the member pressed Try again on a node's own Could not file notice (POST /items/:id/retry-filing): where the retries stand and each one's reply. Kept on this machine alone (DIG-825). */
+  retry?: ItemRetry;
 }
 
 /**
@@ -917,6 +925,29 @@ export interface ItemPick {
 
 export interface ItemPickForm {
   option_id: string;
+}
+
+/**
+ * The presses of Try again on a node's own Could not file notice (DIG-825). A read pass files the notice's failed ideas again and writes one reply for each press: kept on this machine, never signed or sent, never one of the item's answers, never a second Inbox row or a digest entry.
+ */
+export interface ItemRetry {
+  /** asked while any press waits for its reply; an ask left asked past the read run's deadline reads as failed. */
+  status: ItemRetryStatus;
+  /** When the newest press last changed. */
+  at: ISODateTimeString;
+  /** One reply for each press that has ended, oldest first. */
+  replies: ItemRetryReply[];
+}
+
+/**
+ * The reply to one press of Try again: a line for each idea (Filed, Already filed or Could not file, with its link or reason), or why the press got none.
+ */
+export interface ItemRetryReply {
+  text: string;
+  /** When the press ended. */
+  created_at: ISODateTimeString;
+  /** answered or failed. */
+  status: ItemRetryStatus;
 }
 
 /**
@@ -2089,6 +2120,11 @@ export interface CreateItemAcknowledgeByIdOptions {
 }
 
 export interface CreateItemAskAgentByIdOptions {
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export interface CreateItemRetryFilingByIdOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -3837,6 +3873,37 @@ export class ApiClient {
 
       if (response.status === 202) {
         return await Util.mustParse<ItemAgentAsk>(response, 'ItemAgentAsk');
+      }
+
+      if (response.status === 404) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      if (response.status === 422) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      throw new ApiException(response, `Request failed with status ${response.status}`);
+    });
+  }
+
+  async createItemRetryFilingById(context: CallContext, id: string, options?: CreateItemRetryFilingByIdOptions): Promise<Item> {
+    return context.recorder.call(context, 'POST /api/v0/items/:id/retry-filing', async (note) => {
+      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/retry-filing`;
+
+      const response = await this.request(
+        url,
+        {
+          method: 'POST'
+        },
+        'application/json',
+        { ...note.headers(url), ...options?.headers },
+        options?.signal
+      );
+      note.response(response);
+
+      if (response.status === 202) {
+        return await Util.mustParse<Item>(response, 'Item');
       }
 
       if (response.status === 404) {
