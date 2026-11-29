@@ -75,8 +75,8 @@ let load path =
   else empty
 
 let save path t =
-  State.mkdir_p (Filename.dirname path);
-  State.write_atomic path (to_string t)
+  Fs.mkdir_p (Filename.dirname path);
+  Fs.write_atomic path (to_string t)
 
 let dedup l =
   List.rev

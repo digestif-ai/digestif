@@ -74,7 +74,7 @@ let load dir ~release =
       | Ok t when t.release = release -> t
       | _ -> fresh)
 
-let save dir t = State.write_atomic (Layout.crashes_path dir) (to_string t)
+let save dir t = Fs.write_atomic (Layout.crashes_path dir) (to_string t)
 
 let clear dir =
   try Sys.remove (Layout.crashes_path dir) with Sys_error _ -> ()

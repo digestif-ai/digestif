@@ -230,7 +230,7 @@ let link ~id ~target =
       Error
         (Printf.sprintf "%s already names a circle (digestif circle list)" path)
   | None ->
-      Node.mkdir_p p;
+      Fs.mkdir_p p;
       Unix.symlink target path;
       Ok path
 

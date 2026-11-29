@@ -58,18 +58,11 @@ let load dir =
         | Ok t -> Ok (Some t)
         | Error m -> Error (p ^ ": " ^ m))
 
-(* Written to a temporary file and renamed, so a stop mid-write never leaves half a join. *)
+(* Replaced whole (Fs.write_atomic), so neither a crash nor a power loss leaves half a join. *)
 let save dir t =
   try
-    Node.mkdir_p dir;
-    let p = file dir in
-    let tmp = p ^ ".tmp" in
-    let fd = Unix.openfile tmp [ O_WRONLY; O_CREAT; O_TRUNC ] 0o600 in
-    let oc = Unix.out_channel_of_descr fd in
-    output_string oc (Yojson.Safe.pretty_to_string (to_json t));
-    output_char oc '\n';
-    close_out oc;
-    Unix.rename tmp p;
+    Fs.mkdir_p dir;
+    Fs.write_atomic (file dir) (Yojson.Safe.pretty_to_string (to_json t) ^ "\n");
     Ok ()
   with Unix.Unix_error (e, _, arg) ->
     Error (Printf.sprintf "%s: %s" arg (Unix.error_message e))

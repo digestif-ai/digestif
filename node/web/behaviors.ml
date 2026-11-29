@@ -416,7 +416,7 @@ let spawn ?(now = Unix.gettimeofday ()) ?(read_circle = true) ?revise t h =
   | Some exe -> (
       (* A checkout's behaviors/ path runs from the current release (docs/releases.md). *)
       let exe = Digestif_update.Layout.hook_path ~dir:t.node.dir exe in
-      Node.mkdir_p (dir t);
+      Fs.mkdir_p (dir t);
       let deadline = now +. timeout h in
       let session =
         Option.map (fun _ -> Store.new_session t.node.log) t.api_url
