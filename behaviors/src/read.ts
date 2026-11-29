@@ -546,8 +546,16 @@ export async function runRead(options: ReadOptions): Promise<number> {
     // A press that cannot be answered writes nothing: the node settles it failed when this run exits.
     // The agent's arguments are read once for all of them, and each press that runs the harness counts
     // as one agent run against the day's budget, as a draft run does.
-    const retryArgs = ctx.filingRetries.length > 0 ? await agentArgs() : undefined;
-    for (const press of ctx.filingRetries) {
+    let retryArgs: Awaited<ReturnType<typeof agentArgs>> | undefined;
+    if (ctx.filingRetries.length > 0) {
+      try {
+        retryArgs = await agentArgs();
+      } catch (e) {
+        if (e instanceof DeadlinePassed) throw e;
+        log(`the filing retries are skipped, the agent's arguments could not be read: ${(e as Error).message}`);
+      }
+    }
+    for (const press of retryArgs === undefined ? [] : ctx.filingRetries) {
       try {
         const notice = (await get(`items/${encodeURIComponent(press.item)}`, {}, true)) as { title?: unknown; detail?: unknown } | null;
         const m = await message(press.hash);
@@ -575,8 +583,11 @@ export async function runRead(options: ReadOptions): Promise<number> {
             await request("POST", "inbox_agent/retries", {}, { request: press.request, text });
           } catch (e2) {
             if (e2 instanceof DeadlinePassed) throw e2;
-            log(`${press.item}: the retry's reply could not be recorded (${(e2 as Error).message}); it read: ${text.replace(/\n/g, " | ")}`);
-            continue;
+            // 422 is the node's not_handed: the first POST was recorded and only its response was lost.
+            if (!/: HTTP 422$/.test((e2 as Error).message)) {
+              log(`${press.item}: the retry's reply could not be recorded (${(e2 as Error).message}); it read: ${text.replace(/\n/g, " | ")}`);
+              continue;
+            }
           }
         }
         log(`${press.item}: retried the filing, one reply`);
