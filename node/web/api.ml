@@ -2676,7 +2676,7 @@ module Pause = struct
     `Assoc [ ("id", str n.n_id); ("written_at", str n.written_at) ]
 
   (* The member's Note time, HH:MM local, for the next-note sentence. *)
-  let note_time c = Printf.sprintf "%02d:%02d" 3 (Store.note_minute (log c))
+  let note_time c = Store.Settings.note_time (log c)
 
   (* node_status: pause_warning, the banner three days before a pause. *)
   let status_fields c : (string * Yojson.Safe.t) list =
@@ -3654,7 +3654,7 @@ module Inbox = struct
         |> List.filter (fun (m : msg) ->
             m.author <> r.author && m.status <> "retracted"
             && Time_fmt.is_z m.created_at
-            && (match m.text with Some t -> String.trim t <> "" | None -> false))
+            && match m.text with Some t -> String.trim t <> "" | None -> false)
         |> List.stable_sort (fun (a : msg) (b : msg) ->
             compare (a.created_at, a.hash) (b.created_at, b.hash))
         |> List.map (fun m -> (note, m))
@@ -6354,8 +6354,7 @@ module Questions = struct
         (* DIG-837: replies to the note it came from, candidates beside the answers, each marked
            with the note it replies to. Not numbered with the answers, and never named by a close. *)
         ( "note_replies",
-          `List
-            (List.map (Inbox.note_reply_json c) (Inbox.note_replies c r)) );
+          `List (List.map (Inbox.note_reply_json c) (Inbox.note_replies c r)) );
       ]
 
   (* Every question the closer reads, oldest first. *)
