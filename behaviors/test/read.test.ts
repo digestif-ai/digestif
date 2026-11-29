@@ -47,6 +47,8 @@ let requests: string[];
 let hang: Set<string>;
 /** Paths the node answers with HTTP 404, as one that does not serve them. */
 let missing: Set<string>;
+/** Paths the node answers with HTTP 404 the first time only. */
+let missingOnce: Set<string>;
 let stall: Set<string>; // answered with 200 headers and the body's first byte, then nothing
 let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; agent_name?: string; status?: string }[];
 /** Members the node lists before the two the tests read, to push them past a page. */
@@ -123,6 +125,7 @@ beforeEach(async () => {
   requests = [];
   hang = new Set();
   missing = new Set();
+  missingOnce = new Set();
   stall = new Set();
   feed = [item(6), item(5, ME), item(4, OTHER, "quiet"), item(3), item(2), item(1)];
   server = createServer((req, res) => {
@@ -134,6 +137,9 @@ beforeEach(async () => {
     } else if (stall.has(u.pathname)) {
       res.writeHead(200);
       res.write("["); // the headers and a byte of the body, then the node stalls
+    } else if (missingOnce.delete(u.pathname)) {
+      res.statusCode = 404;
+      res.end("{}");
     } else if (missing.has(u.pathname)) {
       res.statusCode = 404;
       res.end("{}");
@@ -783,14 +789,14 @@ test("draft_replies must be a list of hashes", () => {
 });
 
 /** A retry of a "Could not file" notice about note sha256:9, whose one idea was kept as failed (DIG-824, retryFiling). */
-const retryContext = (presses: number[]) => {
+const retryContext = (presses: number[], readCircle = false) => {
   messages = { "sha256:9": { voice: "agent", kind: "summary", text: "Ed: retries should back off.", author: { identity: OTHER }, created_at: "2026-11-01T00:00:00Z" } };
   inbox = [inboxItem(1, { id: "notice-1", kind: "notice", title: "Could not file Ed's idea: Back off retries", detail: "Ed had it. It could not be filed: it filed nothing." })];
   mkdirSync(readStateDir(data), { recursive: true });
   writeFileSync(join(readStateDir(data), "failed.json"), JSON.stringify({ "sha256:9 0": { ref: "m1", title: "Back off retries", body: "Exponential backoff." } }));
   writeFileSync(fileAnswerFile, '{"filed": "acme/digestif#12"}');
   const filing_retries = presses.map((request) => ({ request, item: "notice-1", hash: "sha256:9" }));
-  return parseReadContext(JSON.stringify({ ...context(), filing_retries, read_circle: false }));
+  return parseReadContext(JSON.stringify({ ...context(), filing_retries, read_circle: readCircle }));
 };
 
 test("a press of Try again files the notice's failed idea and writes one reply for it, and reads no circle (DIG-825)", async () => {
@@ -837,12 +843,13 @@ test("a reply whose second write gets 422 not_handed counts as recorded; any oth
 });
 
 test("agent arguments that cannot be read skip the retries and the pass goes on (DIG-882)", async () => {
-  const ctx = retryContext([7]);
-  missing.add("/api/v0/rules/deny");
+  const ctx = retryContext([7], true);
+  missingOnce.add("/api/v0/rules/deny"); // the retries' read fails; the circle read's own read answers
   const lines: string[] = [];
-  await runRead({ ctx, log: (l) => lines.push(l) });
+  assert.equal(await runRead({ ctx, log: (l) => lines.push(l) }), 0);
   assert.deepEqual(retryReplies, []);
   assert.equal(filingRuns().length, 0);
+  assert.equal(inboxRuns().length, 1, "the circle read ran after the retries were skipped");
   assert.ok(lines.some((l) => l.includes("filing retries are skipped") && l.includes("HTTP 404")), lines.join("\n"));
 });
 

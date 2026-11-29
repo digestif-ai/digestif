@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { fileAll, lockTiming, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
+import { fileAll, lockTiming, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
 
 let dir = "";
 let calls: string[] = [];
@@ -70,8 +70,10 @@ test("a retry files the failed idea, not the filed one, and writes one line each
 });
 
 test("a notice with no kept ideas, whose title and reason both hold \": \", files the idea again (DIG-882)", async () => {
-  // noticeTitles reads "- Could not file Cache: the feed: gh failed: auth required." back as "Cache: the feed: gh failed".
-  const r = await retry(filer({ "Cache: the feed": { link: A } }), ["Cache: the feed: gh failed"], async () => [idea("Cache: the feed")]);
+  // noticeTitles reads this line back as "Cache: the feed: gh failed", the reason's start on the title.
+  const titles = noticeTitles("Could not file 2 of Ed's ideas", ["Ed had them, in their note: https://x/feed/1.", "- Could not file Cache: the feed: gh failed: auth required."].join("\n"));
+  assert.deepEqual(titles, ["Cache: the feed: gh failed"]);
+  const r = await retry(filer({ "Cache: the feed": { link: A } }), titles, async () => [idea("Cache: the feed")]);
   assert.deepEqual(calls, ["Cache: the feed"]);
   assert.deepEqual(r.lines, [`Filed Cache: the feed: ${A}`]);
   rmSync(join(dir, "filed.json"), { force: true }); // each case is a notice of its own, with no ledger yet
