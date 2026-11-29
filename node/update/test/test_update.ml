@@ -7493,6 +7493,35 @@ let test_launcher_written_once_per_source () =
     (ensure ~bytes:"build-5" ~source:"s2" ());
   check_str "is written again" "build-5" (State.read_file (Launcher.path dir))
 
+(* Only the binary of the release good names writes the launcher, by whichever path it was started:
+   the node an update started runs on trial until good moves to it. DIG-498 *)
+let test_launcher_written_by_good_only () =
+  let dir = temp_dir () in
+  let binary v =
+    let root = Layout.release_dir dir v in
+    Digestif_core.Node.mkdir_p (Filename.concat root "bin");
+    Out_channel.with_open_bin (Layout.binary_in root) (fun oc ->
+        output_string oc "bin");
+    Layout.binary_in root
+  in
+  let old = binary "0.2.7" and next = binary "0.2.44" in
+  let runs what expected exe =
+    Alcotest.(check bool) what expected (Launcher.runs_good ~exe dir)
+  in
+  runs "no good link" false old;
+  Unix.symlink "releases/0.2.7" (Layout.good_link dir);
+  Unix.symlink "releases/0.2.44" (Layout.current_link dir);
+  runs "the good release, by its release path" true old;
+  runs "the good release, by the good link" true
+    (Layout.binary_in (Layout.good_link dir));
+  runs "a release on trial" false next;
+  runs "a release on trial, by the current link" false
+    (Layout.binary_in (Layout.current_link dir));
+  Sys.remove (Layout.good_link dir);
+  Unix.symlink "releases/0.2.44" (Layout.good_link dir);
+  runs "once good moves to it" true
+    (Layout.binary_in (Layout.current_link dir))
+
 (* The launcher a macOS node binary embeds is the one ../../launcher builds, and it holds a source
    digest whatever the system. *)
 let test_launcher_embeds_its_build () =
@@ -7659,6 +7688,8 @@ let () =
             test_web_ui_marker_is_the_placeholder;
           t "the launcher is written once per source"
             test_launcher_written_once_per_source;
+          t "only the good release writes the launcher"
+            test_launcher_written_by_good_only;
           t "the launcher embedded is its build" test_launcher_embeds_its_build;
           t "the launcher exits with its child"
             test_launcher_exits_with_its_child;
