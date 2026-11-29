@@ -41,10 +41,12 @@ export function ibanValid(iban: string): boolean {
   return remainder === 1;
 }
 
-/** ABA routing transit number: nine digits, weights 3-7-1. */
+/** ABA routing transit number: nine digits, weights 3-7-1, in a Federal Reserve range (00 to 12, 21 to 32, 61 to 72, 80). */
 export function abaValid(digits: string): boolean {
   if (!/^\d{9}$/.test(digits)) return false;
   const d = Array.from(digits, (c) => c.charCodeAt(0) - 48);
+  const p = d[0]! * 10 + d[1]!;
+  if (!(p <= 12 || (p >= 21 && p <= 32) || (p >= 61 && p <= 72) || p === 80)) return false;
   const sum = 3 * (d[0]! + d[3]! + d[6]!) + 7 * (d[1]! + d[4]! + d[7]!) + (d[2]! + d[5]! + d[8]!);
   return sum % 10 === 0;
 }

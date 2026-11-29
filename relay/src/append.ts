@@ -29,6 +29,7 @@ import {
   type SignedEnvelope,
 } from "../../conformance/src/envelope.ts";
 import { authenticate, type Authenticated } from "./auth.ts";
+import { readRequest } from "./body.ts";
 import { indexInvites, recordStats, unindexInvite } from "./circles.ts";
 import { changedKeys, checkedRoot, CIRCLE_STATE_IDS_SQL, foldLog, keepFold, loadKey, RETRACT_TARGET_SQL, snapshotKeys, type EnvelopeRow, type FoldedIdRow } from "./db.ts";
 import type { Relay } from "./env.ts";
@@ -38,9 +39,12 @@ export async function append(relay: Relay, request: Request, url: URL): Promise<
   return appendRaw(relay, request, url, await readBody(relay, request));
 }
 
-/** The append's body as text, refused as too_large without buffering past the limit. */
+/** The append's body as text, refused as too_large without buffering past max_envelope_bytes (src/body.ts). DIG-228 */
 export async function readBody(relay: Pick<Relay, "limits">, request: Request): Promise<string> {
-  return new TextDecoder().decode(await readCapped(relay, request));
+  const bytes = await readRequest(request, relay.limits.max_envelope_bytes, (max, declared) =>
+    new Refusal(422, "too_large", declared === undefined ? `the append is over ${max} bytes` : `the append is ${declared} bytes, over ${max}`),
+  );
+  return new TextDecoder().decode(bytes);
 }
 
 /** The append of a body already read: the founding of a circle reads it first, to see the root. */
@@ -84,38 +88,6 @@ export async function throttle(limiter: RateLimit | undefined, request: Request)
   const address = request.headers.get("cf-connecting-ip") ?? "unknown";
   const { success } = await limiter.limit({ key: address });
   if (!success) throw new Refusal(429, "rate_limited", "too many appends from this address; retry in a minute");
-}
-
-/**
- * The request body, refused as too_large without buffering it: on its Content-Length before a byte
- * is read, and, for a body that declares none or understates it, as soon as the bytes read pass the
- * limit. DIG-228
- */
-export async function readCapped(relay: Pick<Relay, "limits">, request: Request): Promise<Uint8Array> {
-  const max = relay.limits.max_envelope_bytes;
-  const declared = request.headers.get("content-length");
-  if (declared !== null && /^\d+$/.test(declared.trim())) checkSize(relay, Number(declared.trim()));
-  if (request.body === null) return new Uint8Array(0);
-  const reader = (request.body as ReadableStream<Uint8Array>).getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel();
-      throw new Refusal(422, "too_large", `the append is over ${max} bytes`);
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return bytes;
 }
 
 export interface Receipt {

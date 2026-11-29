@@ -31,7 +31,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runChecks, modelPiiCheck, modelRulesCheck, type ModelCheck } from "./checks.ts";
+import { memberChecks, runChecks, type ModelCheck } from "./checks.ts";
 import type { DenyEntry } from "./deny.ts";
 import { agentProblem, askHarness, buildSystemPrompt, PROMPTS_DIR, type AgentProblem, type HarnessOptions, type UsageReset } from "./writer.ts";
 
@@ -684,8 +684,7 @@ async function fileOne(f: Filing, m: BatchMessage, frame: string, a: FileArgs): 
  * it for the member instead, as written.
  */
 async function sendable(text: string, a: InboxRunArgs): Promise<boolean> {
-  const checks = a.checks ?? { pii: modelPiiCheck(a.harness.tools ? { ...a.harness, tools: false } : a.harness), rules: modelRulesCheck({ ...a.harness, tools: false, rules: a.rules, learnings: a.learnings }) };
-  const r = await runChecks(text, { allow: a.allow, deny: a.deny, pii: checks.pii, rules: checks.rules });
+  const r = await runChecks(text, { ...memberChecks(a.harness, a), ...(a.checks ?? {}) });
   return r.status === "passed" && !r.removed;
 }
 
