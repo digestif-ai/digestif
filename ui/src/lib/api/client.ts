@@ -46,6 +46,7 @@ import type {
   PostForm,
   ReplyDraft,
   Problem,
+  QuestionSummary,
   QuietHours,
   Rules,
   SearchResults,
@@ -105,6 +106,9 @@ export async function request<T>(fetchFn: Fetch, method: string, url: string, bo
   return { data: (text === '' ? undefined : JSON.parse(text)) as T, status: response.status };
 }
 
+/** The questions list's filters as the node reads them: none yet. */
+export type QuestionFilter = Record<string, never>;
+
 /** The Inbox's filters as the node reads them (ISS-86956, DIG-128). */
 export interface ItemFilter {
   states?: ItemState[];
@@ -127,6 +131,11 @@ export interface Client {
    */
   items(statuses: ItemStatus[], page?: PageQuery, filter?: ItemFilter): Promise<ApiResponse<ItemSummary[]>>;
   item(id: string): Promise<ApiResponse<Item>>;
+  /**
+   * Every question the member can read, newest first, each with its answers summarised (DIG-795). It has no filter yet;
+   * [filter] is the place the next story's filters go.
+   */
+  questions(filter?: QuestionFilter, page?: PageQuery): Promise<ApiResponse<QuestionSummary[]>>;
   /** One Inbox thread by its key (lib/threads.ts, itemThreadKey): every item the member has under it, oldest first (DIG-225). */
   itemThread(key: string): Promise<ApiResponse<ItemSummary[]>>;
   /** New item: saved as a Draft, or sent at once with `send`. */
@@ -260,6 +269,7 @@ export function createClient(fetchFn: Fetch = fetch): Client {
       return get(withPage(path('items') + (params.length === 0 ? '' : '?' + params.join('&')), page));
     },
     item: (id) => get(path('items', id)),
+    questions: (_filter, page) => get(withPage(path('questions'), page)),
     itemThread: (key) => get(path('items', 'threads', key)),
     createItem: (form) => send('POST', path('items'), form),
     editItem: (id, form) => send('PUT', path('items', id), form),

@@ -959,6 +959,7 @@ let send_note_questions c ~note_hash text =
               deadline = None;
               adopted = None;
               link = None;
+              credit = None;
             }
           in
           if deny_check c (Item.words item) = None then (
@@ -3764,6 +3765,7 @@ module Inbox = struct
         | Some sp -> [ ("source", Source.to_json sp) ]
         | None -> [])
       @ opt "adopted" (Item.adopted_of r.item)
+      @ opt "credit" r.item.credit
       @ [ ("options", `List (List.map Item.option_json r.item.options)) ]
       @ opt "default_option" r.item.default
       @ [
@@ -3817,9 +3819,7 @@ module Inbox = struct
       @ (match ask_json c r.id with
         | Some j -> [ ("agent_ask", j) ]
         | None -> [])
-      @ (match retry_json c r with
-        | Some j -> [ ("retry", j) ]
-        | None -> [])
+      @ (match retry_json c r with Some j -> [ ("retry", j) ] | None -> [])
       @ opt "sent_at" r.sent_at @ opt "read_at" r.read_at
       @ (if own c r then [] else opt "review" r.review)
       @ (match !approval_of c r with
@@ -3847,9 +3847,10 @@ module Inbox = struct
           (fun r -> ok ~status (item_json c r))
     | None -> not_found ()
 
-  (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes. *)
+  (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes.
+     The member's own agent writes it (POST /inbox_agent/runs), so its voice is agent, never node. *)
   let retryable c (r : I.row) =
-    r.item.kind = "notice" && own_notice c r
+    r.item.kind = "notice" && r.item.voice = "agent" && own c r
     && r.item.subject = Some "work"
     && r.item.about <> None
     && String.starts_with ~prefix:"Could not file" r.item.title
@@ -3911,6 +3912,78 @@ module Inbox = struct
              (List.map (summary c)
                 (I.page (log c) ~now:c.now ?inbox:(self_identity c) ?status
                    ?state ?kinds ?subjects ?voices ?after ~limit ())))
+
+  (* DIG-795: a question's row and its answers summarised. The answers are [answers], the set
+     GET /items/:id lists (every one with counts = 1: late ones and ones not signed in the Z form
+     too), so the count is the length of that list; [answerers] are their authors in order of first
+     answer, [last_answer_at] is the signed time of the last of them in that order, and
+     [unblocked_by] is the author of the answer the standing close names. *)
+  let question_summary c (r : I.row) =
+    let counted = answers c r in
+    (* By signed instant (offset forms read too), the follow-up order breaking ties: the sort is
+       stable and [counted] is in that order. A non-Z answer is not last for being non-Z. *)
+    let by_time =
+      List.stable_sort
+        (fun (a : I.answer) (b : I.answer) ->
+          compare (unix a.a_at) (unix b.a_at))
+        counted
+    in
+    let answerers =
+      List.fold_left
+        (fun acc (a : I.answer) ->
+          if List.mem a.a_author acc then acc else acc @ [ a.a_author ])
+        [] by_time
+    in
+    let last =
+      match List.rev by_time with
+      | (a : I.answer) :: _ -> Some a.a_at
+      | [] -> None
+    in
+    let unblocked_by =
+      match standing (closes c r) with
+      | Some (x : I.close) when x.closed ->
+          Option.bind x.answer (fun h ->
+              Option.map
+                (fun (a : I.answer) -> member_ref c a.a_author)
+                (List.find_opt (fun (a : I.answer) -> a.a_hash = h) counted))
+      | _ -> None
+    in
+    `Assoc
+      (summary_fields c r
+      @ [
+          ("answer_count", `Int (List.length counted));
+          ("answerers", `List (List.map (member_ref c) answerers));
+        ]
+      @ opt "last_answer_at" last
+      @
+      match unblocked_by with
+      | Some j -> [ ("unblocked_by", j) ]
+      | None -> [])
+
+  (* GET /questions (DIG-795): one page of every question the member can read, newest first
+     (Store.Items.questions). Reads only: no Prompts.sync, and nothing is marked read or sent. *)
+  let questions c query =
+    index c;
+    let find id = I.find (log c) ~now:c.now id in
+    let known id = find id <> None in
+    match
+      let* limit = limit_param query ~default:25 in
+      let* after = cursor_param query ~known in
+      Ok (limit, after)
+    with
+    | Error e -> e
+    | Ok (limit, after) -> (
+        match self_identity c with
+        | None -> ok (`List [])
+        | Some me ->
+            let after =
+              Option.bind after (fun id ->
+                  Option.map (fun (r : I.row) -> (r.created_at, id)) (find id))
+            in
+            ok
+              (`List
+                 (List.map (question_summary c)
+                    (I.questions (log c) ~now:c.now ~me ?after ~limit ()))))
 
   (* GET /items/threads/:key (DIG-225): one Inbox thread, oldest first, read by its key. *)
   let thread c key =
@@ -4057,6 +4130,7 @@ module Inbox = struct
                 deadline = None;
                 adopted = None;
                 link = None;
+                credit = None;
               }
             in
             let id = add_draft c ~author:me ~item ~to_ in
@@ -4369,6 +4443,7 @@ module Inbox = struct
         deadline = None;
         adopted = None;
         link = None;
+        credit = None;
       }
 
   (* The words a member is shown for who wrote an item. *)
@@ -5413,6 +5488,7 @@ module Inbox_agent = struct
         link =
           (let l = trimmed "link" j in
            if l <> "" && Item.link_subject (Some subject) then Some l else None);
+        credit = None;
       }
     in
     let to_ () = Inbox.to_of c ~me ~circle ~members in
@@ -5885,6 +5961,7 @@ module Inbox_agent = struct
         deadline = Some (Time_fmt.of_unix (c.now +. behavior_deadline));
         adopted = None;
         link = None;
+        credit = None;
       }
     in
     match Inbox.raise_item c item with
@@ -7107,6 +7184,7 @@ module Approvals = struct
               deadline = None;
               adopted = None;
               link = None;
+              credit = None;
             }
         with
         | Ok id -> A.set_item (log c) a.hash id
@@ -7839,6 +7917,7 @@ module Review = struct
         deadline = None;
         adopted = None;
         link = None;
+        credit = None;
       }
 
   (* An item whose review ended: the member's own notice reads Kept when a Keep ended it, and both
@@ -7927,6 +8006,7 @@ module Review = struct
                 deadline = None;
                 adopted = None;
                 link = None;
+                credit = None;
               }
           with
           | Ok id -> Log.set_config (log c) (k_removed me) id
@@ -8520,6 +8600,7 @@ let route c ~meth ~path ~query ~body =
   | "GET", [ "items" ] ->
       Prompts.sync c;
       Inbox.list c query
+  | "GET", [ "questions" ] -> Inbox.questions c query
   | "GET", [ "items"; "threads"; key ] -> Inbox.thread c key
   | "POST", [ "items"; id; "ask-agent" ] -> Ask_agent.ask c id
   | "POST", [ "items"; id; "retry-filing" ] -> Inbox.retry_filing c id
