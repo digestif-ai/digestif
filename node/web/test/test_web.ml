@@ -15795,15 +15795,30 @@ let adoption_refusals () =
   in
   Alcotest.(check int) "credit sent past the cap" 201 (adoption_send n id);
   Alcotest.(check int) "no record past the cap" 0 (List.length (adoption_own n));
-  ignore (Store.add_deny n.log ~kind:"name" ~value:"Zephyr" ());
+  (* Positive control: a plain credit in the same node writes its record. *)
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Plain" "Taken in."
+  in
+  Alcotest.(check int) "control sent" 201 (adoption_send n id);
+  Alcotest.(check int) "control writes one record" 1
+    (List.length (adoption_own n));
+  (* A record's words are a subset of its credit's, so a record-only deny refusal cannot be reached
+     from send. Sign with writing off, add the deny entry, then turn writing on: the owed pass
+     reaches the record's own deny check. *)
+  Store.Adoption.set n.log false;
   let id =
     adoption_draft n pia ~about:note "Ada is adopting your idea: Keep Zephyr out"
       "Taken in."
   in
-  let st = adoption_send n id in
-  Alcotest.(check bool) "a credit the deny layer refuses stays a draft" true
-    (st <> 201);
-  Alcotest.(check int) "and writes no record" 0 (List.length (adoption_own n))
+  Alcotest.(check int) "credit sent" 201 (adoption_send n id);
+  ignore (Store.add_deny n.log ~kind:"name" ~value:"Zephyr" ());
+  Log.set_config n.log Store.Adoption.k "true";
+  Log.set_config n.log Store.Adoption.k_since (hours_ago 1.);
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check (list (pair string (option string))))
+    "the deny layer stops the record, the credit stays sent"
+    [ ("Plain", None) ]
+    (adoption_pairs n)
 
 (* DIG-808: an unsigned record row a crash left is dropped and the record written once. *)
 let adoption_orphan_row_rewritten () =
@@ -15827,6 +15842,16 @@ let adoption_orphan_row_rewritten () =
   Log.set_config n.log Store.Adoption.k "true";
   Log.set_config n.log Store.Adoption.k_since (hours_ago 1.);
   let c = Api.ctx_of n in
+  (* A young unsigned row may be a send in flight: it is left alone and nothing is signed beside it. *)
+  Api.Inbox.write_owed_adoptions c;
+  Alcotest.(check int) "a young unsigned row stays, none signed" 1
+    (List.length (adoption_own n));
+  Alcotest.(check bool) "unsigned still" true ((List.hd (adoption_own n)).hash = None);
+  (* The same row past the grace period is a crash's leftover: dropped and the record written. *)
+  Store.Items.discard n.log "item-orphan";
+  Store.Items.add n.log ~id:"item-orphan" ~author:(adoption_me n) ~item:orphan
+    ~to_:(Members [ Keys.public pia.p_identity ])
+    ~created_at:(hours_ago 1.) ();
   Api.Inbox.write_owed_adoptions c;
   Api.Inbox.write_owed_adoptions c;
   let rows = adoption_own n in

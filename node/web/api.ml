@@ -4216,12 +4216,18 @@ module Inbox = struct
             "WHERE author = ?2 AND subject IN ('credit', 'adoption')"
             [ Log.s me ]
         in
-        (* A record row left unsigned by a crash between its insert and its signing is dropped, so
-           the record is written again and no stale draft stays beside it. *)
+        (* A record row left unsigned by a crash between its insert and its signing is dropped once
+           it is older than [grace], so the record is written again and no stale draft stays beside
+           it. A younger one may be a send in flight on another thread or process (insert, sign,
+           stamp), so it counts as written and is left alone. *)
+        let grace = 600.0 in
         List.iter
           (fun (r : I.row) ->
-            if r.item.subject = Some "adoption" && r.hash = None then
-              I.discard (log c) r.id)
+            if
+              r.item.subject = Some "adoption"
+              && r.hash = None
+              && unix r.created_at < c.now -. grace
+            then I.discard (log c) r.id)
           (select ());
         let own = select () in
         let written credit =
@@ -4230,7 +4236,6 @@ module Inbox = struct
               if
                 r.item.subject = Some "adoption"
                 && r.item.credit = Some credit
-                && r.hash <> None
               then Some (r.item.title, r.item.quote)
               else None)
             own
