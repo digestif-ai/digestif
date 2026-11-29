@@ -97,6 +97,12 @@ export class SignerSet {
   readonly revoked = new Set<string>();
   /** Key to the circle identity its entry names (docs/protocol.md, circle); an unbound key is absent. */
   identities: Map<string, string>;
+  /**
+   * The bytes (base64url) of every signers document this set adopted, never adopted again: a removal
+   * followed by a replay of the promotion it undid would otherwise verify again against the smaller
+   * set and seat the removed admin. The set it starts from was adopted from no document.
+   */
+  readonly adopted = new Set<string>();
 
   constructor(keys: string[], identities: ReadonlyMap<string, string> = new Map()) {
     this.keys = [...keys];
@@ -111,8 +117,8 @@ export class SignerSet {
   /**
    * A signer_set body adopted under the three conditions of a signer-set change: every key of this
    * set signed it, every key of the set it names signed it, and that set has at least two keys,
-   * none twice and none revoked. Returns whether it was adopted; one that does not verify changes
-   * nothing, so posting one grants nothing.
+   * none twice and none revoked, and this set never adopted the same document before. Returns
+   * whether it was adopted; one that does not verify changes nothing, so posting one grants nothing.
    */
   adopt(body: Json | undefined): boolean {
     const doc = signedDocumentOf(body);
@@ -124,6 +130,8 @@ export class SignerSet {
     // A fold that starts from no set (a node folding a dinner root it holds no release signers for)
     // adopts nothing: every key of an empty set "signed" any document.
     if (this.keys.length === 0) return false;
+    const seen = b64url(doc.bytes);
+    if (this.adopted.has(seen)) return false;
     const next = signerKeysOf(doc.value);
     const identities = signerIdentitiesOf(doc.value["signers"]);
     if (next === undefined || identities === undefined || next.some((k) => this.revoked.has(k))) return false;
@@ -131,6 +139,7 @@ export class SignerSet {
     if (!this.keys.every((k) => valid.has(k)) || !next.every((k) => valid.has(k))) return false;
     this.keys = next;
     this.identities = identities;
+    this.adopted.add(seen);
     return true;
   }
 

@@ -52,6 +52,9 @@ and signer_set = {
   mutable s_bound : (string * string) list;
       (** key -> the identity it is bound to *)
   s_revoked : (string, unit) Hashtbl.t;
+  mutable s_adopted : string list;
+      (** the bytes of every signers document adopted into the set, never
+          adopted again *)
 }
 
 and t = {
@@ -210,6 +213,7 @@ let signer_set_of (signers : Approval.signer list) =
           Option.map (fun i -> (s.key, i)) s.identity)
         signers;
     s_revoked = Hashtbl.create 2;
+    s_adopted = [];
   }
 
 (* A circle root's admins, each bound to its own identity, or, for a root naming one admin and no
@@ -256,13 +260,19 @@ let valid_signers ~domain (bytes, sigs) =
 
 (* A signer_set adopted under the three conditions of a change: every key of the set held signed
    it, every key it names signed it, and it names at least two keys, none twice and none revoked.
-   It binds every key afresh. One that does not verify changes nothing: posting one grants nothing. *)
+   It binds every key afresh. One that does not verify changes nothing: posting one grants nothing.
+   A document already adopted is never adopted again, as Digestif_update.Policy.adopt_sets refuses
+   one: a removal followed by a replay of the promotion it undid would otherwise verify again
+   against the smaller set and seat the removed admin. The set the fold starts from (the root's
+   admins, or the release signers) was adopted from no document, so nothing is seen before the
+   first change. *)
 let adopt_signer_set s body =
   match signed_document body with
   | None -> ()
   | Some ((bytes, _) as doc) -> (
       match Approval.parse_signers bytes with
       | Error _ -> ()
+      | Ok _ when List.mem bytes s.s_adopted -> ()
       | Ok next ->
           let keys = List.map (fun (n : Approval.signer) -> n.key) next in
           let valid = valid_signers ~domain:Approval.signers_domain doc in
@@ -275,7 +285,8 @@ let adopt_signer_set s body =
           then begin
             let n = signer_set_of next in
             s.s_keys <- n.s_keys;
-            s.s_bound <- n.s_bound
+            s.s_bound <- n.s_bound;
+            s.s_adopted <- bytes :: s.s_adopted
           end)
 
 (* A release_revocation honoured when any key of the set signed it, revoked or not, as

@@ -211,6 +211,19 @@ export class World {
     return keys;
   }
 
+  /**
+   * A signer_set body naming each admin's key bound to the member's identity, dated `createdAt`,
+   * signed by `signedBy`. Not yet sent.
+   */
+  adminSet(admins: Array<[Member, Signer]>, signedBy: Signer[], createdAt: Date = new Date()): Json {
+    const document = JSON.stringify({
+      format: "digestif-signers-v0",
+      created_at: isoTime(createdAt),
+      signers: admins.map(([member, key]) => ({ name: member.name, key: key.key, identity: member.identity.key })),
+    });
+    return signedBody(SIGNERS_DOMAIN, document, signedBy);
+  }
+
   /** Signs the author's next summary. Not yet sent. */
   async summary(author: Author, text: string, url: string = this.relay(0), createdAt?: Date): Promise<SignedEnvelope> {
     return author.next("summary", summaryBody(`${text} (${this.tag})`), await this.epoch(url), createdAt);

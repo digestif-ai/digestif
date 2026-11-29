@@ -1272,16 +1272,15 @@ channel_read() {
   fold_branch_takebacks "$dir"
 }
 
-# The signer set every `digestif-update verify` here checks against (docs/releases.md, The channel):
-# once the channel lists a signer-set change under signers/, the set its chain leaves from the
-# build's own, read with --channel from the channel channel_read lays out in $1/channel; the build's
-# own set while it lists none. Sets channel_args.
+# The trust every `digestif-update verify` here checks against (docs/releases.md, The channel): the
+# one a node reading the channel holds, read with --channel from the channel channel_read lays out in
+# $1/channel: the build's set advanced by the channel's signers/ chain, with its revocations applied.
+# Sets channel_args.
 channel_args=()
 signer_set_args() {
   local dir="$1"
   channel_args=()
   channel_read "$dir/channel"
-  jq -e '(.signers // []) | length > 0' "$dir/channel/index.json" >/dev/null || return 0
   channel_args=(--channel "$dir/channel/")
 }
 

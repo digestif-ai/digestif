@@ -5,7 +5,7 @@ import { envelopeHash, isCircleState, signEnvelope, verifyEnvelope, type Kind, t
 import { accepted, check, equal, errorCodes, ok, refused, type Case } from "../harness.ts";
 import { Signer } from "../keys.ts";
 import { sendRaw } from "../request.ts";
-import type { World } from "../world.ts";
+import type { Member, World } from "../world.ts";
 import { LINES } from "./lines.ts";
 
 interface CircleView {
@@ -656,6 +656,43 @@ export const relayCases: Case<World>[] = [
       const epoch = await world.epoch(url);
       refused(await client.append(poster!.device.peek("signer_set", { document: "not a list of signatures", signatures: "none" }, epoch)), [422], "malformed", "a signer_set whose signatures is not a list");
       refused(await client.append(poster!.device.peek("signer_set", { signatures: [] }, epoch)), [422], "malformed", "a signer_set with no document");
+    },
+  },
+  {
+    id: "relay.signer-set.replay-adopts-nothing",
+    covers: LINES.signerSetReplay,
+    title:
+      "A promotion the signer set adopted, posted again after a removal undid it, seats nobody: the removed admin's key, which revoked a member while seated, revokes nobody after the replay",
+    async run(world) {
+      const url = world.relay(0);
+      const [first, second, third, early, member] = await world.members(
+        ["replay first admin", "replay second admin", "replay removed admin", "replay early member", "replay member"],
+        [url],
+      );
+      const [firstKey, secondKey] = await world.bindAdmins([first!, second!], [url]);
+      const thirdKey = Signer.random();
+      const all = [firstKey!, secondKey!, thirdKey];
+      const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
+      const promotion = world.adminSet([...sitting, [third!, thirdKey]], all);
+      try {
+        await world.post(world.host.device, "", [url], "signer_set", promotion);
+        accepted(
+          await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, early!.identity.key, [early!.device])),
+          "the promoted admin's revoke of a member while seated",
+        );
+        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, all));
+        accepted(await world.client(url, third!.device).append(third!.device.next("signer_set", promotion, await world.epoch(url))), "the promotion posted again");
+        refused(
+          await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device])),
+          NOT_ADMITTED,
+          "not_admitted",
+          "the removed admin's revoke of a member after the promotion was posted again",
+        );
+        check(!isRevoked(await circleOf(world, url), member!.identity.key), "the member is not revoked");
+      } finally {
+        // Leave the set the release signers, bound, whatever the relay folded, for every later case.
+        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, all, new Date(Date.now() + 1)));
+      }
     },
   },
   {

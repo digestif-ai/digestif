@@ -143,36 +143,108 @@ export const governmentId = shapes("pii: government id", "Government ids: US SSN
   { name: "French NIR", pattern: /(?<![\w-])[12] ?\d{2} ?(?:0[1-9]|1[0-2]|20) ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3} ?\d{2}(?![\w-])/i, valid: (m) => nirValid(m[0].replace(/ /g, "")) },
 ]);
 
-// Payment card numbers: 13 to 19 digits, in groups separated by single spaces or dashes or not at
-// all, beginning with 3 to 6 or with 22 to 27 (the major networks' ranges, Mastercard's 2-series
-// among them), Luhn-valid. A unix timestamp in milliseconds has thirteen digits and begins with 1,
-// and is not a card.
-export const paymentCard = shapes("pii: payment card number", "Payment card numbers, Luhn-checked", [
-  {
-    name: "",
-    pattern: /(?<![\d-])(?:[3-6](?:[ -]?\d){12,18}|2[ -]?[2-7](?:[ -]?\d){11,17})(?![\d-])/,
-    valid: (m) => {
-      const d = digitsOf(m[0]);
-      return d.length >= 13 && d.length <= 19 && luhn(d);
-    },
-  },
-]);
+type Span = [start: number, end: number];
 
-// Bank account numbers. IBAN: a country code, two check digits and 11 to 30 more characters, in
-// groups of four or unbroken, mod-97 valid. US: an ABA routing number (nine digits with the
-// 3-7-1 check, in a Federal Reserve range) followed within forty characters by an account number
-// of 6 to 17 digits; a routing number alone names a bank, not a member.
-export const bankAccount = shapes("pii: bank account number", "Bank account numbers: IBAN with checksum, US routing and account pairs", [
-  {
-    name: "IBAN",
-    pattern: /(?<![A-Z\d])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?(?![A-Z\d])/,
-    valid: (m) => ibanValid(m[0].replace(/[ -]/g, "")),
-  },
-  {
-    name: "US routing and account",
-    pattern: /(?<!\d)((?:0\d|1[0-2]|2[1-9]|3[0-2]|6[1-9]|7[0-2]|80)\d{7})(?!\d)[^\d\n]{1,40}?(?<!\d)\d{6,17}(?!\d)/,
-    valid: (m) => abaValid(m[1]!),
-  },
+/**
+ * A detector whose shapes are searches rather than one pattern each: every span a shape's search
+ * returns is a match. The card and bank detectors are written this way because a single greedy
+ * match, validated afterwards, misses a number with more of the same shape beside it ("4111 1111
+ * 1111 1111 12", an IBAN followed by a word, a routing number after another number).
+ */
+function searched(name: string, description: string, list: { name: string; search: (text: string) => Span[] }[], type = name.replace(/^[a-z]+: /, "")): Detector {
+  return {
+    name,
+    type,
+    description,
+    test(text) {
+      const shape = list.find((s) => s.search(text).length > 0);
+      return shape === undefined ? undefined : shape.name === "" ? name : `${name} (${shape.name})`;
+    },
+    find(text) {
+      return list.flatMap((s) => s.search(text).map(([start, end]) => ({ start, end, type }))).sort((a, b) => a.start - b.start);
+    },
+  };
+}
+
+// Payment card numbers: 13 to 19 digits in groups separated by single spaces or dashes, beginning
+// with 3 to 6 or 22 to 27 (the major networks' ranges, Mastercard's 2-series among them),
+// Luhn-valid. Read as node/web/financial.ml reads them: every window of whole groups of a run of
+// digit groups, so a card is found inside a longer run of numbers and never across a group, and a
+// run glued to a dash is not cut at that dash. A unix timestamp in milliseconds has thirteen digits
+// and begins with 1, and is not a card.
+function cardSpans(text: string): Span[] {
+  const found: Span[] = [];
+  for (const m of text.matchAll(/[0-9]+(?:[ -][0-9]+)*/g)) {
+    const groups: Span[] = [];
+    for (const g of m[0].matchAll(/[0-9]+/g)) groups.push([m.index + g.index, m.index + g.index + g[0].length]);
+    const gluedBefore = text[m.index - 1] === "-";
+    const gluedAfter = text[m.index + m[0].length] === "-";
+    const valid = (i: number, j: number) => {
+      if ((i === 0 && gluedBefore) || (j === groups.length - 1 && gluedAfter)) return false;
+      let d = "";
+      for (let k = i; k <= j; k++) d += text.slice(groups[k]![0], groups[k]![1]);
+      const prefix = /^[3-6]/.test(d) || /^2[2-7]/.test(d);
+      return d.length >= 13 && d.length <= 19 && prefix && luhn(d);
+    };
+    // Leftmost, then longest: the spans found do not overlap.
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = groups.length - 1; j >= i; j--) {
+        if (valid(i, j)) {
+          found.push([groups[i]![0], groups[j]![1]]);
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+export const paymentCard = searched("pii: payment card number", "Payment card numbers, Luhn-checked", [{ name: "", search: cardSpans }]);
+
+// IBAN: a country code and two check digits starting a word, then letters and digits with single
+// spaces or dashes between them, mod-97 valid. As node/web/financial.ml reads it: every prefix
+// ending at a group's end, longest first, so "DE89… EUR" is the IBAN and a word.
+function ibanSpans(text: string): Span[] {
+  const found: Span[] = [];
+  for (const m of text.matchAll(/[A-Z][A-Z][0-9][0-9](?:[ -]?[A-Z0-9])+/g)) {
+    if (m.index > 0 && /[A-Za-z0-9]/.test(text[m.index - 1]!)) continue;
+    const s = m[0];
+    for (let e = s.length; e >= 15; e--) {
+      if ((e === s.length || s[e] === " " || s[e] === "-") && ibanValid(s.slice(0, e).replace(/[ -]/g, ""))) {
+        found.push([m.index, m.index + e]);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+const utf8 = new TextEncoder();
+
+// US: an ABA routing number (nine digits with the 3-7-1 check, in a Federal Reserve range) and the
+// next run of digits, 6 to 17 of them, within forty bytes on the same line: the account. As
+// node/web/financial.ml reads it, every adjacent pair of digit runs, so a number before the routing
+// number does not hide it. A routing number alone names a bank, not a member.
+function routingAndAccountSpans(text: string): Span[] {
+  const runs = [...text.matchAll(/[0-9]+/g)].map((m): Span => [m.index, m.index + m[0].length]);
+  const found: Span[] = [];
+  for (let i = 0; i + 1 < runs.length; i++) {
+    const [s1, e1] = runs[i]!;
+    const [s2, e2] = runs[i + 1]!;
+    const gap = text.slice(e1, s2);
+    if (abaValid(text.slice(s1, e1)) && utf8.encode(gap).length <= 40 && !gap.includes("\n") && e2 - s2 >= 6 && e2 - s2 <= 17) {
+      found.push([s1, e2]);
+      i++;
+    }
+  }
+  return found;
+}
+
+// Bank account numbers: an IBAN, or a US routing and account pair.
+export const bankAccount = searched("pii: bank account number", "Bank account numbers: IBAN with checksum, US routing and account pairs", [
+  { name: "IBAN", search: ibanSpans },
+  { name: "US routing and account", search: routingAndAccountSpans },
 ]);
 
 // Crypto wallet addresses and keys, each by the check its format carries. Base58Check (Bitcoin,
