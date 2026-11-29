@@ -10588,6 +10588,53 @@ let adoption_count_rules () =
     "a source this node does not hold has no rows" []
     (counted_rows (Ideas.count ~about:"sha256:not-held" c))
 
+(* DIG-821: a received credit, sealed to this node's member, that names the member as the author of
+   a message this node holds when Pia wrote it is not listed. An as_how_agent_works credit and one
+   about a message this node does not hold are listed as before. *)
+let received_credit_names_the_message_author () =
+  let n = demo () in
+  let c = session n in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let pia = join_peer n "Pia Gale" in
+  let rory = join_peer n "Rory Vale" in
+  let held = peer_item n pia (question "A note") in
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let credit ?adopted ~about title =
+    let item : Item.t =
+      {
+        (question title) with
+        kind = "notice";
+        subject = Some "credit";
+        voice = "agent";
+        about = Some about;
+        adopted;
+      }
+    in
+    ignore
+      (peer_item n rory ~to_:(`Members ([ me ], [ raw_key my_key ])) item)
+  in
+  credit ~adopted:"as_work" ~about:held "Mismatched as_work";
+  credit ~about:held "Mismatched, no adopted field";
+  credit ~adopted:"as_how_agent_works" ~about:held "How the agent works";
+  credit ~adopted:"as_work" ~about:"sha256:not-held" "About an unheld message";
+  let titles =
+    List.map (s "title") (list (snd (call n c "items")))
+  in
+  Alcotest.(check (list string))
+    "only the mismatched as_work credits are left out"
+    [ "About an unheld message"; "How the agent works" ]
+    (List.sort compare
+       (List.filter
+          (fun t ->
+            List.mem t
+              [
+                "Mismatched as_work";
+                "Mismatched, no adopted field";
+                "How the agent works";
+                "About an unheld message";
+              ])
+          titles))
+
 let grouped_and_single_credit_one_row () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
@@ -16042,6 +16089,51 @@ let adoption_refused_subject () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "the agent item route wrote an adoption record"
 
+(* DIG-821: the agent's credit route refuses an as_work credit, or one with no adopted field, that
+   names a member who did not write the message, or a message this node does not hold, and writes
+   no draft; an as_how_agent_works credit is unchanged. *)
+let credit_route_checks_the_message_author () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let note = adoption_note n pia in
+  let me = adoption_me n in
+  let drafts () =
+    List.length
+      (Store.Items.select n.log ~now:(Unix.gettimeofday ())
+         "WHERE subject = 'credit'" [])
+  in
+  let credit ?adopted ~about who =
+    Api.Inbox_agent.item (Api.ctx_of n) ~me
+      (`Assoc
+         ([
+            ("subject", `String "credit");
+            ("members", `List [ `String (Keys.public who.p_identity) ]);
+            ("title", `String "Filed: digestif-ai/digestif#12");
+            ("about", `String about);
+          ]
+         @
+         match adopted with
+         | Some a -> [ ("adopted", `String a) ]
+         | None -> []))
+  in
+  let refused name r =
+    Alcotest.(check bool) name true (Result.is_error r);
+    Alcotest.(check int) (name ^ ": no draft") 0 (drafts ())
+  in
+  refused "another member than the author" (credit ~about:note quinn);
+  refused "another member, as_work named"
+    (credit ~adopted:"as_work" ~about:note quinn);
+  refused "a message this node does not hold"
+    (credit ~about:"sha256:not-held" pia);
+  Alcotest.(check bool)
+    "as_how_agent_works is unchanged" true
+    (Result.is_ok (credit ~adopted:"as_how_agent_works" ~about:note quinn));
+  Alcotest.(check bool)
+    "the author is credited" true
+    (Result.is_ok (credit ~about:note pia));
+  Alcotest.(check int) "two drafts" 2 (drafts ())
+
 (* DIG-808: a practice credit, single and merged with quote lines, as the Inbox agent writes them
    (api.ml, send_credit and merged_credit): literal titles and quotes. *)
 let adoption_practice_credits () =
@@ -18827,6 +18919,11 @@ let () =
           Alcotest.test_case "idea keys" `Quick idea_keys;
           Alcotest.test_case "source readers" `Quick source_readers;
           Alcotest.test_case "adoption count rules" `Quick adoption_count_rules;
+          Alcotest.test_case
+            "received credit: a mismatched as_work credit is not listed" `Quick
+            received_credit_names_the_message_author;
+          Alcotest.test_case "credit route: the message's author" `Quick
+            credit_route_checks_the_message_author;
           Alcotest.test_case "ideas list sort and filters" `Quick
             ideas_list_sort_and_filters;
           Alcotest.test_case "ideas list paging" `Quick ideas_list_paging;

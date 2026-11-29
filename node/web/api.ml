@@ -74,6 +74,20 @@ let identity_of c key =
       (* Our own keys, before the fold has admitted them. *)
       if List.mem key (Node.own_keys c.node) then self_identity c else None
 
+(* Who wrote the message [hash]: an item that reached the member, or another member's note. None
+   for a message this node does not hold. *)
+let message_author c hash =
+  match Store.Items.by_hash (log c) ~now:c.now hash with
+  | Some r -> Some r.author
+  | None -> (
+      match Log.find (log c) hash with
+      | Some row when row.signed.envelope.kind = "summary" ->
+          Some
+            (Option.value
+               (identity_of c row.signed.envelope.author)
+               ~default:row.signed.envelope.author)
+      | _ -> None)
+
 let card c identity = Option.map fst (Hashtbl.find_opt c.fold.cards identity)
 
 let short key =
@@ -3297,6 +3311,18 @@ module Inbox = struct
         | _ -> ())
     | _ -> ()
 
+  (* DIG-821: an as_work credit credits the member who wrote the message it is about. One whose
+     about message this node holds, written by someone other than the one member it names, is not
+     indexed as a readable item, so it is neither listed nor counted as that member's work. A credit
+     about a message this node does not hold is indexed as before. *)
+  let credit_names_author c to_ (item : Item.t) =
+    match (item.subject, Item.adopted_of item, item.about, to_) with
+    | Some "credit", Some "as_work", Some about, Item.Members [ m ] -> (
+        match message_author c about with
+        | Some author -> m = author
+        | None -> true)
+    | _ -> true
+
   (* One envelope of each kind, read with the member's key [priv] and its author's identity:
      each answers the item hashes it touches. *)
   let index_item c ~priv (r : Log.row) author at body =
@@ -3308,7 +3334,8 @@ module Inbox = struct
       when Time_fmt.is_z at
            && (not (Item.local_subject item.subject))
            (* DIG-822: the cutoff rule of answers, closes and picks (in_force). *)
-           && in_force c r ->
+           && in_force c r
+           && credit_names_author c to_ item ->
         (* ISS-52614: the node's own items reach the member New, though signed as theirs. *)
         let read_at =
           if Some author = self_identity c && item.voice <> "node" then Some at
@@ -5788,6 +5815,14 @@ module Inbox_agent = struct
       | "credit"
         when adopted <> "" && not (List.mem adopted Item.adopted_values) ->
           Error "credit: adopted is as_work or as_how_agent_works"
+      | "credit"
+        when (adopted = "" || adopted = "as_work")
+             && message_author c about <> Some (List.hd members) ->
+          (* DIG-821: work credited to a member is credited to who wrote the message; a message this
+             node does not hold has no author it can check. *)
+          Error
+            "credit: an as_work credit names the member who wrote the message \
+             it is about"
       | "credit" -> (
           let adopted = if adopted = "" then "as_work" else adopted in
           match to_ () with
@@ -5811,20 +5846,6 @@ module Inbox_agent = struct
                 Ok id
               else
                 Error ("work: the notice could not be sent: " ^ message_of res))
-
-  (* Who wrote the message a practice was seen in: an item that reached the member, or another
-     member's note. None for a message this node does not hold. *)
-  let message_author c hash =
-    match I.by_hash (log c) ~now:c.now hash with
-    | Some r -> Some r.author
-    | None -> (
-        match Log.find (log c) hash with
-        | Some row when row.signed.envelope.kind = "summary" ->
-            Some
-              (Option.value
-                 (identity_of c row.signed.envelope.author)
-                 ~default:row.signed.envelope.author)
-        | _ -> None)
 
   let has_link t =
     let has sub =
