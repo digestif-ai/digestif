@@ -141,12 +141,15 @@ let line_title line =
   let is_link_after i =
     let from = i + mlen in
     let rest = String.sub t from (String.length t - from) in
-    let tok =
+    let tok, after =
       match String.index_opt rest ' ' with
-      | Some k -> String.sub rest 0 k
-      | None -> rest
+      | Some k -> (String.sub rest 0 k, String.sub rest k (String.length rest - k))
+      | None -> (rest, "")
     in
-    ends_with ~suffix:"." tok && not (String.contains tok ',')
+    (* What creditWords writes after the link's "." is nothing or " Taken from it: ". *)
+    ends_with ~suffix:"." tok
+    && (not (String.contains tok ','))
+    && (after = "" || starts_with ~prefix:" Taken from it: " after)
   in
   let rec cut from =
     match find_sub (String.sub t from (String.length t - from)) marker with

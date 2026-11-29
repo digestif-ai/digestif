@@ -50,6 +50,7 @@ import { MockApprovals } from './approvals.ts';
 import { MockItems } from './items.ts';
 import { feedThreads } from '#lib/threads.ts';
 import { MockRepositories } from './repositories.ts';
+import { listIdeas, seedIdeas, type MockIdea } from './ideas.ts';
 
 export interface MockResponse {
   status: number;
@@ -203,6 +204,8 @@ export class MockNode {
   repositories: MockRepositories;
   items: MockItems;
   approvals: MockApprovals;
+  /** The ideas GET /ideas lists (DIG-904). */
+  ideas: MockIdea[];
   /** The Inbox agent's draft reply to a note, and a draft the member asked for, by the note's hash (ISS-83154). */
   drafts = new Map<string, { agent_answer?: ItemAgentAnswer; draft_reply?: ReplyDraft }>();
 
@@ -211,6 +214,7 @@ export class MockNode {
     this.repositories = new MockRepositories(now);
     this.items = this.seedItems(now);
     this.approvals = this.seedApprovals(now);
+    this.ideas = seedIdeas(now, this.store.members, this.store.self);
     this.seedDrafts(now);
     this.seedReview(now);
   }
@@ -262,6 +266,7 @@ export class MockNode {
     this.repositories = new MockRepositories(now);
     this.items = this.seedItems(now);
     this.approvals = this.seedApprovals(now);
+    this.ideas = seedIdeas(now, this.store.members, this.store.self);
     this.seedDrafts(now);
     this.seedReview(now);
   }
@@ -399,6 +404,12 @@ export class MockNode {
     const memberOf = (identity: string | undefined): Member | undefined => s.members.find((x) => x.identity === identity);
     return [
       ['GET', 'status', () => this.status()],
+      [
+        'GET',
+        'ideas',
+        (_p, _b, q) =>
+          listIdeas(this.ideas, q, new Set([...s.members.map((m) => m.identity), ...this.ideas.map((x) => x.author.identity)]), s.self)
+      ],
       [
         'GET',
         'feed',
