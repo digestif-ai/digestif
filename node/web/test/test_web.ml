@@ -17167,6 +17167,273 @@ let questions_query_plan () =
           ] );
     ]
 
+(* DIG-796: GET /questions filtered by asker, voice, answerer and date range. Fixture questions are
+   titled "F-..." and the lists are read through [qf], which keeps those and the node's own order
+   (newest first). *)
+let qf call q =
+  let st, r = call ("questions?limit=200&" ^ q) in
+  Alcotest.(check int) ("answers 200: " ^ q) 200 st;
+  List.filter
+    (String.starts_with ~prefix:"F-")
+    (List.map (s "title") (list r))
+
+let qf_with_voice voice title = { (question title) with voice }
+
+let qf_answer n p ?(at = hours_ago 1.) h =
+  ignore
+    (peer_write n p ~created_at:at "item_answer"
+       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+          ~voice:"person"))
+
+let qf_id p = enc (Keys.public p.p_identity)
+
+(* Pia wrote A1 (person, 10h ago) and A2 (agent, 20h); Quinn wrote B1 (person, 30h) and B2 (agent,
+   40h). Quinn answered A1 and Pia answered B1. *)
+let qf_fixture () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let add p voice title hours =
+    peer_item n p ~created_at:(hours_ago hours) (qf_with_voice voice title)
+  in
+  let a1 = add pia "person" "F-A1" 10. in
+  ignore (add pia "agent" "F-A2" 20.);
+  let b1 = add quinn "person" "F-B1" 30. in
+  ignore (add quinn "agent" "F-B2" 40.);
+  qf_answer n quinn a1;
+  qf_answer n pia b1;
+  (n, call, pia, quinn)
+
+let questions_filter_alone () =
+  let _, call, pia, quinn = qf_fixture () in
+  let check name want q = Alcotest.(check (list string)) name want (qf call q) in
+  check "no filter" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ] "";
+  check "asker" [ "F-A1"; "F-A2" ] ("asker=" ^ qf_id pia);
+  check "voice person" [ "F-A1"; "F-B1" ] "voice=person";
+  check "voice agent" [ "F-A2"; "F-B2" ] "voice=agent";
+  check "answerer" [ "F-A1" ] ("answerer=" ^ qf_id quinn);
+  check "since" [ "F-A1"; "F-A2" ] ("since=" ^ enc (hours_ago 25.));
+  check "until" [ "F-B1"; "F-B2" ] ("until=" ^ enc (hours_ago 25.))
+
+let questions_filters_combined () =
+  let _, call, pia, quinn = qf_fixture () in
+  let check name want q = Alcotest.(check (list string)) name want (qf call q) in
+  let p = "asker=" ^ qf_id pia and q = "asker=" ^ qf_id quinn in
+  check "asker and voice" [ "F-A1" ] (p ^ "&voice=person");
+  check "asker and answerer" [ "F-A1" ] (p ^ "&answerer=" ^ qf_id quinn);
+  check "asker and answerer, no match" []
+    (q ^ "&answerer=" ^ qf_id quinn);
+  check "voice and range" [ "F-B1" ]
+    ("voice=person&until=" ^ enc (hours_ago 25.));
+  check "triple" [ "F-A1" ]
+    (p ^ "&voice=person&answerer=" ^ qf_id quinn);
+  check "triple of asker, voice and until" [ "F-B2" ]
+    (q ^ "&voice=agent&until=" ^ enc (hours_ago 35.));
+  check "range both ends" [ "F-A2"; "F-B1" ]
+    ("since=" ^ enc (hours_ago 35.) ^ "&until=" ^ enc (hours_ago 15.));
+  check "repeated askers are OR" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ]
+    (p ^ "&" ^ q);
+  check "repeated voices are OR" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ]
+    "voice=person&voice=agent";
+  check "repeated answerers are OR" [ "F-A1"; "F-B1" ]
+    ("answerer=" ^ qf_id quinn ^ "&answerer=" ^ qf_id pia);
+  check "OR inside, AND between" [ "F-A1"; "F-B1" ]
+    (p ^ "&" ^ q ^ "&voice=person")
+
+let questions_asker_includes_agent () =
+  let n, call, _, _ = qf_fixture () in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  List.iter
+    (fun (voice, title) ->
+      ignore
+        (ok
+           (Node.write n ~kind:"item"
+              (Item.item_body ~to_:Circle ~keys:[]
+                 (qf_with_voice voice title)))))
+    [ ("person", "F-MP"); ("agent", "F-MA") ];
+  let titles q = List.sort compare (qf call q) in
+  Alcotest.(check (list string))
+    "the member's and their agent's" [ "F-MA"; "F-MP" ]
+    (titles ("asker=" ^ enc me));
+  Alcotest.(check (list string))
+    "voice=person removes the agent's" [ "F-MP" ]
+    (titles ("asker=" ^ enc me ^ "&voice=person"))
+
+let questions_answerer_counted_only () =
+  let n, call, _, quinn = qf_fixture () in
+  let h =
+    peer_item n quinn ~created_at:(hours_ago 5.) (question "F-C1")
+  in
+  let ravi = join_peer n "Ravi Shah" in
+  qf_answer n ravi h;
+  let who = "answerer=" ^ qf_id ravi in
+  Alcotest.(check (list string)) "it counts" [ "F-C1" ] (qf call who);
+  let mine =
+    List.find
+      (fun a -> s "identity" (member "author" a) = Keys.public ravi.p_identity)
+      (item_answers call h)
+  in
+  Store.Items.decide_answer n.log (s "hash" mine) false;
+  Alcotest.(check (list string))
+    "a decided counts = 0 matches nothing" [] (qf call who)
+
+let questions_answerer_late_and_non_z () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let ravi = join_peer n "Ravi Shah" in
+  let late = peer_item n pia ~created_at:(hours_ago 250.) (question "F-L") in
+  qf_answer n quinn ~at:(hours_ago 50.) late;
+  let non_z = peer_item n pia ~created_at:(hours_ago 250.) (question "F-Z") in
+  let in_week = Time_fmt.of_unix (Unix.gettimeofday () -. (106. *. 3600.)) in
+  qf_answer n ravi ~at:(String.sub in_week 0 19 ^ "+00:00") non_z;
+  Alcotest.(check (list string))
+    "a late answer matches" [ "F-L" ]
+    (qf call ("answerer=" ^ qf_id quinn));
+  Alcotest.(check (list string))
+    "an answer not in the Z form matches" [ "F-Z" ]
+    (qf call ("answerer=" ^ qf_id ravi));
+  List.iter
+    (fun t ->
+      Alcotest.(check bool)
+        (t ^ " counts the answer") true
+        (member "answer_count"
+           (List.find (fun j -> s "title" j = t) (questions_all call))
+        = `Int 1))
+    [ "F-L"; "F-Z" ]
+
+let questions_null_voice_is_agent () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  let at = Time_fmt.now () in
+  Store.Items.add n.log ~id:"q-null-voice" ~hash:"sha256:q-null-voice"
+    ~author:me ~item:(question "F-N") ~to_:Circle ~created_at:at ~sent_at:at ();
+  Log.exec n.log "UPDATE ui_items SET voice = NULL WHERE id = ?"
+    [ Log.s "q-null-voice" ];
+  Alcotest.(check (list string))
+    "voice=agent matches it" [ "F-N" ] (qf call "voice=agent");
+  Alcotest.(check (list string)) "voice=person does not" [] (qf call "voice=person")
+
+let questions_day_boundary () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  (* 23:30 and 00:30 the next day at UTC-05:00, as the node stores them in Z. *)
+  ignore
+    (peer_item n pia ~created_at:"2025-03-11T04:30:00.000Z" (question "F-late"));
+  ignore
+    (peer_item n pia ~created_at:"2025-03-11T05:30:00.000Z" (question "F-early"));
+  let range a b = "since=" ^ enc a ^ "&until=" ^ enc b in
+  Alcotest.(check (list string))
+    "the first day at -05:00 holds the first" [ "F-late" ]
+    (qf call (range "2025-03-10T00:00:00-05:00" "2025-03-11T00:00:00-05:00"));
+  Alcotest.(check (list string))
+    "the next day at -05:00 holds the second" [ "F-early" ]
+    (qf call (range "2025-03-11T00:00:00-05:00" "2025-03-12T00:00:00-05:00"));
+  Alcotest.(check (list string))
+    "the same bounds read as UTC hold neither" []
+    (qf call (range "2025-03-10T00:00:00Z" "2025-03-11T00:00:00Z"));
+  Alcotest.(check (list string))
+    "until is exclusive" [ "F-late" ]
+    (qf call (range "2025-03-11T04:30:00Z" "2025-03-11T05:30:00Z"))
+
+let questions_revoked_asker_accepted () =
+  let n, call, pia, _ = qf_fixture () in
+  let key = Hashtbl.find (Node.fold n).keys (Keys.public pia.p_identity) in
+  key.revoked_by <- Some "revoked in the test";
+  Alcotest.(check (list string))
+    "a revoked identity the fold knows" [ "F-A1"; "F-A2" ]
+    (qf call ("asker=" ^ qf_id pia));
+  Alcotest.(check (list string))
+    "and as an answerer" [ "F-B1" ]
+    (qf call ("answerer=" ^ qf_id pia))
+
+let questions_filter_422 () =
+  let _, call, pia, _ = qf_fixture () in
+  let field q =
+    let st, j = call ("questions?" ^ q) in
+    (st, match list j with e :: _ -> s "field" e | [] -> "")
+  in
+  List.iter
+    (fun (q, want) -> Alcotest.(check (pair int string)) q (422, want) (field q))
+    [
+      ("asker=ed25519:nobody", "asker");
+      ("asker=" ^ qf_id pia ^ "&asker=ed25519:nobody", "asker");
+      ("answerer=ed25519:nobody", "answerer");
+      ("voice=robot", "voice");
+      ("voice=node", "voice");
+      ("voice=person&voice=robot", "voice");
+      ("since=2025-03-10T00:00:00", "since");
+      ("since=2025-03-10", "since");
+      ("since=yesterday", "since");
+      ("until=2025-03-10T00:00:00", "until");
+      ("until=not-a-time", "until");
+      ("since=2025-03-11T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
+      ("since=2025-03-10T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
+      ( "since=" ^ enc "2025-03-10T05:00:00+05:00" ^ "&until="
+        ^ enc "2025-03-10T00:00:00Z",
+        "since" );
+    ];
+  List.iter
+    (fun q ->
+      Alcotest.(check int) q 200 (fst (call ("questions?" ^ q))))
+    [
+      "since=" ^ enc "2025-03-10T00:00:00+05:30";
+      "until=" ^ enc "2025-03-10T00:00:00.5-05:00";
+      "since=" ^ enc "2025-03-10T00:00:00Z" ^ "&until="
+      ^ enc "2025-03-10T00:00:01Z";
+      "asker=" ^ qf_id pia ^ "&asker=";
+    ]
+
+let questions_paging_filtered () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let same = hours_ago 20. in
+  List.iter
+    (fun (p, voice, t, at) ->
+      ignore (peer_item n p ~created_at:at (qf_with_voice voice t)))
+    [
+      (pia, "person", "F-P1", hours_ago 10.);
+      (pia, "agent", "F-P2", hours_ago 12.);
+      (pia, "person", "F-P3", same);
+      (pia, "person", "F-P4", same);
+      (quinn, "person", "F-P5", hours_ago 25.);
+      (pia, "person", "F-P6", hours_ago 30.);
+      (pia, "person", "F-P7", hours_ago 80.);
+    ];
+  let filter =
+    "asker=" ^ qf_id pia ^ "&asker=" ^ qf_id quinn ^ "&voice=person&since="
+    ^ enc (hours_ago 50.)
+  in
+  let want = qf call filter in
+  Alcotest.(check int) "five match" 5 (List.length want);
+  let rec walk acc cursor =
+    let path =
+      "questions?limit=2&" ^ filter
+      ^ match cursor with Some id -> "&cursor=" ^ enc id | None -> ""
+    in
+    let st, r = call path in
+    Alcotest.(check int) "a page" 200 st;
+    match list r with
+    | [] -> List.concat (List.rev acc)
+    | rows ->
+        walk
+          (List.map (s "title") rows :: acc)
+          (Some (s "id" (List.nth rows (List.length rows - 1))))
+  in
+  Alcotest.(check (list string))
+    "paging repeats none and skips none" want (walk [] None)
+
 (* DIG-238: the note queries a pass or a search runs read through an index, never a scan of every
    note or an index SQLite builds for one query. *)
 let notes_query_plans () =
@@ -17267,6 +17534,25 @@ let () =
           Alcotest.test_case "questions reach property" `Quick
             questions_reach_property;
           Alcotest.test_case "questions query plan" `Quick questions_query_plan;
+          Alcotest.test_case "questions filter alone" `Quick
+            questions_filter_alone;
+          Alcotest.test_case "questions filters combined" `Quick
+            questions_filters_combined;
+          Alcotest.test_case "questions asker includes agent" `Quick
+            questions_asker_includes_agent;
+          Alcotest.test_case "questions answerer counted only" `Quick
+            questions_answerer_counted_only;
+          Alcotest.test_case "questions answerer late and non-Z" `Quick
+            questions_answerer_late_and_non_z;
+          Alcotest.test_case "questions null voice is agent" `Quick
+            questions_null_voice_is_agent;
+          Alcotest.test_case "questions day boundary" `Quick
+            questions_day_boundary;
+          Alcotest.test_case "questions revoked asker accepted" `Quick
+            questions_revoked_asker_accepted;
+          Alcotest.test_case "questions filter 422" `Quick questions_filter_422;
+          Alcotest.test_case "questions paging filtered" `Quick
+            questions_paging_filtered;
           Alcotest.test_case "the Inbox: a prompt suggestion" `Quick
             inbox_suggestion;
           Alcotest.test_case "the Inbox: no reply to self" `Quick
