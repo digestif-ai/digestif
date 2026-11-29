@@ -15,6 +15,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { RecentQuestion } from "./earlier.ts";
 import { askHarness, buildSystemPrompt, PROMPTS_DIR, type HarnessOptions, type WriteResult } from "./writer.ts";
 
 export const CLOSER_PROMPT_FILE = join(PROMPTS_DIR, "question-closer.md");
@@ -33,6 +34,8 @@ export interface OpenQuestion {
 /** The node's half: the questions to read, and the agent's close. */
 export interface QuestionsAccess {
   list(): Promise<OpenQuestion[]>;
+  /** DIG-791: every question of the last `days` days with its state and replies; read-only. Absent: no earlier questions are read. */
+  recent?(days: number): Promise<RecentQuestion[]>;
   close(id: string, answer: string): Promise<void>;
 }
 

@@ -1,10 +1,11 @@
 // A "Could not file" notice's retry (DIG-824): failed ideas are kept, a retry files exactly them,
 // and no idea is filed twice, whether the retry is pressed twice or races a read pass.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import { fileAll, lockTiming, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
 
 let dir = "";
@@ -162,6 +163,40 @@ test("a lock whose owner is another live run, touched lately, is not taken", asy
   rmSync(lock, { recursive: true });
   await waiting;
   assert.equal(got, true);
+});
+
+test("a waiter whose new lock directory turns out to hold a live owner file never overwrites it, and waits", async () => {
+  // The race: after this waiter's mkdirSync, a takeover renames a live holder's lock over the empty directory.
+  // mkdirSync is wrapped so that, once, the real directory is made and then given a live owner, as the rename leaves it.
+  const lock = join(dir, "filing.lock");
+  const live = `${process.ppid} tok-H`;
+  const realMkdir = fs.mkdirSync;
+  let raced = false;
+  mock.method(fs, "mkdirSync", ((...args: Parameters<typeof fs.mkdirSync>) => {
+    const made = (realMkdir as (...a: unknown[]) => unknown)(...args);
+    if (!raced && args[0] === lock) {
+      raced = true;
+      writeFileSync(join(lock, "owner"), live);
+    }
+    return made;
+  }) as typeof fs.mkdirSync);
+  syncBuiltinESMExports();
+  try {
+    let got = false;
+    const waiting = withFilingLock(dir, async () => {
+      got = true;
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(raced, true, "the race was staged");
+    assert.equal(readFileSync(join(lock, "owner"), "utf8"), live, "the live holder's owner file is not overwritten");
+    assert.equal(got, false, "the waiter does not run while that owner is live");
+    rmSync(lock, { recursive: true });
+    await waiting;
+    assert.equal(got, true, "it takes the lock once that one is gone");
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("a retry's line for an idea with no kept entry waits for a read pass filing it and says where it went", async () => {

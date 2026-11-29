@@ -755,6 +755,23 @@
         }
       ]
     },
+    "item_retry_status": {
+      "description": "Where the retries of a Could not file notice stand.",
+      "values": [
+        {
+          "name": "asked",
+          "description": "A press of Try again waits for the read pass to write its reply."
+        },
+        {
+          "name": "answered",
+          "description": "The newest press has its reply, and none waits."
+        },
+        {
+          "name": "failed",
+          "description": "The newest press did not get one (the read pass wrote none, or did not in time), and none waits; its reply says why."
+        }
+      ]
+    },
     "inbox_answer_outcome": {
       "values": [
         {
@@ -3223,6 +3240,12 @@
           "type": "item_agent_ask",
           "required": false,
           "description": "Once the member asked their agent about a node's own notice: where that stands. Kept on this machine alone."
+        },
+        {
+          "name": "retry",
+          "type": "item_retry",
+          "required": false,
+          "description": "Once the member pressed Try again on a node's own Could not file notice (POST /items/:id/retry-filing): where the retries stand and each one's reply. Kept on this machine alone (DIG-825)."
         }
       ]
     },
@@ -3263,6 +3286,45 @@
           "type": "string",
           "required": false,
           "description": "The agent's answer, or Your agent did not answer (and why)."
+        }
+      ]
+    },
+    "item_retry": {
+      "description": "The presses of Try again on a node's own Could not file notice (DIG-825). A read pass files the notice's failed ideas again and writes one reply for each press: kept on this machine, never signed or sent, never one of the item's answers, never a second Inbox row or a digest entry.",
+      "fields": [
+        {
+          "name": "status",
+          "type": "item_retry_status",
+          "description": "asked while any press waits for its reply; an ask left asked past the read run's deadline reads as failed."
+        },
+        {
+          "name": "at",
+          "type": "date-time-iso8601",
+          "description": "When the newest press last changed."
+        },
+        {
+          "name": "replies",
+          "type": "[item_retry_reply]",
+          "description": "One reply for each press that has ended, oldest first."
+        }
+      ]
+    },
+    "item_retry_reply": {
+      "description": "The reply to one press of Try again: a line for each idea (Filed, Already filed or Could not file, with its link or reason), or why the press got none.",
+      "fields": [
+        {
+          "name": "text",
+          "type": "string"
+        },
+        {
+          "name": "created_at",
+          "type": "date-time-iso8601",
+          "description": "When the press ended."
+        },
+        {
+          "name": "status",
+          "type": "item_retry_status",
+          "description": "answered or failed."
         }
       ]
     },
@@ -5624,6 +5686,24 @@
             "422": {
               "type": "[node_error]",
               "description": "no_agent when no agent is connected on Setup, not_askable when the item is not a node's own notice with a page, asking when an ask is already running."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/:id/retry-filing",
+          "description": "Try again on a node's own Could not file notice about a note (DIG-825). It answers 202 at once with the item, whose retry says asked; the next read pass files the notice's failed ideas again and keeps one unsigned reply for the press in retry.replies. A press while another waits adds its own reply.",
+          "responses": {
+            "202": {
+              "type": "item"
+            },
+            "404": {
+              "type": "[node_error]",
+              "description": "Not found."
+            },
+            "422": {
+              "type": "[node_error]",
+              "description": "not_retryable when the item is not a node's own Could not file notice about a note, no_reader when no read behavior is set."
             }
           }
         },
