@@ -53,5 +53,6 @@ ui/vite.config.ts
 # How the bundle is built and checked.
 ci/relay-bundle.sh
 ci/relay-migrations.sh
+ci/release-state.sh
 ci/relay-release-paths
 .github/workflows/relay-release.yml

@@ -142,7 +142,8 @@ let current_signers ~channel =
 (* The run's timing log (Timing), under the tool's state directory. *)
 let sign_next_timer () =
   let path = Sign_next.timing_path () in
-  (try Sign_next.mkdir_p (Filename.dirname path) with Sys_error _ -> ());
+  (try Fs.mkdir_p ~perm:0o755 (Filename.dirname path)
+   with Unix.Unix_error _ -> ());
   Timing.create ~path ()
 
 let sign_next ~timer ~relay ~auto =
@@ -1422,13 +1423,8 @@ let signer_run ~api ~once =
       1
 
 let copy_file ~src ~dst =
-  let bytes = In_channel.with_open_bin src In_channel.input_all in
-  let tmp = dst ^ ".partial" in
-  (try Sys.remove tmp with Sys_error _ -> ());
-  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
-    0o755 tmp (fun oc -> Out_channel.output_string oc bytes);
-  Unix.chmod tmp 0o555;
-  Unix.rename tmp dst
+  Fs.write_atomic ~perm:0o555 dst
+    (In_channel.with_open_bin src In_channel.input_all)
 
 let launchctl args =
   match Proc.run ~timeout:60. (Array.of_list ("launchctl" :: args)) with
@@ -1464,7 +1460,7 @@ let signer_install () =
            your node holds, ~/.local/bin/digestif-update signer install"
     in
     let pinned = Signing_job.pinned_path ~version in
-    Sign_next.mkdir_p (Signing_job.signer_dir ());
+    Fs.mkdir_p ~perm:0o755 (Signing_job.signer_dir ());
     if not (Sys.file_exists pinned) then copy_file ~src:self ~dst:pinned;
     let signers = signers_now () in
     let* key =
@@ -1510,7 +1506,7 @@ let signer_install () =
     in
     let path = Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin" in
     let plist = Signing_job.plist_path () in
-    Sign_next.mkdir_p (Filename.dirname plist);
+    Fs.mkdir_p ~perm:0o755 (Filename.dirname plist);
     Out_channel.with_open_bin plist (fun oc ->
         Out_channel.output_string oc
           (Signing_job.plist ~pinned ~path ~log:(Signing_job.log_path ())));
@@ -1524,7 +1520,7 @@ let signer_install () =
         if
           String.starts_with ~prefix:"digestif-update-" n
           && p <> pinned
-          && not (Filename.check_suffix n ".partial")
+          && not (Filename.check_suffix n ".tmp")
         then try Sys.remove p with Sys_error _ -> ())
       (Sys.readdir (Signing_job.signer_dir ()));
     Printf.printf "The signing job runs %s signer run as %s; its log is %s.\n"

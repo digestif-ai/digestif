@@ -138,7 +138,7 @@ let check_runtime ~node_major ~source root =
    consistent while the running node writes, and no secrets, since the keystore is scoped to the
    data directory's path. *)
 let copy_data ~dir ~into =
-  Node.mkdir_p into;
+  Fs.mkdir_p into;
   let store = Filename.concat dir "log.sqlite3" in
   if Sys.file_exists store then begin
     let log = Log.open_ store in
@@ -233,7 +233,7 @@ let from_archive ?node_major ~dir ~version bytes =
     let archive = staging ^ ".tar.gz" in
     let* () =
       io (fun () ->
-          Node.mkdir_p (Layout.releases_dir dir);
+          Fs.mkdir_p (Layout.releases_dir dir);
           remove_tree staging;
           Unix.mkdir staging 0o755;
           Out_channel.with_open_bin archive (fun oc ->
@@ -342,7 +342,7 @@ let local ?node_major ~dir ~version ~binary ~behaviors () =
     let result =
       let* () =
         io (fun () ->
-            Node.mkdir_p (Layout.releases_dir dir);
+            Fs.mkdir_p (Layout.releases_dir dir);
             remove_tree staging;
             Unix.mkdir staging 0o755;
             Unix.mkdir (Filename.concat staging "bin") 0o755;
@@ -352,7 +352,7 @@ let local ?node_major ~dir ~version ~binary ~behaviors () =
             List.iter
               (fun (rel, path) ->
                 let dst = Filename.concat target rel in
-                Node.mkdir_p (Filename.dirname dst);
+                Fs.mkdir_p (Filename.dirname dst);
                 copy_tree path dst)
               files;
             Option.iter

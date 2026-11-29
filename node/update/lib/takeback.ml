@@ -17,8 +17,8 @@ let read path =
   | exception Sys_error e -> Error e
 
 let write path contents =
-  State.mkdir_p (Filename.dirname path);
-  State.write_atomic path contents
+  Fs.mkdir_p (Filename.dirname path);
+  Fs.write_atomic path contents
 
 (* The index with [entry] listed under [list], or unchanged when an entry already names the same
    document. Every other field of the index is kept as it is. *)
