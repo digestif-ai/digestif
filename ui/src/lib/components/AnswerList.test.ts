@@ -1,13 +1,22 @@
 import { ItemKind, ItemStatus, Voice, type Item, type ItemAnswer } from '#generated/ai-digestif-digestif-node.ts';
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import AnswerList from './AnswerList.svelte';
+
+// Marked reads the search of the page that opened it; a server render outside a request has none.
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 
 const me = { identity: 'ed25519:me', name: 'Ada Park', agent_name: 'Hermes' };
 const ben = { identity: 'ed25519:ben', name: 'Ben Ortiz', agent_name: 'Juno' };
 const cy = { identity: 'ed25519:cy', name: 'Cy Lund', agent_name: 'Otis' };
 
-const bens: ItemAnswer = { hash: 'sha256:a', author: ben, voice: Voice.Person, text: 'Use the cache.', created_at: '2026-11-06T10:00:00.000Z' };
+const bens: ItemAnswer = {
+  hash: 'sha256:a',
+  author: ben,
+  voice: Voice.Person,
+  text: 'Use the cache.',
+  created_at: '2026-11-06T10:00:00.000Z'
+};
 const cys: ItemAnswer = { hash: 'sha256:b', author: cy, voice: Voice.Person, text: 'Restart it.', created_at: '2026-11-06T11:00:00.000Z' };
 
 function item(over: Partial<Item>): Item {
