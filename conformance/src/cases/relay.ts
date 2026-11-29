@@ -696,6 +696,37 @@ export const relayCases: Case<World>[] = [
     },
   },
   {
+    id: "relay.signer-set.malformed-adopts-nothing",
+    covers: LINES.signerSetMalformed,
+    title:
+      "A promotion every key signed seats nobody when its signature list holds a malformed entry or its document names an entry without a name: the admin it names revokes nobody",
+    async run(world) {
+      const url = world.relay(0);
+      const [first, second, third, member] = await world.members(
+        ["malformed first admin", "malformed second admin", "malformed unseated admin", "malformed member"],
+        [url],
+      );
+      const [firstKey, secondKey] = await world.bindAdmins([first!, second!], [url]);
+      const thirdKey = Signer.random();
+      const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
+      try {
+        for (const body of world.malformedAdminSets([...sitting, [third!, thirdKey]], [firstKey!, secondKey!, thirdKey])) {
+          accepted(await world.client(url, third!.device).append(third!.device.next("signer_set", body, await world.epoch(url))), "a malformed promotion, which a relay stores");
+        }
+        refused(
+          await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device])),
+          NOT_ADMITTED,
+          "not_admitted",
+          "the revoke of a member by the admin only a malformed promotion names",
+        );
+        check(!isRevoked(await circleOf(world, url), member!.identity.key), "the member is not revoked");
+      } finally {
+        // Leave the set the release signers, bound, whatever the relay folded, for every later case.
+        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, [firstKey!, secondKey!, thirdKey], new Date(Date.now() + 1)));
+      }
+    },
+  },
+  {
     id: "relay.prompt.served-to-newcomer",
     covers: LINES.prompt,
     title: "A prompt from an admitted device is accepted, served in full to a newcomer, and refused as malformed without a suggestion and a text",
