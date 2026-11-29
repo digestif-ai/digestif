@@ -579,7 +579,8 @@ const topHoldsRecords = (dir: string, j: Judging): Promise<boolean> =>
 async function decodeProjectDir(root: string, name: string, j: Judging): Promise<Decoded> {
   // Decoding against the real file system never lists the system temp folder either, whatever temp
   // roots the caller chose: it can hold millions of entries (DIG-413).
-  const noGo = root === "/" ? [...j.tempRoots, ...j.systemRoots] : j.tempRoots;
+  // A root other than "/" is the caller's (tests), and lists the system temp roots only when the caller named them.
+  const noGo = root === "/" || j.systemPinned ? [...j.tempRoots, ...j.systemRoots] : j.tempRoots;
   let excused: JudgingCapped | undefined;
   const go = async (dir: string, rest: string): Promise<string[]> => {
     checkBudget(j);
@@ -619,7 +620,11 @@ async function decodeProjectDir(root: string, name: string, j: Judging): Promise
     if (capped !== undefined) excused = worse(excused, capped);
     return found;
   };
-  const paths = name.length > 1 && name.startsWith("-") ? await go(root, name.slice(1)) : [];
+  // A name is the whole path encoded, so under a root other than "/" it may begin with the root's own
+  // encoding, which the decode starts after; a name that does not is read from the root as it stands.
+  const own = root === "/" ? "-" : encodedPath(root) + "-";
+  const lead = name.startsWith(own) ? own : "-";
+  const paths = name.length > 1 && name.startsWith(lead) ? await go(root, name.slice(lead.length)) : [];
   return excused === undefined ? { paths } : { paths, capped: excused };
 }
 
@@ -772,6 +777,10 @@ interface Judging {
   home: string;
   /** The system temp roots decoding against the real root never lists, whatever `tempRoots` the caller chose. */
   systemRoots: string[];
+  /** Whether the caller named the system temp roots, so a decode root other than "/" never lists them either. */
+  systemPinned: boolean;
+  /** Where a project's name is decoded from, and the top of the walk up from its path; the real root "/" except in tests. */
+  root: string;
   /** The project directory being judged, named by a reading that overruns. */
   project: string;
   onListing: ((dir: string) => void) | undefined;
@@ -819,7 +828,10 @@ function booksOneLevelDown(dir: string, j: Judging): Promise<boolean> {
  * temp root or a folder above one (DIG-295).
  */
 async function financialPath(path: string, home: string, j: Judging): Promise<boolean> {
-  const boundary = home.length > 1 && path.startsWith(home + "/") ? home : "/";
+  const underHome = home.length > 1 && path.startsWith(home + "/");
+  const boundary = underHome ? home : "/";
+  // The walk up stops after the decode root, and never lists a folder above it; the real root is "/".
+  const stop = underHome || j.root === "/" ? boundary : dirname(j.root);
   // A project named for a temp root itself is judged as holding none, without listing the root.
   if (j.tempRoots.includes(path)) return false;
   const holds = (d: string): Promise<boolean> => (d === home ? homeHoldsRecords(d, j) : holdsFinancialRecords(d, j));
@@ -831,11 +843,11 @@ async function financialPath(path: string, home: string, j: Judging): Promise<bo
       if (await holds(d)) return true;
       break;
     }
-    if (dirname(d) === d) break;
+    if (dirname(d) === d || d === j.root) break;
   }
   if (path === home || underAny(path, j.tempRoots)) return false;
   const inRepo = (d: string) => repo !== undefined && (d === repo || d.startsWith(repo + "/"));
-  for (let up = dirname(path), d = path; up !== d && up !== boundary; d = up, up = dirname(up)) {
+  for (let up = dirname(path), d = path; up !== d && up !== stop; d = up, up = dirname(up)) {
     if (underAny(up, j.tempRoots)) break;
     // The enclosing walk lists each folder up to the cap but has no cap of its own on how many it visits.
     checkBudget(j);
@@ -1219,6 +1231,8 @@ async function sessionFilesAt(
     clock,
     home,
     systemRoots,
+    systemPinned: options.systemTempRoots !== undefined,
+    root,
     project: sub,
     onListing: options.onListing,
   });
@@ -1298,6 +1312,14 @@ export interface SessionsOptions {
   home?: string;
   /** The temp roots whose projects are skipped; defaults to systemTempRoots(). */
   tempRoots?: string[];
+  /**
+   * Where a project's name is decoded from, and the top of the walk up from its path; defaults to "/",
+   * which stays fail closed (the system temp folders are never listed). For tests, whose folders sit
+   * under a sandbox that hides the real root's children.
+   */
+  root?: string;
+  /** The system temp roots decoding never lists; defaults to systemTempRoots(). For tests, with `root`. */
+  systemTempRoots?: string[];
   /** Told once judging is over, of the projects it left unjudged and the folders why; told with none when it skipped nothing (ISS-81609). */
   onUnjudged?: (u: Unjudged) => void;
   /**
@@ -1381,6 +1403,7 @@ export async function sessionsSince(path: string | string[], since: number, unti
   };
   const judging: JudgingOptions = {
     ...(options.tempRoots === undefined ? {} : { tempRoots: options.tempRoots }),
+    ...(options.systemTempRoots === undefined ? {} : { systemTempRoots: options.systemTempRoots }),
     ...(options.folders === undefined ? {} : { folders: options.folders }),
     factoryRoots: factoryRoots(home),
     ...(options.maxJudgedEntries === undefined ? {} : { maxJudgedEntries: options.maxJudgedEntries }),
@@ -1410,7 +1433,7 @@ export async function sessionsSince(path: string | string[], since: number, unti
   // One reading across every path: a folder two paths' projects reach is listed and told of once.
   const listed = await inReading(async (reading) => {
     const found: { file: string; at: number }[] = [];
-    for (const p of typeof path === "string" ? [path] : path) found.push(...(await sessionFilesAt(p, "/", since, home, options.budget, judging, reading)));
+    for (const p of typeof path === "string" ? [path] : path) found.push(...(await sessionFilesAt(p, options.root ?? "/", since, home, options.budget, judging, reading)));
     return found;
   });
   const listing = [...new Map(listed.map((f) => [f.file, f])).values()].sort(newestFirst);

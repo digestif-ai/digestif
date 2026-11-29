@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { readRecord, type SourceProgress } from "../src/extract.ts";
 import { DEFAULT_MAX_TRANSCRIPT_BYTES, FINANCIAL_MARK, folderFilter, maxTranscriptBytes, readTranscript, JudgingTimedOut, ReadingOverran, sessionFiles, sessionsSince, skippedLine, unreadableReason, type Unjudged } from "../src/sessions.ts";
 import type { Source } from "../src/sources.ts";
-import { assistant, hiddenAbove, jsonl, user } from "./fixtures.ts";
+import { assistant, jsonl, user } from "./fixtures.ts";
 
 let home: string;
 before(() => {
@@ -411,7 +411,7 @@ test("a folder past the streaming ceiling cannot be decoded, is streamed once, a
   assert.equal(existsSync(join(dir, FINANCIAL_MARK)), false);
 });
 
-/** A folder for tests that decode against the real root, outside the system temp folder, which may be huge. */
+/** A folder for tests that decode under it, as the root the caller gives the reader, outside the system temp folder, which may be huge. */
 function realRoot(label: string): { base: string; done: () => void } {
   const base = mkdtempSync(join(import.meta.dirname, `.tmp-${label}-`));
   return { base, done: () => rmSync(base, { recursive: true, force: true }) };
@@ -426,7 +426,7 @@ function projectFor(home: string, project: string): { projects: string; dir: str
   return { projects, dir };
 }
 
-test("a temp folder that is the home directory or encloses it is no temp root for decoding: the project under it is judged (DIG-413)", { skip: hiddenAbove }, async () => {
+test("a temp folder that is the home directory or encloses it is no temp root for decoding: the project under it is judged (DIG-413)", async () => {
   const { base, done } = realRoot("guard");
   const old = process.env.TMPDIR;
   try {
@@ -436,7 +436,7 @@ test("a temp folder that is the home directory or encloses it is no temp root fo
     for (const tmp of [h, base]) {
       process.env.TMPDIR = tmp;
       rmSync(join(dir, FINANCIAL_MARK), { force: true });
-      const sessions = await sessionsSince(projects, 0, Infinity, { home: h, log: () => undefined });
+      const sessions = await sessionsSince(projects, 0, Infinity, { home: h, root: base, log: () => undefined });
       assert.equal(sessions.length, 0, `with TMPDIR ${tmp === h ? "the home" : "above it"} the ledger in the project's own folder is seen`);
       assert.equal(existsSync(join(dir, FINANCIAL_MARK)), true);
     }
@@ -447,7 +447,7 @@ test("a temp folder that is the home directory or encloses it is no temp root fo
   }
 });
 
-test("decoding against the real root never lists the system temp folder, whatever temp roots were chosen (DIG-413)", { skip: hiddenAbove }, async () => {
+test("decoding against the real root never lists the system temp folder, whatever temp roots were chosen (DIG-413)", async () => {
   const { base, done } = realRoot("sysprune");
   const old = process.env.TMPDIR;
   try {
@@ -458,12 +458,13 @@ test("decoding against the real root never lists the system temp folder, whateve
     const { projects, dir } = projectFor(h, join(t, "proj"));
     process.env.TMPDIR = t;
     // The caller's own roots are none, yet the project under the system temp folder is not decoded, so not judged and read.
-    const sessions = await sessionsSince(projects, 0, Infinity, { home: h, tempRoots: [], log: () => undefined });
+    const sessions = await sessionsSince(projects, 0, Infinity, { home: h, root: base, systemTempRoots: [t], tempRoots: [], log: () => undefined });
     assert.equal(sessions.length, 1);
     assert.equal(existsSync(join(dir, FINANCIAL_MARK)), false);
     // Away from the system temp folder the same layout decodes and its ledger is seen.
     process.env.TMPDIR = join(base, "elsewhere");
-    assert.equal((await sessionsSince(projects, 0, Infinity, { home: h, tempRoots: [], log: () => undefined })).length, 0);
+    const away = { home: h, root: base, systemTempRoots: [join(base, "elsewhere")], tempRoots: [], log: () => undefined };
+    assert.equal((await sessionsSince(projects, 0, Infinity, away)).length, 0);
     assert.equal(existsSync(join(dir, FINANCIAL_MARK)), true);
   } finally {
     if (old === undefined) delete process.env.TMPDIR;
@@ -910,7 +911,7 @@ test("a folder that refuses to open is told as no access, any other failure as c
   assert.equal(unreadableReason(new JudgingTimedOut("/x", 1).why), "too_long");
 });
 
-test("a project under a folder the member cannot open: the folder reaches the node's notice and never the record (ISS-81609)", { skip: asRoot || hiddenAbove }, async () => {
+test("a project under a folder the member cannot open: the folder reaches the node's notice and never the record (ISS-81609)", { skip: asRoot }, async () => {
   const { base, done } = realRoot("no-access");
   try {
     const h = join(base, "h");
@@ -918,14 +919,14 @@ test("a project under a folder the member cannot open: the folder reaches the no
     mkdirSync(app, { recursive: true });
     const { projects } = projectFor(h, app);
     const source = { id: "claude-code", kind: "claude_code" as const, label: "Claude Code sessions", paths: [projects], yields: [], selected: true };
-    const r = await locked(join(h, "Documents"), () => readRecord([source], { firstNote: true, now: () => NOW, home: h, tempRoots: [], log: () => undefined }));
+    const r = await locked(join(h, "Documents"), () => readRecord([source], { firstNote: true, now: () => NOW, home: h, root: base, tempRoots: [], log: () => undefined }));
     assert.deepEqual(r.unjudged, { projects: 1, folders: [{ folder: join(h, "Documents"), reason: "no_access" }] });
     // What the note is written from, and every failure line, carry none of it.
     const published = JSON.stringify({ lines: r.lines, items: r.items, failures: r.failures, ends: r.ends });
     assert.ok(!published.includes("Documents"), published);
     assert.ok(!published.includes("ledger-app"), published);
     assert.ok(!published.includes("skipped"), published);
-    const again = await readRecord([source], { firstNote: true, now: () => NOW, home: h, tempRoots: [], log: () => undefined });
+    const again = await readRecord([source], { firstNote: true, now: () => NOW, home: h, root: base, tempRoots: [], log: () => undefined });
     assert.deepEqual(again.unjudged, { projects: 0, folders: [] }, "opened again: a reading that judged everything says so, which clears the notice");
     assert.equal(again.lines.length, 1, "and the project is read");
   } finally {

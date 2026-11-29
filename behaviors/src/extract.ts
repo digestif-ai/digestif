@@ -52,6 +52,8 @@ export interface ReadOptions {
   maxSourceBytes?: number;
   /** The temp roots whose sessions are skipped unread; defaults to the system's. */
   tempRoots?: string[];
+  /** Where a project's name is decoded from; defaults to "/". For tests. */
+  root?: string;
   /** How a command source that failed is tried again; absent: it is run once. */
   commandRetries?: CommandRetries;
 }
@@ -190,6 +192,7 @@ interface SourceReading {
   budget?: Budget;
   home?: string;
   tempRoots?: string[];
+  root?: string;
   maxTotalBytes?: number;
   onPartial?: (why: "time" | "bytes", left: LeftOut) => void;
   onProgress?: (p: { file: string; bytes: number; elapsedMs: number }) => void;
@@ -253,6 +256,7 @@ export async function readRecord(sources: Source[], options: ReadOptions): Promi
       ...(options.maxTranscriptBytes === undefined ? {} : { maxBytes: options.maxTranscriptBytes }),
       home,
       ...(options.tempRoots === undefined ? {} : { tempRoots: options.tempRoots }),
+      ...(options.root === undefined ? {} : { root: options.root }),
       ...(options.maxSourceBytes === undefined ? {} : { maxTotalBytes: options.maxSourceBytes }),
     };
   };
