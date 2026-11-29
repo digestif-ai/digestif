@@ -1838,7 +1838,7 @@ let admin_revokes_member () =
     in
     Envelope.create ~key:host_device ~seq:52 ~created_at:(at 1) ~epoch:1
       ~kind:"release_revocation"
-      (release_body ~domain:Fold.revocation_domain doc [ a ])
+      (release_body ~domain:Signed_document.revocation_domain doc [ a ])
   in
   Alcotest.(check bool)
     "a revoked key in the set halts admin revokes" false
