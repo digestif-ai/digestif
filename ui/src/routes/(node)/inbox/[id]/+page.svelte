@@ -37,7 +37,7 @@
     itemStatus,
     itemTo,
     noticeActions
-  }from '#lib/items.ts';
+  } from '#lib/items.ts';
   import { reviewPage } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
   import type { PageData } from './$types';

@@ -78,8 +78,9 @@ describe('AnswerList read-only', () => {
 describe('AnswerList naming mode', () => {
   it('shows Cancel, and "This unblocked it" on each answer but the one it is closed on', () => {
     const out = html({ item: item({ answers: [bens, cys] }), unblocked: bens, naming: true, name: () => {}, onCancel: () => {} });
-    expect(out).toContain('Cancel');
-    expect(out.match(/This unblocked it/g)).toHaveLength(1);
+    // Server rendering puts comment markers between a button and its text.
+    expect(out).toMatch(/<button[^>]*>(\s|<!--.*?-->)*Cancel/);
+    expect(out.match(/<button[^>]*>(\s|<!--.*?-->)*This unblocked it/g)).toHaveLength(1);
   });
 
   it('shows neither outside naming mode', () => {
