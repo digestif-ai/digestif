@@ -8976,12 +8976,12 @@ let adoption_record_not_in_inbox () =
   Alcotest.(check int)
     "the New count counts the plain notice alone" 1
     (Store.Items.inbox_count log ~now ~me ());
-  match Store.Items.find log ~now "rec-in" with
+  (match Store.Items.find log ~now "rec-in" with
   | Some r ->
       Alcotest.(check (option string))
         "a record is read by its id, with its credit" (Some "sha256:credit")
         r.item.credit
-  | None -> Alcotest.fail "the record is not found by id"
+  | None -> Alcotest.fail "the record is not found by id")
 
 let adoption_record_not_archived () =
   let log = fresh_log () in
@@ -9003,11 +9003,11 @@ let adoption_record_not_archived () =
   Alcotest.(check (list string))
     "an opened old record is not archived; an old notice is" [ "old-notice" ]
     (archived ());
-  match Store.Items.find log ~now "rec" with
+  (match Store.Items.find log ~now "rec" with
   | Some r ->
-      Alcotest.(check (option string))
-        "and it has no archived_at" None r.archived_at
-  | None -> Alcotest.fail "missing"
+      Alcotest.(check (option string)) "and it has no archived_at" None
+        r.archived_at
+  | None -> Alcotest.fail "missing")
 
 let adoption_record_not_in_thread () =
   let log = fresh_log () in
@@ -9017,8 +9017,7 @@ let adoption_record_not_in_thread () =
   Store.Items.add log ~id:"rec" ~hash:"sha256:rec" ~author:roman
     ~item:(adoption "Record") ~to_:Circle ~created_at:at ~sent_at:at ();
   Store.Items.add log ~id:"credit-notice" ~hash:"sha256:cn" ~author:roman
-    ~item:
-      { (question "Credit") with kind = "notice"; about = Some "sha256:idea" }
+    ~item:{ (question "Credit") with kind = "notice"; about = Some "sha256:idea" }
     ~to_:Circle ~created_at:at ~sent_at:at ();
   Store.Items.archive log "rec" ~at;
   let ids rows = List.map (fun (r : Store.Items.row) -> r.id) rows in
@@ -9310,8 +9309,7 @@ let note_reply_is_a_candidate_answer () =
       Alcotest.(check (list string))
         "the note's reply listed" [ reply ]
         (List.map (s "hash") (list (member "note_replies" q)));
-      Alcotest.(check int)
-        "never an answer" 0
+      Alcotest.(check int) "never an answer" 0
         (List.length (list (member "answers" q))))
     recent;
   Alcotest.(check int)
@@ -9321,7 +9319,8 @@ let note_reply_is_a_candidate_answer () =
   let qid = (List.hd qs).id in
   Alcotest.(check bool)
     "a close naming the note itself is refused" true
-    (Result.is_error (Api.Questions.close (Api.ctx_of n) qid ~answer:note_hash));
+    (Result.is_error
+       (Api.Questions.close (Api.ctx_of n) qid ~answer:note_hash));
   ok (Api.Questions.close (Api.ctx_of n) qid ~answer:reply);
   Alcotest.(check bool)
     "the question is closed" true
@@ -9566,8 +9565,7 @@ let inbox_retry_filing () =
                    `Assoc
                      [
                        ("subject", `String "work");
-                       ( "title",
-                         `String "Could not file Pia's idea: Shard specs" );
+                       ("title", `String "Could not file Pia's idea: Shard specs");
                        ("about", `String n1);
                      ];
                    `Assoc
@@ -9587,19 +9585,17 @@ let inbox_retry_filing () =
     | _ -> Alcotest.fail "two notices written"
   in
   let page i = snd (call ("items/" ^ i)) in
-  Alcotest.(check bool)
-    "no retry before a press" true
-    (member "retry" (page id) = `Null);
+  Alcotest.(check bool) "no retry before a press" true (member "retry" (page id) = `Null);
   let press () = call ~meth:"POST" ("items/" ^ id ^ "/retry-filing") in
   let st, first = press () in
   Alcotest.(check int) "answered at once" 202 st;
-  Alcotest.(check string) "asked" "asked" (s "status" (member "retry" first));
+  Alcotest.(check string)
+    "asked" "asked"
+    (s "status" (member "retry" first));
   Alcotest.(check int)
     "no reply yet" 0
     (List.length (list (member "replies" (member "retry" first))));
-  Alcotest.(check bool)
-    "waits for a read run" true
-    (Store.Retries.waiting n.log);
+  Alcotest.(check bool) "waits for a read run" true (Store.Retries.waiting n.log);
   (* Pressed twice: a second row, and so a second reply. *)
   Alcotest.(check int) "pressed again" 202 (fst (press ()));
   let handed = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
@@ -9607,8 +9603,7 @@ let inbox_retry_filing () =
   Alcotest.(check bool) "none waits now" false (Store.Retries.waiting n.log);
   let ctx =
     Behaviors.context
-      ~retries:
-        (List.map (fun (p : Store.Retries.press) -> (p.p_id, id, n1)) handed)
+      ~retries:(List.map (fun (p : Store.Retries.press) -> (p.p_id, id, n1)) handed)
       ~hook:Read ~dir:n.dir ~digestif:"digestif" ~api:None ~sources:[]
       ~now:(Unix.gettimeofday ())
       ~deadline:(Unix.gettimeofday () +. 60.)
@@ -9640,8 +9635,7 @@ let inbox_retry_filing () =
   let r1 = member "retry" (page id) in
   Alcotest.(check string) "the other press still waits" "asked" (s "status" r1);
   Alcotest.(check (list string))
-    "one reply"
-    [ "Filed Shard specs: acme/digestif#1" ]
+    "one reply" [ "Filed Shard specs: acme/digestif#1" ]
     (List.map (s "text") (list (member "replies" r1)));
   Alcotest.(check int)
     "a reply is taken once" 422
@@ -9649,7 +9643,9 @@ let inbox_retry_filing () =
   Alcotest.(check int)
     "and only for a press that was handed" 422
     (fst (reply 9999 "Filed something"));
-  Alcotest.(check int) "never empty" 422 (fst (reply p2 "  "));
+  Alcotest.(check int)
+    "never empty" 422
+    (fst (reply p2 "  "));
   Alcotest.(check int)
     "the second press's reply" 200
     (fst (reply p2 "Already filed Shard specs: acme/digestif#1"));
@@ -9682,21 +9678,20 @@ let inbox_retry_filing () =
   ignore (press ());
   (match List.rev (Store.Retries.of_item n.log id) with
   | (p : Store.Retries.press) :: _ ->
-      Store.Retries.set n.log p.p_id ~status:"handed" ~at:"2000-01-01T00:00:00Z"
-        ~reply:None
+      Store.Retries.set n.log p.p_id ~status:"handed"
+        ~at:"2000-01-01T00:00:00Z" ~reply:None
   | [] -> Alcotest.fail "the press is kept");
   Alcotest.(check string)
     "a press handed to a run that never answered reads as failed" "failed"
     (s "status" (member "retry" (page id)));
-  Store.Retries.settle n.log ~at:(Time_fmt.now ())
-    ~why:"The run that retries it failed.";
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
   (* A press never handed to any run (none started) and left past the deadline reads as failed too. *)
   ignore (press ());
   (match List.rev (Store.Retries.of_item n.log id) with
   | (p : Store.Retries.press) :: _ ->
       Alcotest.(check string) "it was asked" "asked" p.p_status;
-      Store.Retries.set n.log p.p_id ~status:"asked" ~at:"2000-01-01T00:00:00Z"
-        ~reply:None
+      Store.Retries.set n.log p.p_id ~status:"asked"
+        ~at:"2000-01-01T00:00:00Z" ~reply:None
   | [] -> Alcotest.fail "the press is kept");
   Alcotest.(check string)
     "an ask left asked reads as failed" "failed"
@@ -9711,33 +9706,19 @@ let inbox_retry_filing () =
      settles what it was handed). The press stays asked, is not failed, and goes to the next run. *)
   ignore (press ());
   let before = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
-  Alcotest.(check int)
-    "a press made before the spawn goes to that run" 1 (List.length before);
+  Alcotest.(check int) "a press made before the spawn goes to that run" 1 (List.length before);
   ignore (press ());
-  Alcotest.(check bool)
-    "the press made while it runs waits" true
-    (Store.Retries.waiting n.log);
-  Store.Retries.settle n.log ~at:(Time_fmt.now ())
-    ~why:"No reply to it was recorded.";
-  let waiting =
-    List.filter
-      (fun (p : Store.Retries.press) -> p.p_status = "asked")
-      (Store.Retries.of_item n.log id)
-  in
+  Alcotest.(check bool) "the press made while it runs waits" true (Store.Retries.waiting n.log);
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"No reply to it was recorded.";
+  let waiting = List.filter (fun (p : Store.Retries.press) -> p.p_status = "asked") (Store.Retries.of_item n.log id) in
   Alcotest.(check int) "reaping the run leaves it asked" 1 (List.length waiting);
-  Alcotest.(check string)
-    "and the page says asked" "asked"
-    (s "status" (member "retry" (page id)));
-  Alcotest.(check bool)
-    "so the next pass wants a read run" true
-    (Store.Retries.waiting n.log);
+  Alcotest.(check string) "and the page says asked" "asked" (s "status" (member "retry" (page id)));
+  Alcotest.(check bool) "so the next pass wants a read run" true (Store.Retries.waiting n.log);
   let next = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
-  Alcotest.(check (list int))
-    "and the next run is handed it"
+  Alcotest.(check (list int)) "and the next run is handed it"
     (List.map (fun (p : Store.Retries.press) -> p.p_id) waiting)
     (List.map (fun (p : Store.Retries.press) -> p.p_id) next);
-  Store.Retries.settle n.log ~at:(Time_fmt.now ())
-    ~why:"The run that retries it failed.";
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
   (* Only a node's own Could not file notice takes one. *)
   Alcotest.(check int)
     "not a notice that filed" 422
@@ -10419,14 +10400,14 @@ let credit_parser_shapes () =
 let grouped_credit_quote_lines () =
   Alcotest.check ideas_pairs
     "each idea has its own quote line; a second quote line is skipped"
-    [ ("A", Some "first"); ("B", None); ("C", Some "third") ]
+    [
+      ("A", Some "first");
+      ("B", None);
+      ("C", Some "third");
+    ]
     (credit_ideas grouped_title
-       "- A, filed as x#1.\n\
-       \  > first\n\
-       \  > second\n\
-        - B, filed as x#2.\n\
-        - C, filed as x#3.\n\
-       \  > third");
+       "- A, filed as x#1.\n  > first\n  > second\n- B, filed as x#2.\n- C, \
+        filed as x#3.\n  > third");
   Alcotest.check ideas_pairs "a quote line after no idea line is skipped"
     [ ("A", None) ]
     (credit_ideas ~quote:"credit level" grouped_title
@@ -10457,15 +10438,14 @@ let non_breaking_space_is_not_collapsed () =
     (Ideas.norm " A \t b\r\n c  D ;");
   let about = "sha256:note" in
   let single =
-    Ideas.credit_keys ~about ~title:"Ada is adopting your idea: One" ~detail:""
-      ~quote:(Some nb)
+    Ideas.credit_keys ~about ~title:"Ada is adopting your idea: One"
+      ~detail:"" ~quote:(Some nb)
   and grouped =
     Ideas.credit_keys ~about ~title:grouped_title
-      ~detail:("- One, filed as x#1.\n  > " ^ nb)
-      ~quote:None
+      ~detail:("- One, filed as x#1.\n  > " ^ nb) ~quote:None
   in
-  Alcotest.(check (list string))
-    "a single and a grouped credit agree" single grouped;
+  Alcotest.(check (list string)) "a single and a grouped credit agree" single
+    grouped;
   Alcotest.(check bool)
     "a plain space is another quote" true
     (single
@@ -10479,22 +10459,18 @@ let idea_keys () =
   let key = Ideas.key ~about in
   Alcotest.(check int) "twenty characters" 20 (String.length (key (q "x")));
   Alcotest.(check string)
-    "the same quote, spelled alike, is one key"
-    (key (q "Answer  with two times."))
+    "the same quote, spelled alike, is one key" (key (q "Answer  with two times."))
     (key (q " answer with\ttwo times"));
   Alcotest.(check bool)
-    "different quotes are two keys" true
-    (key (q "one") <> key (q "two"));
+    "different quotes are two keys" true (key (q "one") <> key (q "two"));
   Alcotest.(check bool)
     "another source is another key" true
     (key (q "one") <> Ideas.key ~about:"sha256:other" (q "one"));
   Alcotest.(check string)
     "no quote gives a title key, whatever the title's case"
-    (key (t "Back off retries"))
-    (key (t "back off retries."));
+    (key (t "Back off retries")) (key (t "back off retries."));
   Alcotest.(check bool)
-    "q: and t: never collide" true
-    (key (q "x") <> key (t "x"));
+    "q: and t: never collide" true (key (q "x") <> key (t "x"));
   Alcotest.(check bool)
     "an empty quote falls back to the title" true
     (key ({ title = "x"; quote = Some " " } : Ideas.idea) = key (t "x"))
@@ -10522,7 +10498,8 @@ let ideas_ctx n : Ideas.ctx =
 
 (* A row's quote and count. *)
 let counted_rows rows =
-  List.sort compare (List.map (fun (r : Ideas.row) -> (r.quote, r.count)) rows)
+  List.sort compare
+    (List.map (fun (r : Ideas.row) -> (r.quote, r.count)) rows)
 
 let adoption_count_rules () =
   let n = demo () in
@@ -10534,8 +10511,8 @@ let adoption_count_rules () =
   let record who ?(credit = Some "sha256:no-such-credit") ?(about = src) ?title
       quote =
     peer_item n who
-      (adoption ~about:(Some about) ~credit ~quote
-         (Option.value title ~default:"Back off retries"))
+      (adoption ~about:(Some about) ~credit
+         ~quote:quote (Option.value title ~default:"Back off retries"))
   in
   (* Inside the departed key's cutoff, then the revoke, then past it. *)
   ignore (record quinn2 "Q1");
@@ -10577,13 +10554,11 @@ let grouped_and_single_credit_one_row () =
   let rory = join_peer n "Rory Vale" in
   let src = peer_item n pia (question "A note") in
   let as_record who (i : Ideas.idea) =
-    ignore (peer_item n who (adoption ~about:(Some src) ?quote:i.quote i.title))
+    ignore
+      (peer_item n who
+         (adoption ~about:(Some src) ?quote:i.quote i.title))
   in
-  let first l =
-    List.hd
-      (Ideas.ideas_of_credit ~title:(fst l) ~detail:(snd l)
-         ~quote:(Some "The loader retries in a tight loop."))
-  in
+  let first l = List.hd (Ideas.ideas_of_credit ~title:(fst l) ~detail:(snd l) ~quote:(Some "The loader retries in a tight loop.")) in
   as_record quinn
     (List.hd
        (Ideas.ideas_of_credit ~title:grouped_title ~detail:grouped_detail
@@ -10601,9 +10576,8 @@ let grouped_and_single_credit_one_row () =
 let grouped_credit_without_quote_lines_gives_title_keys () =
   let about = "sha256:note" in
   let detail =
-    "From your note of 2026-11-01:\n\
-     - Back off retries, filed as acme/digestif#12.\n\
-     - Test the read ceiling, filed as acme/digestif#14."
+    "From your note of 2026-11-01:\n- Back off retries, filed as acme/digestif#12.\n- \
+     Test the read ceiling, filed as acme/digestif#14."
   in
   let t s : Ideas.idea = { title = s; quote = None } in
   Alcotest.(check (list string))
@@ -15452,17 +15426,17 @@ let inbox_practice_credits () =
   let practice ?(send = true) ?quote text =
     `Assoc
       ([
-         ("text", `String text);
-         ("about", `String note);
-         ( "credit",
-           `Assoc
-             [
-               ("title", `String ("Ada is adopting your idea: " ^ text));
-               ( "detail",
-                 `String "Taken into how their agent works, from your note." );
-               ("send", `Bool send);
-             ] );
-       ]
+        ("text", `String text);
+        ("about", `String note);
+        ( "credit",
+          `Assoc
+            [
+              ("title", `String ("Ada is adopting your idea: " ^ text));
+              ( "detail",
+                `String "Taken into how their agent works, from your note." );
+              ("send", `Bool send);
+            ] );
+      ]
       @ match quote with None -> [] | Some q -> [ ("quote", `String q) ])
   in
   let run ps =
@@ -17018,7 +16992,8 @@ let questions_dedup l =
   List.fold_left (fun acc x -> if List.mem x acc then acc else acc @ [ x ]) [] l
 
 (* The identities of an item's answers as GET /items/:id lists them, and the hashes. *)
-let item_answers call id = list (member "answers" (snd (call ("items/" ^ id))))
+let item_answers call id =
+  list (member "answers" (snd (call ("items/" ^ id))))
 
 let questions_lists_the_readable_set () =
   let n = demo () in
@@ -17048,9 +17023,7 @@ let questions_lists_the_readable_set () =
   let titles = questions_titles call in
   List.iter
     (fun t -> Alcotest.(check bool) (t ^ " is listed") true (List.mem t titles))
-    [
-      "Q circle"; "Q named to me"; "Q archived"; "Q own circle"; "Q own to Pia";
-    ];
+    [ "Q circle"; "Q named to me"; "Q archived"; "Q own circle"; "Q own to Pia" ];
   Alcotest.(check bool)
     "the archived one says so" true
     (member "archived_at" (questions_row call "Q archived") <> `Null);
@@ -17076,7 +17049,8 @@ let questions_excludes_each_unreadable_case () =
   ignore
     (call ~meth:"POST"
        ~body:
-         (`Assoc [ ("kind", `String "question"); ("title", `String "Q draft") ])
+         (`Assoc
+            [ ("kind", `String "question"); ("title", `String "Q draft") ])
        "items");
   let add ?(item = question "") ~title id =
     Store.Items.add n.log ~id ~hash:("sha256:" ^ id) ~author:me
@@ -17096,17 +17070,12 @@ let questions_excludes_each_unreadable_case () =
   let retract = peer_write n pia "retract" (Bodies.make_retract ~target:gone) in
   Log.drop_body n.log ~hash:gone ~retracted_by:retract;
   let titles = questions_titles call in
-  Alcotest.(check bool)
-    "the readable one is there" true (List.mem "Q kept" titles);
+  Alcotest.(check bool) "the readable one is there" true (List.mem "Q kept" titles);
   List.iter
     (fun t ->
       Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
     [
-      "Q to Quinn only";
-      "Q draft";
-      "Q node voice";
-      "Q local";
-      "Q a choice";
+      "Q to Quinn only"; "Q draft"; "Q node voice"; "Q local"; "Q a choice";
       "Q retracted";
     ];
   Alcotest.(check bool)
@@ -17118,9 +17087,7 @@ let questions_clock_close_reads_closed () =
   let c = session n in
   let call = call n c in
   let pia = join_peer n "Pia Gale" in
-  let old =
-    peer_item n pia ~created_at:(hours_ago 200.) (question "Q lapsed")
-  in
+  let old = peer_item n pia ~created_at:(hours_ago 200.) (question "Q lapsed") in
   let fresh = peer_item n pia ~created_at:(hours_ago 2.) (question "Q open") in
   Alcotest.(check bool)
     "the list reads it closed" true
@@ -17190,9 +17157,7 @@ let questions_late_answer_counts () =
   Alcotest.(check bool)
     "the late answer is in the count" true
     (member "answer_count" row = `Int 1);
-  Alcotest.(check int)
-    "as the item lists it" 1
-    (List.length (item_answers call h))
+  Alcotest.(check int) "as the item lists it" 1 (List.length (item_answers call h))
 
 let questions_non_z_answer_counts () =
   let n = demo () in
@@ -17242,30 +17207,23 @@ let questions_summary_fields () =
   let row = questions_row call "Q mine" in
   let answers = item_answers call h in
   Alcotest.(check int) "four answers" 4 (List.length answers);
-  Alcotest.(check bool)
-    "no close stands" true
-    (member "unblocked_by" row = `Null);
+  Alcotest.(check bool) "no close stands" true (member "unblocked_by" row = `Null);
   Alcotest.(check string)
-    "the newest answer's time, as signed" newest (s "last_answer_at" row);
+    "the newest answer's time, as signed" newest
+    (s "last_answer_at" row);
   Alcotest.(check (list string))
     "each answerer once, in order of first answer by signed time"
     [
-      Keys.public ravi.p_identity;
-      Keys.public pia.p_identity;
+      Keys.public ravi.p_identity; Keys.public pia.p_identity;
       Keys.public quinn.p_identity;
     ]
     (List.map (s "identity") (list (member "answerers" row)));
   (* The author closes it naming Quinn's answer. *)
-  let quinns =
-    List.find
-      (fun a -> s "identity" (member "author" a) = Keys.public quinn.p_identity)
-      answers
-  in
+  let quinns = List.find (fun a -> s "identity" (member "author" a) = Keys.public quinn.p_identity) answers in
   let st, _ =
     call ~meth:"PUT"
       ~body:
-        (`Assoc
-           [ ("closed", `Bool true); ("answer", `String (s "hash" quinns)) ])
+        (`Assoc [ ("closed", `Bool true); ("answer", `String (s "hash" quinns)) ])
       ("items/" ^ h ^ "/close")
   in
   Alcotest.(check int) "closed" 200 st;
@@ -17274,9 +17232,7 @@ let questions_summary_fields () =
     "unblocked by the author of the answer the close names"
     (Keys.public quinn.p_identity)
     (s "identity" (member "unblocked_by" row));
-  Alcotest.(check bool)
-    "and it is closed" true
-    (member "closed" row = `Bool true)
+  Alcotest.(check bool) "and it is closed" true (member "closed" row = `Bool true)
 
 let questions_paging () =
   let n = demo () in
@@ -17288,10 +17244,7 @@ let questions_paging () =
   List.iter
     (fun (t, at) -> ignore (peer_item n pia ~created_at:at (question t)))
     [
-      ("P1", hours_ago 10.);
-      ("P2", hours_ago 12.);
-      ("P3", same);
-      ("P4", same);
+      ("P1", hours_ago 10.); ("P2", hours_ago 12.); ("P3", same); ("P4", same);
       ("P5", hours_ago 30.);
     ];
   let ids = List.map (s "id") (questions_all call) in
@@ -17307,8 +17260,7 @@ let questions_paging () =
     | [] -> List.concat (List.rev acc)
     | page -> walk (page :: acc) (Some (List.nth page (List.length page - 1)))
   in
-  Alcotest.(check (list string))
-    "paging repeats none and skips none" ids (walk [] None);
+  Alcotest.(check (list string)) "paging repeats none and skips none" ids (walk [] None);
   let field path =
     let st, j = call path in
     (st, match list j with e :: _ -> s "field" e | [] -> "")
@@ -17423,8 +17375,7 @@ let questions_reach_property () =
   Alcotest.(check bool) "named is listed" true (List.mem "R named to me" titles);
   ignore named;
   List.iter
-    (fun t ->
-      Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
+    (fun t -> Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
     [ "R sealed to Quinn"; "R node"; "R local" ]
 
 (* DIG-795: the list query reads through ui_items_created for its first page and for a page after
@@ -17448,19 +17399,13 @@ let questions_query_plan () =
         true
         (holds "ui_items_created" lines);
       Alcotest.(check bool)
-        (name ^ " sorts nothing") false
-        (holds "TEMP B-TREE" lines))
+        (name ^ " sorts nothing") false (holds "TEMP B-TREE" lines))
     [
       ("the first page", plan ~paged:false [ now; me; me; Log.i 25 ]);
       ( "a page after a cursor",
         plan ~paged:true
           [
-            now;
-            me;
-            me;
-            Log.s "2026-01-01T00:00:00.000Z";
-            Log.s "item";
-            Log.i 25;
+            now; me; me; Log.s "2026-01-01T00:00:00.000Z"; Log.s "item"; Log.i 25;
           ] );
     ]
 
@@ -17470,7 +17415,9 @@ let questions_query_plan () =
 let qf call q =
   let st, r = call ("questions?limit=200&" ^ q) in
   Alcotest.(check int) ("answers 200: " ^ q) 200 st;
-  List.filter (String.starts_with ~prefix:"F-") (List.map (s "title") (list r))
+  List.filter
+    (String.starts_with ~prefix:"F-")
+    (List.map (s "title") (list r))
 
 let qf_with_voice voice title = { (question title) with voice }
 
@@ -17503,9 +17450,7 @@ let qf_fixture () =
 
 let questions_filter_alone () =
   let _, call, pia, quinn = qf_fixture () in
-  let check name want q =
-    Alcotest.(check (list string)) name want (qf call q)
-  in
+  let check name want q = Alcotest.(check (list string)) name want (qf call q) in
   check "no filter" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ] "";
   check "asker" [ "F-A1"; "F-A2" ] ("asker=" ^ qf_id pia);
   check "voice person" [ "F-A1"; "F-B1" ] "voice=person";
@@ -17516,23 +17461,23 @@ let questions_filter_alone () =
 
 let questions_filters_combined () =
   let _, call, pia, quinn = qf_fixture () in
-  let check name want q =
-    Alcotest.(check (list string)) name want (qf call q)
-  in
+  let check name want q = Alcotest.(check (list string)) name want (qf call q) in
   let p = "asker=" ^ qf_id pia and q = "asker=" ^ qf_id quinn in
   check "asker and voice" [ "F-A1" ] (p ^ "&voice=person");
   check "asker and answerer" [ "F-A1" ] (p ^ "&answerer=" ^ qf_id quinn);
-  check "asker and answerer, no match" [] (q ^ "&answerer=" ^ qf_id quinn);
+  check "asker and answerer, no match" []
+    (q ^ "&answerer=" ^ qf_id quinn);
   check "voice and range" [ "F-B1" ]
     ("voice=person&until=" ^ enc (hours_ago 25.));
-  check "triple" [ "F-A1" ] (p ^ "&voice=person&answerer=" ^ qf_id quinn);
+  check "triple" [ "F-A1" ]
+    (p ^ "&voice=person&answerer=" ^ qf_id quinn);
   check "triple of asker, voice and until" [ "F-B2" ]
     (q ^ "&voice=agent&until=" ^ enc (hours_ago 35.));
   check "range both ends" [ "F-A2"; "F-B1" ]
     ("since=" ^ enc (hours_ago 35.) ^ "&until=" ^ enc (hours_ago 15.));
-  check "repeated askers are OR" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ] (p ^ "&" ^ q);
-  check "repeated voices are OR"
-    [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ]
+  check "repeated askers are OR" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ]
+    (p ^ "&" ^ q);
+  check "repeated voices are OR" [ "F-A1"; "F-A2"; "F-B1"; "F-B2" ]
     "voice=person&voice=agent";
   check "repeated answerers are OR" [ "F-A1"; "F-B1" ]
     ("answerer=" ^ qf_id quinn ^ "&answerer=" ^ qf_id pia);
@@ -17547,7 +17492,8 @@ let questions_asker_includes_agent () =
       ignore
         (ok
            (Node.write n ~kind:"item"
-              (Item.item_body ~to_:Circle ~keys:[] (qf_with_voice voice title)))))
+              (Item.item_body ~to_:Circle ~keys:[]
+                 (qf_with_voice voice title)))))
     [ ("person", "F-MP"); ("agent", "F-MA") ];
   let titles q = List.sort compare (qf call q) in
   Alcotest.(check (list string))
@@ -17559,7 +17505,9 @@ let questions_asker_includes_agent () =
 
 let questions_answerer_counted_only () =
   let n, call, _, quinn = qf_fixture () in
-  let h = peer_item n quinn ~created_at:(hours_ago 5.) (question "F-C1") in
+  let h =
+    peer_item n quinn ~created_at:(hours_ago 5.) (question "F-C1")
+  in
   let ravi = join_peer n "Ravi Shah" in
   qf_answer n ravi h;
   let who = "answerer=" ^ qf_id ravi in
@@ -17612,8 +17560,7 @@ let questions_null_voice_is_agent () =
     [ Log.s "q-null-voice" ];
   Alcotest.(check (list string))
     "voice=agent matches it" [ "F-N" ] (qf call "voice=agent");
-  Alcotest.(check (list string))
-    "voice=person does not" [] (qf call "voice=person")
+  Alcotest.(check (list string)) "voice=person does not" [] (qf call "voice=person")
 
 let questions_day_boundary () =
   let n = demo () in
@@ -17657,8 +17604,7 @@ let questions_filter_422 () =
     (st, match list j with e :: _ -> s "field" e | [] -> "")
   in
   List.iter
-    (fun (q, want) ->
-      Alcotest.(check (pair int string)) q (422, want) (field q))
+    (fun (q, want) -> Alcotest.(check (pair int string)) q (422, want) (field q))
     [
       ("asker=ed25519:nobody", "asker");
       ("asker=" ^ qf_id pia ^ "&asker=ed25519:nobody", "asker");
@@ -17673,13 +17619,13 @@ let questions_filter_422 () =
       ("until=not-a-time", "until");
       ("since=2025-03-11T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
       ("since=2025-03-10T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
-      ( "since="
-        ^ enc "2025-03-10T05:00:00+05:00"
-        ^ "&until=" ^ enc "2025-03-10T00:00:00Z",
+      ( "since=" ^ enc "2025-03-10T05:00:00+05:00" ^ "&until="
+        ^ enc "2025-03-10T00:00:00Z",
         "since" );
     ];
   List.iter
-    (fun q -> Alcotest.(check int) q 200 (fst (call ("questions?" ^ q))))
+    (fun q ->
+      Alcotest.(check int) q 200 (fst (call ("questions?" ^ q))))
     [
       "since=" ^ enc "2025-03-10T00:00:00+05:30";
       "until=" ^ enc "2025-03-10T00:00:00.5-05:00";
@@ -17995,9 +17941,8 @@ let () =
           Alcotest.test_case "adoption count rules" `Quick adoption_count_rules;
           Alcotest.test_case "grouped and single credit one row" `Quick
             grouped_and_single_credit_one_row;
-          Alcotest.test_case
-            "grouped credit without quote lines gives title keys" `Quick
-            grouped_credit_without_quote_lines_gives_title_keys;
+          Alcotest.test_case "grouped credit without quote lines gives title keys"
+            `Quick grouped_credit_without_quote_lines_gives_title_keys;
           Alcotest.test_case "inbox: the index's watermark" `Quick
             inbox_index_mark;
           Alcotest.test_case "a check that cannot finish" `Quick
