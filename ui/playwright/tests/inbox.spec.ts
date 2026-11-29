@@ -242,6 +242,16 @@ test('Draft a reply asks the agent for one on a work notice that has none, and r
   await expect(page.getByRole('textbox', { name: 'Your reply' })).toHaveValue(/Thanks for asking/, { timeout: 15_000 });
 });
 
+test('Try again on a Could not file notice reads Trying again… and shows the reply on the same page, then the button is gone (DIG-826)', async ({
+  page
+}) => {
+  await page.goto('/inbox/itm-unfiled');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('button', { name: 'Trying again…' })).toBeDisabled();
+  await expect(page.getByTestId('item-retry-reply')).toContainText('Filed tidy the retry queue', { timeout: 15_000 });
+  await expect(page.getByRole('button', { name: /Try again|Trying again…/ })).toHaveCount(0);
+});
+
 test('a question is answered on its page', async ({ page }) => {
   await page.goto('/inbox');
   await openInBensThread(page, 'eval sets');

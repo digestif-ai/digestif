@@ -3,6 +3,7 @@
 // every screen. Each reader's status is the member's own, so the mock keeps one reader: the member.
 import {
   ItemAgentAskStatus,
+  ItemRetryStatus,
   ItemDone,
   ItemKind,
   ItemState,
@@ -204,6 +205,7 @@ export class MockItems {
       ['POST', 'items/:/picks', ([id], b) => found(id, (x) => this.pick(x, b))],
       ['POST', 'items/:/acknowledge', ([id]) => found(id, (x) => this.acknowledge(x))],
       ['POST', 'items/:/ask-agent', ([id]) => found(id, (x) => this.askAgent(x))],
+      ['POST', 'items/:/retry-filing', ([id]) => found(id, (x) => this.retryFiling(x))],
       ['POST', 'items/:/not_for_me', ([id]) => found(id, (x) => this.notForMe(x))],
       ['PUT', 'items/:/close', ([id], b) => found(id, (x) => this.close(x, b))]
     ];
@@ -466,6 +468,30 @@ export class MockItems {
     return ok(asked, 202);
   }
 
+  /** Try again (node/web/api.ml Inbox.retry_filing): 202 at once with the item asked, and the reply a moment later. */
+  private retryFiling(x: Item): MockResponse {
+    if (
+      x.kind !== ItemKind.Notice ||
+      x.voice !== Voice.Agent ||
+      x.author.identity !== this.circle.self().identity ||
+      x.subject !== ItemSubject.Work ||
+      x.about === undefined ||
+      !x.title.startsWith('Could not file')
+    )
+      return err(422, 'not_retryable', "Only your node's own Could not file notice can be tried again.");
+    const at = new Date().toISOString();
+    const replies = x.retry?.replies ?? [];
+    x.retry = { status: ItemRetryStatus.Asked, at, replies };
+    setTimeout(() => {
+      const created_at = new Date().toISOString();
+      // One line for the idea, as behaviors/src/inbox.ts retryFiling writes it: "Filed <idea title>: <link>".
+      const idea = x.title.split("'s idea: ").slice(1).join("'s idea: ") || x.title;
+      const reply = { text: 'Filed ' + idea + ': https://github.com/example/repo/issues/1', created_at, status: ItemRetryStatus.Answered };
+      x.retry = { status: ItemRetryStatus.Answered, at: created_at, replies: [...replies, reply] };
+    }, 1500);
+    return ok(x, 202);
+  }
+
   private notForMe(x: Item): MockResponse {
     if (x.kind !== ItemKind.Question) return err(422, 'not_question', 'Only a question is set aside.');
     if (x.author.identity === this.circle.self().identity) return err(422, 'mine', 'You asked this question.');
@@ -643,6 +669,24 @@ function seedItems(circle: ItemsCircle, now: Date): Item[] {
       read_at: ago(2),
       about: 'sha256:' + (2).toString(16).padStart(64, '0'),
       review: 'Drafted a reply to Cy'
+    },
+    {
+      // Archived, so no Inbox row or count shows it; its page opens by id (DIG-826).
+      ...base,
+      id: 'itm-unfiled',
+      kind: ItemKind.Notice,
+      subject: ItemSubject.Work,
+      voice: Voice.Agent,
+      author: me,
+      to: { circle: false, members: [me] },
+      title: "Could not file Ben's idea: tidy the retry queue",
+      detail: "Ben's idea could not be filed: the tracker refused it.",
+      status: ItemStatus.Read,
+      created_at: ago(30),
+      reviewed_at: ago(30),
+      read_at: ago(29),
+      archived_at: ago(1),
+      about: 'sha256:' + (3).toString(16).padStart(64, '0')
     },
     {
       ...base,

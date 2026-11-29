@@ -1,6 +1,7 @@
 import {
   ItemAgentAskStatus,
   ItemKind,
+  ItemRetryStatus,
   ItemState,
   ItemStatus,
   ItemSubject,
@@ -235,9 +236,51 @@ export interface NoticeActions {
   link?: { text: string; href: string };
   /** Ask your agent when one is connected, a link to connect one when not; only on an open notice with a page (DIG-378). */
   agent?: { action: 'ask'; label: string; disabled: boolean } | { action: 'connect'; label: string; href: string };
+  /** Try again on a "Could not file" notice, while any idea is unfiled (DIG-826). */
+  retry?: RetryAction;
 }
 
-export function noticeActions(item: Item, view: { self: string | undefined; hostname: string; agentConnected: boolean }): NoticeActions {
+/**
+ * Try again on a node's own "Could not file" notice about a note (DIG-826): the item the node answers retry-filing for
+ * (node/web/api.ml Inbox.retryable). Its label is the self-update problem's.
+ */
+export interface RetryAction {
+  label: string;
+  /** A press waits for its reply: the label reads busy and the page looks again until the reply is there. */
+  waiting: boolean;
+}
+
+const isCouldNotFileNotice = (item: Item, self: string | undefined): boolean =>
+  item.kind === ItemKind.Notice &&
+  item.voice === Voice.Agent &&
+  isMine(item, self) &&
+  item.subject === ItemSubject.Work &&
+  item.about !== undefined &&
+  item.title.startsWith('Could not file');
+
+/** Every idea is filed once the newest reply of a press that was answered names no idea as "Could not file". */
+export function allIdeasFiled(item: Pick<Item, 'retry'>): boolean {
+  const answered = (item.retry?.replies ?? []).filter((r) => r.status === ItemRetryStatus.Answered);
+  const newest = answered[answered.length - 1];
+  return newest !== undefined && !/^Could not file /m.test(newest.text);
+}
+
+/** Try again while any idea is unfiled, also while a press waits; gone once every idea is filed. */
+export function retryAction(item: Item, self: string | undefined): RetryAction | undefined {
+  if (!isCouldNotFileNotice(item, self) || allIdeasFiled(item)) return undefined;
+  return { label: 'Try again', waiting: item.retry?.status === ItemRetryStatus.Asked };
+}
+
+export function noticeActions(
+  item: Item,
+  view: { self: string | undefined; hostname: string; agentConnected: boolean }
+): NoticeActions {
+  const retry = retryAction(item, view.self);
+  const actions = baseNoticeActions(item, view);
+  return retry === undefined ? actions : { ...actions, retry };
+}
+
+function baseNoticeActions(item: Item, view: { self: string | undefined; hostname: string; agentConnected: boolean }): NoticeActions {
   if (settlesItself(item))
     return item.path === undefined || item.approval !== undefined ? {} : { link: { text: pathLabel(item), href: item.path } };
   const ownNotice = item.kind === ItemKind.Notice && item.voice === Voice.Node && isMine(item, view.self);
