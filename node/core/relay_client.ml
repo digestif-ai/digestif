@@ -1,9 +1,8 @@
 (* The relay's three routes (spec/digestif-relay.json), every request signed (Request_sign). The
    transport is a function so tests and the conformance suite can put an in-process relay behind it;
-   the binary's transport is curl, which every Mac and Linux box carries and which brings the
-   system's TLS and certificate store with it. *)
+   the binary's transport is curl (Curl). *)
 
-type response = { status : int; body : string }
+type response = Curl.response = { status : int; body : string }
 
 type transport =
   meth:string ->
@@ -12,54 +11,16 @@ type transport =
   body:string option ->
   (response, string) result
 
-let connect_timeout = 10
-
+(* http only for a relay the member chose (one under development); never another scheme. A relay
+   that does not answer the connection costs Curl's connect timeout of a sync, not the whole minute
+   an answering relay may take. Every header, the node's local session cookie among them, travels
+   in curl's config on stdin, never on an argv. *)
 let curl : transport =
  fun ~meth ~url ~headers ~body ->
-  let hs = List.concat_map (fun (k, v) -> [ "-H"; k ^ ": " ^ v ]) headers in
-  let data =
-    match body with Some _ -> [ "--data-binary"; "@-" ] | None -> []
-  in
-  let argv =
-    Array.of_list
-      ([
-         "curl";
-         "-sS";
-         (* http only for a relay the member chose (one under development); never another scheme,
-            and a redirect never leaves https. *)
-         "--proto";
-         "=http,https";
-         "--proto-redir";
-         "=https";
-         (* A relay that does not answer the connection costs this many seconds of a sync, not the
-            whole minute an answering relay may take. *)
-         "--connect-timeout";
-         string_of_int connect_timeout;
-         "--max-time";
-         "60";
-         "-X";
-         meth;
-         "-w";
-         "\n%{http_code}";
-         "-H";
-         "Content-Type: application/json";
-       ]
-      @ hs @ data @ [ "--"; url ])
-  in
-  match Proc.run ?stdin:body argv with
-  | Error e -> Error e
-  | Ok { code = 0; stdout; _ } -> (
-      match String.rindex_opt stdout '\n' with
-      | None -> Error "curl: no status"
-      | Some i -> (
-          match
-            int_of_string_opt
-              (String.sub stdout (i + 1) (String.length stdout - i - 1))
-          with
-          | Some status -> Ok { status; body = String.sub stdout 0 i }
-          | None -> Error "curl: no status"))
-  | Ok { code; stderr; _ } ->
-      Error (Printf.sprintf "curl exited %d: %s" code (String.trim stderr))
+  Curl.request ~proto:"=http,https" ~meth
+    ~headers:(("Content-Type", "application/json") :: headers)
+    ~payload:(match body with Some b -> Curl.Body b | None -> Curl.No_body)
+    url
 
 (* A circle's address on a relay (docs/protocol.md, Hosted circles): the relay's base url, then
    /c/ and the 64 hex digits of the circle's root hash. Every circle route lives under it, and an
