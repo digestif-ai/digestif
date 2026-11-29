@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AwakeClock } from "./awake.ts";
-import { resolveContext } from "./context.ts";
+import { readMembers, resolveContext } from "./context.ts";
 import { endNow } from "./end.ts";
 import { harnessOf, readConfig } from "./hook.ts";
 import { INBOX_PROMPT_FILE, MAX_READS, noticeTitles, practicesOf, retryFiling, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
@@ -418,8 +418,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
       if (oldest === before) break;
       before = oldest;
     }
-    const members = await get("members");
-    const rows = Array.isArray(members) ? (members as { identity?: string; name?: string; is_self?: boolean; muted?: boolean; status?: string }[]) : [];
+    const rows = (await readMembers((path, params) => get(path, params))) as { identity?: string; name?: string; is_self?: boolean; muted?: boolean; status?: string }[];
     const self = rows.find((m) => m.is_self === true)?.identity;
     if (self === undefined) throw new Error("members: no entry is the member's own");
     const muted = new Set(rows.filter((m) => m.muted === true).map((m) => m.identity));
@@ -501,7 +500,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
       const saved = await get("settings/inbox_agent", {}, true);
       // Read strictly, through this run's own reader so the deadline holds: an answer is never
       // checked against an empty deny list because a read failed (DIG-204).
-      const context = await resolveContext((path) => get(path), hookConfig);
+      const context = await resolveContext((path, params) => get(path, params), hookConfig);
       return {
         stateDir,
         harness: harnessOf(hookConfig),
