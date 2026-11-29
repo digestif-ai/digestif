@@ -306,9 +306,17 @@ test("the asker names a different answer than the agent's close, and the agent's
   await expect(page.getByTestId('item-closed')).toContainText(/by Hermes, \dd ago, on Ben Ortiz's answer/);
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Name a different answer' }).click();
+  await expect(page.getByRole('button', { name: 'This unblocked it' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button', { name: 'This unblocked it' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Name a different answer' }).click();
   await page.getByRole('button', { name: 'This unblocked it' }).click();
   await expect(page.getByTestId('item-closed')).toContainText("by you, just now, on Cy Lund's answer");
   await expect(page.getByTestId('item-agent-close')).toContainText("on Ben Ortiz's answer");
+  await expect(page.getByRole('list', { name: 'Answers' }).getByTestId('item-answer').filter({ hasText: '· unblocked it' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'This unblocked it' })).toHaveCount(0);
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Reopen' }).click();
   await expect(page.getByTestId('item-closed')).toHaveCount(0);

@@ -2804,6 +2804,7 @@ CREATE TABLE IF NOT EXISTS ui_items (
   adopted TEXT,
   quote TEXT,
   link TEXT,
+  credit TEXT,
   archived_at TEXT,
   clock_due INTEGER NOT NULL DEFAULT 0,
   archived_why TEXT
@@ -2868,6 +2869,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         ("ui_items", "adopted", "TEXT");
         ("ui_items", "quote", "TEXT");
         ("ui_items", "link", "TEXT");
+        ("ui_items", "credit", "TEXT");
         ("ui_items", "archived_at", "TEXT");
         ("ui_items", "clock_due", "INTEGER NOT NULL DEFAULT 0");
         ("ui_items", "archived_why", "TEXT");
@@ -2995,7 +2997,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     "id, hash, author, kind, subject, voice, to_circle, to_members, title, \
      detail, about, options, default_option, deadline_at, created_at, sent_at, \
      local, drafted_title, drafted_detail, read_at, done, closed, closes_unix, \
-     reviewed_at, review, adopted, quote, link, archived_at, archived_why"
+     reviewed_at, review, adopted, quote, link, credit, archived_at, \
+     archived_why"
 
   (* Every item a reader is shown, with its status, its rank (Draft and New first) and whether it is
      shut: closed by a close or a pick, or by the clock at [now]. *)
@@ -3038,6 +3041,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         adopted;
         quote;
         link;
+        credit;
         archived_at;
         archived_why;
         status;
@@ -3061,6 +3065,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
                 adopted = Log.text_opt adopted;
                 quote = Log.text_opt quote;
                 link = Log.text_opt link;
+                credit = Log.text_opt credit;
               };
             to_ =
               (if Log.int to_circle = 1 then Circle
@@ -3120,8 +3125,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       "INSERT INTO ui_items (id, hash, author, kind, subject, voice, \
        to_circle, to_members, title, detail, about, options, default_option, \
        deadline_at, created_at, sent_at, local, read_at, closes_unix, adopted, \
-       quote, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-       ?, ?, ?, ?, ?)"
+       quote, link, credit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+       ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       [
         Log.s id;
         Log.opt hash;
@@ -3145,6 +3150,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         Log.opt item.adopted;
         Log.opt item.quote;
         Log.opt item.link;
+        Log.opt item.credit;
       ]
 
   (* An envelope this node cannot read, kept so it is opened once. *)
@@ -3254,7 +3260,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     let settled = before settled_days and unchanged = before unchanged_days in
     let opened =
       "archived_at IS NULL AND sent_at IS NOT NULL AND read_at IS NOT NULL AND \
-       fresh = 0 AND kind IS NOT NULL"
+       fresh = 0 AND kind IS NOT NULL AND subject IS NOT 'adoption'"
     in
     Log.exec log
       ("UPDATE ui_items SET archived_at = ?1, archived_why = 'settled' WHERE "
@@ -3625,13 +3631,17 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
 
   let not_author x = x ^ " IS NOT r.author"
 
+  (* DIG-807: an adoption record is no Inbox item. Every read of the Inbox leaves it out with this
+     one condition (in_inbox, the Archived state, [page], [thread]); it is read by id alone. *)
+  let not_adoption = "r.subject IS NOT 'adoption'"
+
   (* ISS-64736, DIG-535: whether an item is in the Inbox of the member [me]. An item the member or
      their agent wrote and sent to someone else (a question from their note, one they asked the
      circle) stays out until someone else acts on it: a counted follow-up brings it back. Drafts,
      the node's own items and what their agent wrote to them alone are always in. An archived item
      is out (ISS-88476). Its parameters are [inbox_params me]. *)
   let in_inbox =
-    "(r.archived_at IS NULL AND (r.sent_at IS NULL OR r.voice = 'node' OR \
+    "(" ^ not_adoption ^ " AND r.archived_at IS NULL AND (r.sent_at IS NULL OR r.voice = 'node' OR \
      r.author IS NOT ? OR (r.to_circle = 0 AND r.to_members = ?) OR "
     ^ answer_by not_author ^ " OR " ^ pick_by not_author ^ "))"
 
@@ -3666,7 +3676,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
   let state_condition me state =
     let p = inbox_params (Some me) in
     match state with
-    | "archived" -> ("(r.archived_at IS NOT NULL)", [])
+    | "archived" -> ("(r.archived_at IS NOT NULL AND " ^ not_adoption ^ ")", [])
     | "others" ->
         ( "(r.archived_at IS NULL AND " ^ waiting_on_others ^ ")",
           [ Log.opt (Some me) ] )
@@ -3725,6 +3735,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     let conditions =
       List.filter_map Fun.id
         [
+          Some (not_adoption, []);
           inbox_condition;
           Option.map
             (fun l ->
@@ -3764,6 +3775,38 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       @ [ Log.i limit ])
     |> List.filter_map row_of
 
+  (* DIG-795: the SQL of [questions]; [paged] adds the keyset condition, whose two parameters are the
+     cursor row's created_at and id. Parameters, after [now]: the member twice, the cursor's two when
+     [paged], the limit. The order is the ui_items_created index's, read backwards, so no sort step
+     is needed (tested by EXPLAIN QUERY PLAN in test_web.ml). *)
+  let questions_query ~paged =
+    shown ^ "SELECT " ^ columns
+    ^ ", status FROM r WHERE kind = 'question' AND sent_at IS NOT NULL AND \
+       local = 0 AND voice IS NOT 'node' AND (author = ? OR to_circle = 1 OR \
+       EXISTS (SELECT 1 FROM json_each(to_members) m WHERE m.value = ?))"
+    ^ (if paged then " AND (created_at, id) < (?, ?)" else "")
+    ^ " ORDER BY created_at DESC, id DESC LIMIT ?"
+
+  (* DIG-795: one page of every question the member [me] can read, newest first by its own
+     created_at and then id, starting after the cursor row [after] (its created_at and id) when it
+     is given. A question is a row of kind question that was sent, is not local and not the node's
+     own, and that [me] wrote, that is to the circle or that names [me]; archived questions and the
+     member's own ones the Inbox hides are in. [closed] is the [shut] of [shown], so the clock
+     closes it too. Retracted items are out, as everywhere. It reads only; the answers are
+     Api.Inbox.answers. *)
+  let questions (log : Log.t) ~now ~me ?after ~limit () =
+    let cursor =
+      match after with
+      | None -> []
+      | Some (created_at, id) -> [ Log.s created_at; Log.s id ]
+    in
+    Log.rows log
+      (questions_query ~paged:(after <> None))
+      ((Sqlite3.Data.FLOAT now :: [ Log.s me; Log.s me ])
+      @ cursor
+      @ [ Log.i limit ])
+    |> List.filter_map row_of
+
   (* The threads in the Inbox of the member [me] holding a Draft or New item, the archived left
      out: the count beside Inbox, one for each bold row. A thread is the Inbox list's
      (ui/src/lib/threads.ts, itemThreadKey): every item about one message, else the item alone.
@@ -3786,10 +3829,11 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
   let thread (log : Log.t) ~now ?me key =
     let theirs, params =
       match me with
-      | None -> ("1", [])
+      | None -> (not_adoption, [])
       | Some m ->
           let others, p = state_condition m "others" in
-          ( "(" ^ in_inbox ^ " OR " ^ others ^ " OR r.archived_at IS NOT NULL)",
+          ( "(" ^ in_inbox ^ " OR " ^ others ^ " OR r.archived_at IS NOT NULL) \
+             AND " ^ not_adoption,
             inbox_params (Some m) @ p )
     in
     Log.rows log

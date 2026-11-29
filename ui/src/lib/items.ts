@@ -93,6 +93,7 @@ const SUBJECT: Record<ItemSubject, string> = {
   [ItemSubject.Share]: 'Share',
   [ItemSubject.Work]: 'Work',
   [ItemSubject.Credit]: 'Filed',
+  [ItemSubject.Adoption]: 'Adoption',
   [ItemSubject.Behavior]: 'Behavior',
   [ItemSubject.Practice]: 'Practice',
   [ItemSubject.Suggestion]: 'Prompt suggestion',
