@@ -512,10 +512,13 @@ or linker built them; a change to `node/launcher/` replaces them, and macOS asks
 machine. The bytes are part of a binary both release signers signed (or one the member built), so
 the rule that decides what a node runs is unchanged, and no Apple signature is needed or checked.
 
-The launcher is written by the supervisor when it starts, always a release that was healthy, and by
-`digestif service install`; a release on trial never writes it. The plist names it once it is
-there: `service install` loads the new plist at once, and a node launchd started rewrites its plist
-to name it (DIG-323), which launchd reads at the next load (the next login). A launcher that cannot
+The launcher is written by the supervisor when it starts, always a release that was healthy, by
+`digestif service install`, and by the node launchd started once its own release is `good`; a
+release on trial never writes it. An update restarts the node and not the supervisor, so the node's
+write is the one that reaches a machine updated into a release carrying the launcher (DIG-498). The
+plist names it once it is there: `service install` loads the new plist at once, and a node launchd
+started rewrites its plist to name it (DIG-323), when it starts and when it writes the launcher,
+which launchd reads at the next load (the next login). A launcher that cannot
 be written leaves the job starting the supervisor directly. Linux has no such decision and runs the
 supervisor directly. DIG-492
 
