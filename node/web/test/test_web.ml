@@ -9098,8 +9098,8 @@ let note_reply_is_a_candidate_answer () =
     (List.length (Api.Questions.open_answered (Api.ctx_of n)));
   let reply =
     peer_write n pia "summary"
-      (Content.summary_body ~text:"A fake clock, and eu-west."
-         ~voice:"person" ~reply_to:note_hash ())
+      (Content.summary_body ~text:"A fake clock, and eu-west." ~voice:"person"
+         ~reply_to:note_hash ())
   in
   let listed = Api.Questions.open_answered (Api.ctx_of n) in
   Alcotest.(check int) "every open question of the note" 2 (List.length listed);
