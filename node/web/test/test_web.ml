@@ -10525,9 +10525,11 @@ let adoption_count_rules () =
   ignore (record quinn2 "Q2");
   (* A tombstone made by retract, and a record naming a credit that was retracted. *)
   let tomb = record rory "Q3" in
-  ignore (peer_write n rory "retract" (Bodies.make_retract ~target:tomb));
+  let r = peer_write n rory "retract" (Bodies.make_retract ~target:tomb) in
+  Log.drop_body n.log ~hash:tomb ~retracted_by:r;
   let credit = peer_item n rory (question "A credit") in
-  ignore (peer_write n rory "retract" (Bodies.make_retract ~target:credit));
+  let r = peer_write n rory "retract" (Bodies.make_retract ~target:credit) in
+  Log.drop_body n.log ~hash:credit ~retracted_by:r;
   ignore (record rory ~credit:(Some credit) "Q6");
   (* One adopter filing and taking a practice counts once; another adopter makes two. *)
   ignore (record rory "Q4");
