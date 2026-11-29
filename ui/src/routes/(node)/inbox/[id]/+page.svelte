@@ -71,7 +71,8 @@
 
   /** While the agent has not answered, the page looks again every few seconds. */
   $effect(() => {
-    if (notice.agent?.action !== 'ask' || !notice.agent.disabled) return;
+    const waiting = (notice.agent?.action === 'ask' && notice.agent.disabled) || notice.retry?.waiting === true;
+    if (!waiting) return;
     const timer = setInterval(() => void invalidateAll(), 3000);
     return () => clearInterval(timer);
   });
@@ -112,7 +113,8 @@
   const send = (): Promise<void> => act('send', () => client.sendItem(item.id));
   const pick = (id: string): Promise<void> => act('pick-' + id, () => client.pickItem(item.id, id));
   const askAgent = (): Promise<void> => act('ask-agent', () => client.askAgent(item.id));
-  const markSent = (): Promise<void> => act('mark-sent', () => client.acknowledgeItem(item.id));
+  const retryFiling = (): Promise<void> => act('retry-filing', () => client.retryFiling(item.id));
+  const markSent =(): Promise<void> => act('mark-sent', () => client.acknowledgeItem(item.id));
   const moveBack = (): Promise<void> => act('archive', () => client.archiveItem(item.id, false));
 
   /** Archive and Mark unread are done with the item for now: the Inbox opens again, as in a mail client. */
@@ -532,6 +534,22 @@
       {/if}
     </div>
   {/if}
+  {#if notice.retry}
+    <div class="mt-4">
+      <Button
+        variant="secondary"
+        busy={(submission.pending('retry-filing') || notice.retry.waiting) && 'Trying again…'}
+        disabled={submission.busy() || notice.retry.waiting}
+        onclick={retryFiling}>{notice.retry.label}</Button
+      >
+    </div>
+  {/if}
+  {#each item.retry?.replies ?? [] as r (r.created_at)}
+    <div class="dg-card mt-4 p-4" data-testid="item-retry-reply">
+      <p class="text-sm break-words whitespace-pre-wrap"><ReviewText review={r.text} /></p>
+      <p class="dg-muted mt-2 text-xs">{agentName}, {relativeTime(r.created_at)}</p>
+    </div>
+  {/each}
   {#if item.agent_ask}
     <div class="dg-card mt-4 p-4" data-testid="item-agent-ask">
       {#if agentAskText(item)}<p class="text-sm font-medium">{agentAskText(item)}</p>{/if}

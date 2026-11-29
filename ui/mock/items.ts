@@ -3,6 +3,7 @@
 // every screen. Each reader's status is the member's own, so the mock keeps one reader: the member.
 import {
   ItemAgentAskStatus,
+  ItemRetryStatus,
   ItemDone,
   ItemKind,
   ItemState,
@@ -204,6 +205,7 @@ export class MockItems {
       ['POST', 'items/:/picks', ([id], b) => found(id, (x) => this.pick(x, b))],
       ['POST', 'items/:/acknowledge', ([id]) => found(id, (x) => this.acknowledge(x))],
       ['POST', 'items/:/ask-agent', ([id]) => found(id, (x) => this.askAgent(x))],
+      ['POST', 'items/:/retry-filing', ([id]) => found(id, (x) => this.retryFiling(x))],
       ['POST', 'items/:/not_for_me', ([id]) => found(id, (x) => this.notForMe(x))],
       ['PUT', 'items/:/close', ([id], b) => found(id, (x) => this.close(x, b))]
     ];
@@ -464,6 +466,21 @@ export class MockItems {
       };
     }, 1500);
     return ok(asked, 202);
+  }
+
+  /** Try again (node/web/api.ml Inbox.retry_filing): 202 at once with the item asked, and the reply a moment later. */
+  private retryFiling(x: Item): MockResponse {
+    if (x.kind !== ItemKind.Notice || x.subject !== ItemSubject.Work || x.about === undefined || !x.title.startsWith('Could not file'))
+      return err(422, 'not_retryable', "Only your node's own Could not file notice can be tried again.");
+    const at = new Date().toISOString();
+    const replies = x.retry?.replies ?? [];
+    x.retry = { status: ItemRetryStatus.Asked, at, replies };
+    setTimeout(() => {
+      const created_at = new Date().toISOString();
+      const reply = { text: 'Filed ' + x.title + ': https://github.com/example/repo/issues/1', created_at, status: ItemRetryStatus.Answered };
+      x.retry = { status: ItemRetryStatus.Answered, at: created_at, replies: [...replies, reply] };
+    }, 1500);
+    return ok(x, 202);
   }
 
   private notForMe(x: Item): MockResponse {
