@@ -224,6 +224,22 @@ export class World {
     return signedBody(SIGNERS_DOMAIN, document, signedBy);
   }
 
+  /**
+   * signer_set bodies naming the same admins as adminSet, signed by the same keys, that are not
+   * wholly of their shape (docs/protocol.md, Signed release documents), so no fold adopts either:
+   * one whose signature list also holds an entry that is not a key and a signature, and one whose
+   * last entry's name is empty.
+   */
+  malformedAdminSets(admins: Array<[Member, Signer]>, signedBy: Signer[], createdAt: Date = new Date()): Json[] {
+    const good = this.adminSet(admins, signedBy, createdAt) as { document: string; signatures: Json[] };
+    const unnamed = JSON.stringify({
+      format: "digestif-signers-v0",
+      created_at: isoTime(createdAt),
+      signers: admins.map(([member, key], i) => ({ name: i === admins.length - 1 ? "" : member.name, key: key.key, identity: member.identity.key })),
+    });
+    return [{ document: good.document, signatures: [...good.signatures, { key: 5, signature: "not a key" }] }, signedBody(SIGNERS_DOMAIN, unnamed, signedBy)];
+  }
+
   /** Signs the author's next summary. Not yet sent. */
   async summary(author: Author, text: string, url: string = this.relay(0), createdAt?: Date): Promise<SignedEnvelope> {
     return author.next("summary", summaryBody(`${text} (${this.tag})`), await this.epoch(url), createdAt);

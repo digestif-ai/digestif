@@ -13,6 +13,7 @@
 import "../../conformance/src/node-crypto.ts";
 import {
   SignerSet,
+  signaturesOf,
   signerKeysOf,
   validSigners,
   type SignedDocument,
@@ -101,24 +102,17 @@ function parse(bytes: Uint8Array, what: string): Json {
   }
 }
 
-/** The signatures a channel signatures document lists; any entry not a key and a signature is left out. */
+/**
+ * The signatures a channel signatures document lists, read by signaturesOf as a node's
+ * Release.signatures_of_string reads it: undefined when the list or any entry of it is malformed,
+ * which counts the document as signed by nobody.
+ */
 async function signaturesAt(
   signaturesUrl: string,
   what: string,
-): Promise<SignedDocument["signatures"]> {
+): Promise<SignedDocument["signatures"] | undefined> {
   const body = parse(await read(signaturesUrl), `${what}'s signatures`);
-  const signatures: SignedDocument["signatures"] = [];
-  if (isObject(body) && Array.isArray(body["signatures"])) {
-    for (const s of body["signatures"]) {
-      if (
-        isObject(s) &&
-        typeof s["key"] === "string" &&
-        typeof s["signature"] === "string"
-      )
-        signatures.push({ key: s["key"], signature: s["signature"] });
-    }
-  }
-  return signatures;
+  return isObject(body) ? signaturesOf(body["signatures"]) : undefined;
 }
 
 /** The keys whose signature over the domain line and [bytes] verifies. */
@@ -131,11 +125,11 @@ async function signedBy(
   return validSigners(domain, {
     bytes,
     value: {},
-    signatures: await signaturesAt(signaturesUrl, what),
+    signatures: (await signaturesAt(signaturesUrl, what)) ?? [],
   });
 }
 
-/** Every document an index list (`signers`, `revocations`) names, with its signatures; an entry that cannot be read refuses the script. */
+/** Every document an index list (`signers`, `revocations`) names, with its signatures; an entry that cannot be read refuses the script, and one whose signature list is malformed is left out. */
 async function signedDocuments(
   index: { [key: string]: Json },
   list: string,
@@ -155,14 +149,14 @@ async function signedDocuments(
     const bytes = await read(url);
     const value = parse(bytes, url);
     if (!isObject(value)) throw new Unverified(`${url} is not a JSON object`);
-    out.push({
-      bytes,
-      value,
-      signatures: await signaturesAt(
-        channelUrl(entry["signatures"], base),
-        url,
-      ),
-    });
+    const signatures = await signaturesAt(
+      channelUrl(entry["signatures"], base),
+      url,
+    );
+    // A document whose signature list is malformed is one a node's channel read leaves out as a
+    // problem (node/update/lib/feed.ml), so the chain is folded without it here too.
+    if (signatures === undefined) continue;
+    out.push({ bytes, value, signatures });
   }
   return out;
 }

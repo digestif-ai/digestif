@@ -52,13 +52,10 @@ let apply_revocations trust (revocations : revocation signed list) =
       List.fold_left
         (fun trust r ->
           if is_revoked trust r.doc.revoked_key then trust
-          else
-            let by =
-              valid_signers ~domain:revocation_domain r.bytes r.signatures
-            in
-            if List.exists (fun k -> List.mem k current) by then
-              { trust with revoked = trust.revoked @ [ r.doc.revoked_key ] }
-            else trust)
+          else if
+            Signed_document.revocation_honoured ~current r.bytes r.signatures
+          then { trust with revoked = trust.revoked @ [ r.doc.revoked_key ] }
+          else trust)
         trust revocations
     in
     if List.length next.revoked = List.length trust.revoked then trust
@@ -66,21 +63,31 @@ let apply_revocations trust (revocations : revocation signed list) =
   in
   fixpoint trust
 
+(* Signed_document's refusal of a change, in the names of [trust]'s signers and the new set's. *)
+let refusal_of_change trust (next : signer list) :
+    Signed_document.change_refusal -> refusal =
+  let names keys (l : signer list) =
+    List.filter_map
+      (fun (s : signer) -> if List.mem s.key keys then Some s.name else None)
+      l
+  in
+  function
+  | No_current_set -> No_signers
+  | Already_adopted -> Bad_signer_set "the change was already adopted"
+  | Unsigned_by_current keys -> Missing_signatures (names keys trust.signers)
+  | Too_few_keys ->
+      Bad_signer_set
+        "a signer set has at least two signers, so no one person can release"
+  | Key_twice -> Bad_signer_set "a key appears twice"
+  | Names_revoked bad ->
+      Bad_signer_set ("it names a revoked key: " ^ String.concat ", " bad)
+  | Unsigned_by_new keys -> Unproven_new_signers (names keys next)
+
 let check_signer_set trust (signers : signer list) =
-  let keys = List.map (fun (s : signer) -> s.key) signers in
-  let distinct = List.sort_uniq String.compare keys in
-  if List.length signers < 2 then
-    Error
-      (Bad_signer_set
-         "a signer set has at least two signers, so no one person can release")
-  else if List.length distinct <> List.length keys then
-    Error (Bad_signer_set "a key appears twice")
-  else
-    match List.filter (is_revoked trust) keys with
-    | [] -> Ok ()
-    | bad ->
-        Error
-          (Bad_signer_set ("it names a revoked key: " ^ String.concat ", " bad))
+  Result.map_error
+    (refusal_of_change trust signers)
+    (Signed_document.check_set_shape ~revoked:(is_revoked trust)
+       (List.map (fun (s : signer) -> s.key) signers))
 
 (* Whether [release] may be installed under [trust]: every current signer signed it and no key of
    the set is revoked. A release never changes the set; a signer-set change does
@@ -108,28 +115,18 @@ let check trust (release : manifest signed) =
    every key of the current set signed it, a revoked one included since a leaked key is still held
    by its owner; every key of the new set signed it, which proves each is held; and the new set has
    at least two keys, none twice and none revoked. The trust that follows keeps every revocation. *)
+let change_verdict ?adopted trust (change : signer_set signed) =
+  Signed_document.check_change ?adopted
+    ~current:(List.map (fun (s : signer) -> s.key) trust.signers)
+    ~revoked:(is_revoked trust) ~bytes:change.bytes
+    ~signatures:change.signatures
+    (List.map (fun (s : signer) -> s.key) change.doc.set_signers)
+
 let check_set_change trust (change : signer_set signed) =
-  match trust.signers with
-  | [] -> Error No_signers
-  | _ -> (
-      let valid =
-        valid_signers ~domain:signer_set_domain change.bytes change.signatures
-      in
-      let missing =
-        List.filter (fun s -> not (List.mem s.key valid)) trust.signers
-      in
-      if missing <> [] then
-        Error (Missing_signatures (List.map (fun s -> s.name) missing))
-      else
-        let next = change.doc.set_signers in
-        match check_signer_set trust next with
-        | Error e -> Error e
-        | Ok () -> (
-            match List.filter (fun s -> not (List.mem s.key valid)) next with
-            | [] -> Ok { trust with signers = next }
-            | unproven ->
-                Error
-                  (Unproven_new_signers (List.map (fun s -> s.name) unproven))))
+  let next = change.doc.set_signers in
+  match change_verdict trust change with
+  | Ok () -> Ok { trust with signers = next }
+  | Error r -> Error (refusal_of_change trust next r)
 
 (* Whether a key of the set is revoked: admissions and ordinary releases halt until a set change
    without it takes effect (docs/releases.md, Revoking a release key). *)
@@ -158,16 +155,17 @@ let adopt_sets ?(seen = []) trust ~revocations
       List.fold_left
         (fun (progress, trust, seen, adopted, pending) (c : signer_set signed)
            ->
-          if List.mem c.bytes seen then (progress, trust, seen, adopted, pending)
-          else
-            match check_set_change trust c with
-            | Ok next ->
-                ( true,
-                  apply_revocations next revocations,
-                  c.bytes :: seen,
-                  c :: adopted,
-                  pending )
-            | Error _ -> (progress, trust, seen, adopted, c :: pending))
+          match change_verdict ~adopted:seen trust c with
+          | Ok () ->
+              ( true,
+                apply_revocations
+                  { trust with signers = c.doc.set_signers }
+                  revocations,
+                c.bytes :: seen,
+                c :: adopted,
+                pending )
+          | Error Already_adopted -> (progress, trust, seen, adopted, pending)
+          | Error _ -> (progress, trust, seen, adopted, c :: pending))
         (false, trust, seen, adopted, [])
         pending
     in

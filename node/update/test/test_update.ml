@@ -333,6 +333,129 @@ let test_change_to_one_signer () =
 
 (* A node first started by an older build reaches the current set by folding the chain, in
    whatever order the circle or the channel lists it, and never adopts a link twice. *)
+(* ISS-188199: one signed document, fed to the admission fold (Fold) and to the update state
+   (Circle_signer_set, Circle_revocation, Policy), reaches one verdict, since both read it through
+   Signed_document: a body with a malformed signature entry, a set naming an entry without a name or
+   with an identity that is not an ed25519 key, and a revocation with no revoked_at are refused by
+   both; the well-formed change and revocation are taken by both. *)
+let test_one_document_both_readers () =
+  let entry ?(name = "Carol") ?identity s =
+    `Assoc
+      ([ ("name", `String name); ("key", `String (Keys.public s)) ]
+      @ match identity with Some i -> [ ("identity", i) ] | None -> [])
+  in
+  let set_bytes entries =
+    Yojson.Safe.to_string
+      (`Assoc
+         [
+           ("format", `String "digestif-signers-v0");
+           ("created_at", `String "2026-11-14T15:00:00.000Z");
+           ("signers", `List entries);
+         ])
+  in
+  let body ?(extra = []) ~domain ~by bytes : Yojson.Safe.t =
+    match Signed_document.to_body bytes (sign_all ~domain by bytes) with
+    | `Assoc [ d; ("signatures", `List l) ] ->
+        `Assoc [ d; ("signatures", `List (l @ extra)) ]
+    | j -> j
+  in
+  let fold_set () =
+    Fold.signer_set_of
+      (List.map
+         (fun (s : Release.signer) ->
+           { Approval.name = s.name; key = s.key; identity = None })
+         founders)
+  in
+  let by_fold b =
+    let s = fold_set () in
+    Fold.adopt_signer_set s (Some b);
+    List.length s.s_keys = 3
+  in
+  let by_policy b =
+    match Circle_signer_set.of_body b with
+    | Error _ -> false
+    | Ok c -> (adopt (trust founders) [ c ]).adopted <> []
+  in
+  let promote =
+    set_bytes
+      [ entry ~name:"Mike" mike; entry ~name:"Roman" roman; entry carol ]
+  in
+  let by = [ mike; roman; carol ] in
+  let domain = Release.signer_set_domain in
+  let cases =
+    [
+      ("a well-formed promotion", true, body ~domain ~by promote);
+      ( "a signature entry that is not an object",
+        false,
+        body ~extra:[ `Int 5 ] ~domain ~by promote );
+      ( "a signature entry whose key is not an ed25519 key",
+        false,
+        body
+          ~extra:
+            [ `Assoc [ ("key", `String "nope"); ("signature", `String "x") ] ]
+          ~domain ~by promote );
+      ( "an entry with an empty name",
+        false,
+        body ~domain ~by
+          (set_bytes
+             [
+               entry ~name:"Mike" mike;
+               entry ~name:"Roman" roman;
+               entry ~name:"" carol;
+             ]) );
+      ( "an entry whose identity is not an ed25519 key",
+        false,
+        body ~domain ~by
+          (set_bytes
+             [
+               entry ~name:"Mike" mike;
+               entry ~name:"Roman" roman;
+               entry ~identity:(`String "nope") carol;
+             ]) );
+    ]
+  in
+  List.iter
+    (fun (what, want, b) ->
+      Alcotest.(check (pair bool bool))
+        (what ^ ": the fold and the update state agree")
+        (want, want)
+        (by_fold b, by_policy b))
+    cases;
+  let revocation fields =
+    body ~domain:Release.revocation_domain ~by:[ mike ]
+      (Yojson.Safe.to_string
+         (`Assoc
+            ([
+               ("format", `String "digestif-revocation-v0");
+               ("key", `String (Keys.public roman));
+             ]
+            @ fields)))
+  in
+  let revokes_by_fold b =
+    let s = fold_set () in
+    Fold.apply_set_revocation s (Some b);
+    Fold.halted s
+  in
+  let revokes_by_policy b =
+    match Circle_revocation.of_body b with
+    | Error _ -> false
+    | Ok r ->
+        (Policy.apply_revocations (trust founders) [ r ]).revoked
+        = [ Keys.public roman ]
+  in
+  List.iter
+    (fun (what, want, b) ->
+      Alcotest.(check (pair bool bool))
+        (what ^ ": the fold and the update state agree")
+        (want, want)
+        (revokes_by_fold b, revokes_by_policy b))
+    [
+      ( "a revocation",
+        true,
+        revocation [ ("revoked_at", `String "2026-10-29T00:00:00.000Z") ] );
+      ("a revocation with no revoked_at", false, revocation []);
+    ]
+
 let test_chain_in_any_order () =
   let promote =
     signer_set ~by:[ mike; roman; carol ] (founders @ [ signer "Carol" carol ])
@@ -7610,6 +7733,7 @@ let () =
           t "needs new keys" test_change_needs_new_keys;
           t "set of one" test_change_to_one_signer;
           t "a chain in any order" test_chain_in_any_order;
+          t "one document, both readers" test_one_document_both_readers;
           t "a manifest names no signers" test_manifest_signers_refused;
           t "the channel's signers/" test_signers_channel;
           t "the admission halt" test_signer_halt;
