@@ -264,16 +264,6 @@ type row = {
    reads the source and is not its author, signed inside that author's cutoff, of a source this
    node holds. The credit a record names is not looked at. *)
 let counted c =
-  (* A source is read once however many records name it. *)
-  let sources = Hashtbl.create 64 in
-  let source c about =
-    match Hashtbl.find_opt sources about with
-    | Some s -> s
-    | None ->
-        let s = source c about in
-        Hashtbl.replace sources about s;
-        s
-  in
   Store.Items.select c.log ~now:c.now "WHERE subject = 'adoption'" []
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
          compare (a.created_at, a.hash) (b.created_at, b.hash))
