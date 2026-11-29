@@ -46,6 +46,13 @@ test("a repeated question sharing a line with a new one is dropped alone", () =>
   assert.deepEqual(r.dropped, ["Has anyone used a fake clock for timer tests?"]);
 });
 
+test("context after a repeated question on its line goes with it, and a new question on that line stays", () => {
+  const ctx = "Questions:\n- Has anyone used a fake clock for timer tests? We tried sinon and it hung.\n- Which region? We think eu.\n";
+  assert.equal(dropRepeatedQuestions(ctx, [asked]).note, "Questions:\n- Which region? We think eu.\n");
+  const only = "Questions:\n- Has anyone used a fake clock for timer tests? We tried sinon and it hung.\n";
+  assert.equal(dropRepeatedQuestions(only, [asked]).note, "Questions:\nNothing.\n");
+});
+
 test("a Questions part left empty reads Nothing, and a note with no repeat is untouched", () => {
   const same = "Stuck on: timers.\nQuestions: Has anyone used a fake clock for timer tests?\n";
   assert.equal(dropRepeatedQuestions(same, [asked]).note, "Stuck on: timers.\nQuestions:\nNothing.\n");
