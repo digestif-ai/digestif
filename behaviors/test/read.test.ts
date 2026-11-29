@@ -9,7 +9,7 @@ import { afterEach, beforeEach, test as nodeTest, type TestContext } from "node:
 import { MEMBERS_PAGE } from "../src/context.ts";
 import { USAGE_LIMIT_MARGIN_MS } from "../src/nightly.ts";
 import { buildReadPrompt, emptyState, LEFT_MORE, loadConfig, loadState, localDay, parseReadContext, READ_RETRY_DELAYS_MS, readStateDir, runRead, saveState, sentence } from "../src/read.ts";
-import { CHECK_FIRST, INBOX_PROMPT_FILE, QUOTE_MAX, TAKEN_MAX, checkFiled, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
+import { CHECK_FIRST, INBOX_PROMPT_FILE, noticeTitles, QUOTE_MAX, TAKEN_MAX, checkFiled, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
 import { ALWAYS_ON_FILE } from "../src/writer.ts";
 import { assertGone } from "./processes.ts";
 import { noLoopback } from "./loopback.ts";
@@ -67,6 +67,8 @@ let denyList: { kind: string; value: string }[]; // GET /rules/deny: the member'
 /** Every POST /inbox_agent/runs body, and whether the node answers it (false: HTTP 500). */
 let posted: { reviews: { hash: string; review: string }[]; answers: { item: string; text: string; send: boolean }[]; items: Record<string, unknown>[]; practices: { text: string; about: string; credit: { title: string; detail: string; send: boolean } }[] }[];
 let nodeRecords: boolean;
+/** Every POST /inbox_agent/retries body: one press's reply (DIG-825). */
+let retryReplies: { request: number; text: string }[];
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "digestif-read-test-"));
@@ -111,6 +113,7 @@ beforeEach(async () => {
   inboxPrompt = { text: "INBOX PROMPT: file work with gh in acme/digestif." };
   denyList = [];
   posted = [];
+  retryReplies = [];
   nodeRecords = true;
   quiet = null;
   messages = {};
@@ -170,6 +173,13 @@ beforeEach(async () => {
             problems: [],
           }),
         );
+      });
+    } else if (u.pathname === "/api/v0/inbox_agent/retries" && req.method === "POST") {
+      let body = "";
+      req.on("data", (b: Buffer) => (body += b));
+      req.on("end", () => {
+        retryReplies.push(JSON.parse(body) as { request: number; text: string });
+        res.end("{}");
       });
     } else if (u.pathname === "/api/v0/brief") {
       res.end(JSON.stringify({ text: "BRIEF: I work on compilers." }));
@@ -766,6 +776,61 @@ test("draft_replies must be a list of hashes", () => {
   assert.throws(() => parseReadContext(JSON.stringify({ ...context(), draft_replies: "sha256:9" })), /draft_replies/);
   assert.deepEqual(parseReadContext(JSON.stringify(context())).draftReplies, []);
   assert.equal(parseReadContext(JSON.stringify(context())).readCircle, true);
+});
+
+/** A retry of a "Could not file" notice about note sha256:9, whose one idea was kept as failed (DIG-824, retryFiling). */
+const retryContext = (presses: number[]) => {
+  messages = { "sha256:9": { voice: "agent", kind: "summary", text: "Ed: retries should back off.", author: { identity: OTHER }, created_at: "2026-11-01T00:00:00Z" } };
+  inbox = [inboxItem(1, { id: "notice-1", kind: "notice", title: "Could not file Ed's idea: Back off retries", detail: "Ed had it. It could not be filed: it filed nothing." })];
+  mkdirSync(readStateDir(data), { recursive: true });
+  writeFileSync(join(readStateDir(data), "failed.json"), JSON.stringify({ "sha256:9 0": { ref: "m1", title: "Back off retries", body: "Exponential backoff." } }));
+  writeFileSync(fileAnswerFile, '{"filed": "acme/digestif#12"}');
+  const filing_retries = presses.map((request) => ({ request, item: "notice-1", hash: "sha256:9" }));
+  return parseReadContext(JSON.stringify({ ...context(), filing_retries, read_circle: false }));
+};
+
+test("a press of Try again files the notice's failed idea and writes one reply for it, and reads no circle (DIG-825)", async () => {
+  assert.equal(await runRead({ ctx: retryContext([7]), log: () => {} }), 0);
+  assert.equal(filingRuns().length, 1);
+  assert.equal(inboxRuns().length, 0, "no reading run: the circle is not read");
+  assert.equal(posted.length, 0, "nothing goes to inbox_agent/runs");
+  assert.equal(retryReplies.length, 1);
+  assert.equal(retryReplies[0]!.request, 7);
+  assert.match(retryReplies[0]!.text, /^Filed Back off retries: .*12$/);
+});
+
+test("a retry pressed twice writes one reply a press, and the second finds the idea already filed (DIG-825)", async () => {
+  assert.equal(await runRead({ ctx: retryContext([7, 8]), log: () => {} }), 0);
+  assert.equal(filingRuns().length, 1, "the idea is filed once");
+  assert.deepEqual(retryReplies.map((r) => r.request), [7, 8]);
+  assert.match(retryReplies[0]!.text, /^Filed Back off retries: /);
+  assert.match(retryReplies[1]!.text, /^Already filed Back off retries: /);
+});
+
+test("a retry whose note is gone writes no reply, so the node settles the press failed (DIG-825)", async () => {
+  const ctx = retryContext([7]);
+  messages = {};
+  const lines: string[] = [];
+  assert.equal(await runRead({ ctx, log: (l) => lines.push(l) }), 0);
+  assert.deepEqual(retryReplies, []);
+  assert.equal(filingRuns().length, 0);
+  assert.ok(lines.some((l) => l.includes("is gone")));
+});
+
+test("filing_retries must be a list of requests, and is empty by default (DIG-825)", () => {
+  assert.throws(() => parseReadContext(JSON.stringify({ ...context(), filing_retries: [{ request: "1", item: "a", hash: "b" }] })), /filing_retries/);
+  assert.throws(() => parseReadContext(JSON.stringify({ ...context(), filing_retries: "x" })), /filing_retries/);
+  assert.deepEqual(parseReadContext(JSON.stringify(context())).filingRetries, []);
+  assert.deepEqual(parseReadContext(JSON.stringify({ ...context(), filing_retries: [{ request: 3, item: "a", hash: "b", extra: 1 }] })).filingRetries, [{ request: 3, item: "a", hash: "b" }]);
+});
+
+test("a notice's idea titles are read back from the lines workNotice wrote, or from the title of a one-idea notice (DIG-825)", () => {
+  const detail = ["Ed had them, in their note: https://x/feed/1.", "- Filed Back off retries, as https://github.com/acme/digestif/issues/1.", "- Already filed Test the ceiling, as ISS-2.", "- Could not file Cache the feed: it named no URL."].join("\n");
+  assert.deepEqual(noticeTitles("Filed 2 of Ed's 3 ideas", detail), ["Back off retries", "Test the ceiling", "Cache the feed"]);
+  assert.deepEqual(noticeTitles("Could not file Ed's idea: Back off retries", "Ed had it. It could not be filed: nope."), ["Back off retries"]);
+  assert.deepEqual(noticeTitles("Something else", "nothing"), []);
+  assert.deepEqual(noticeTitles("Filed 1 of Ed's 2 ideas", ["Ed had them.", "- Filed Cache: the feed, as ISS-2.", "- Could not file Plan: the retry: it named no URL."].join("\n")), ["Cache: the feed", "Plan: the retry"], "a title may hold a colon");
+  assert.deepEqual(noticeTitles("Could not file Ed's idea: Cache: the feed", "Ed had it."), ["Cache: the feed"]);
 });
 
 test("an idea the run chose is filed by a second run with tools that never sees the message; the member gets a work notice and the author a credit", async () => {

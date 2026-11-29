@@ -1167,17 +1167,28 @@ let question_list =
   cmd "list"
     "The questions the agent may close before a note, as JSON, oldest first: \
      each open question this member asked that someone else has answered and \
-     that they have not closed or reopened themselves, with its answers."
+     that they have not closed or reopened themselves, with its answers. With \
+     $(b,--recent) DAYS it is read-only and lists instead every question the \
+     member asked in the last DAYS days, open or closed, with asked_at, state \
+     and every reply, the replies to the note it came from included."
     Term.(
-      const (fun dir ->
+      const (fun dir recent ->
           with_node dir (fun n ->
               Digestif_web.Store.init n.log;
+              let c = Digestif_web.Api.ctx_of n in
               print_endline
                 (Yojson.Safe.to_string
                    (`List
-                      (Digestif_web.Api.Questions.open_answered
-                         (Digestif_web.Api.ctx_of n))))))
-      $ data_dir)
+                      (match recent with
+                      | None -> Digestif_web.Api.Questions.open_answered c
+                      | Some days ->
+                          Digestif_web.Api.Questions.recent c ~days)))))
+      $ data_dir
+      $ Arg.(
+          value
+          & opt (some int) None
+          & info [ "recent" ] ~docv:"DAYS"
+              ~doc:"List the member's questions of the last DAYS days."))
 
 let question_close =
   let id =
@@ -3326,7 +3337,8 @@ let run =
                  || now -. !last >= float_of_int interval
                  || Atomic.get sync_wanted
                  || B.nightly_run_wanted behaviors
-                 || Digestif_web.Store.Reviews.drafts_waiting bnode.log
+                 || (Digestif_web.Store.Reviews.drafts_waiting bnode.log
+                    || Digestif_web.Store.Retries.waiting bnode.log)
                     && not (B.is_running behaviors B.Read))
             then begin
               last := now;

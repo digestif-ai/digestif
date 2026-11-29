@@ -9137,11 +9137,64 @@ let note_reply_is_a_candidate_answer () =
         (Api.Inbox.answers_until (Api.ctx_of n) r
         = Some (Api.unix r.created_at +. Item.question_lapse)))
     qs;
+  (* DIG-791: the recent list is read-only and shows both questions with the reply to the note. *)
+  let recent = Api.Questions.recent (Api.ctx_of n) ~days:14 in
+  Alcotest.(check (list string))
+    "both asked in the window, open" [ "open"; "open" ]
+    (List.map (s "state") recent);
+  List.iter
+    (fun q ->
+      Alcotest.(check bool) "has asked_at" true (s "asked_at" q <> "");
+      Alcotest.(check (list string))
+        "the note's reply listed" [ reply ]
+        (List.map (s "hash") (list (member "note_replies" q)));
+      Alcotest.(check int) "never an answer" 0
+        (List.length (list (member "answers" q))))
+    recent;
+  Alcotest.(check int)
+    "the closer's list is unchanged" 2
+    (List.length (Api.Questions.open_answered (Api.ctx_of n)));
   (* It is a candidate only: a close cannot name it. *)
   let qid = (List.hd qs).id in
   Alcotest.(check bool)
     "a close cannot name it" true
     (Result.is_error (Api.Questions.close (Api.ctx_of n) qid ~answer:reply))
+
+(* DIG-791: `question list --recent` lists the member's own questions of the window, oldest first,
+   open or closed, with or without replies; it leaves out an older question and another member's. *)
+let questions_recent_window () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let now = Unix.gettimeofday () in
+  let ago d = Time_fmt.of_unix (now -. (d *. 86400.)) in
+  let add id d title =
+    Store.Items.add n.log ~id ~hash:("sha256:" ^ id) ~author:me
+      ~item:(question title) ~to_:Circle ~created_at:(ago d) ~sent_at:(ago d) ()
+  in
+  add "q-old" 20. "Asked long ago?";
+  add "q-closed" 10. "Closed one?";
+  add "q-open" 3. "Open, no replies?";
+  ignore (peer_item n pia (question "Pia's own question?"));
+  let _ =
+    call ~meth:"PUT"
+      ~body:(`Assoc [ ("closed", `Bool true) ])
+      "items/q-closed/close"
+  in
+  let recent = Api.Questions.recent (Api.ctx_of n) ~days:14 in
+  Alcotest.(check (list string))
+    "own, in the window, oldest first" [ "q-closed"; "q-open" ]
+    (List.map (s "id") recent);
+  Alcotest.(check (list string))
+    "closed and open" [ "closed"; "open" ]
+    (List.map (s "state") recent);
+  let last = List.nth recent 1 in
+  Alcotest.(check (pair int int))
+    "no replies, still listed" (0, 0)
+    ( List.length (list (member "answers" last)),
+      List.length (list (member "note_replies" last)) )
 
 (* ISS-83154: the Inbox agent answers a note as well as a question: within the brief, a reply in
    the circle in the agent's voice; else a draft reply the member reads on the work notice about the
@@ -9318,6 +9371,195 @@ let inbox_agent_note_replies () =
   Alcotest.(check int)
     "nor one gone" 404
     (fst (call ~meth:"POST" "messages/sha256:nope/draft-reply"))
+
+(* DIG-825: Try again on a node's own "Could not file" notice. Each press is a row of its own and
+   gets one unsigned reply, kept on this machine as one of the item's retry.replies, never an
+   answer; the item says asked until the read run writes the last reply, and a press the run
+   did not answer fails. *)
+let inbox_retry_filing () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let note text =
+    peer_write n pia "summary" (Content.summary_body ~text ~voice:"agent" ())
+  in
+  let n1 = note "Shard specs by file." in
+  let n2 = note "Cache the feed." in
+  let st, r =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("reviews", `List []);
+             ("answers", `List []);
+             ( "items",
+               `List
+                 [
+                   `Assoc
+                     [
+                       ("subject", `String "work");
+                       ("title", `String "Could not file Pia's idea: Shard specs");
+                       ("about", `String n1);
+                     ];
+                   `Assoc
+                     [
+                       ("subject", `String "work");
+                       ("title", `String "Filed Pia's idea: Cache the feed");
+                       ("about", `String n2);
+                     ];
+                 ] );
+           ])
+      "inbox_agent/runs"
+  in
+  Alcotest.(check int) "recorded" 200 st;
+  let id, filed_id =
+    match list (member "items" r) with
+    | [ a; b ] -> (s "id" a, s "id" b)
+    | _ -> Alcotest.fail "two notices written"
+  in
+  let page i = snd (call ("items/" ^ i)) in
+  Alcotest.(check bool) "no retry before a press" true (member "retry" (page id) = `Null);
+  let press () = call ~meth:"POST" ("items/" ^ id ^ "/retry-filing") in
+  let st, first = press () in
+  Alcotest.(check int) "answered at once" 202 st;
+  Alcotest.(check string)
+    "asked" "asked"
+    (s "status" (member "retry" first));
+  Alcotest.(check int)
+    "no reply yet" 0
+    (List.length (list (member "replies" (member "retry" first))));
+  Alcotest.(check bool) "waits for a read run" true (Store.Retries.waiting n.log);
+  (* Pressed twice: a second row, and so a second reply. *)
+  Alcotest.(check int) "pressed again" 202 (fst (press ()));
+  let handed = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
+  Alcotest.(check int) "both handed" 2 (List.length handed);
+  Alcotest.(check bool) "none waits now" false (Store.Retries.waiting n.log);
+  let ctx =
+    Behaviors.context
+      ~retries:(List.map (fun (p : Store.Retries.press) -> (p.p_id, id, n1)) handed)
+      ~hook:Read ~dir:n.dir ~digestif:"digestif" ~api:None ~sources:[]
+      ~now:(Unix.gettimeofday ())
+      ~deadline:(Unix.gettimeofday () +. 60.)
+      ()
+  in
+  Alcotest.(check int)
+    "the run is handed both, each with its note" 2
+    (List.length (list (member "filing_retries" ctx)));
+  Alcotest.(check string)
+    "the note" n1
+    (s "hash" (List.hd (list (member "filing_retries" ctx))));
+  Alcotest.(check string)
+    "still asked while a handed press has no reply" "asked"
+    (s "status" (member "retry" (page id)));
+  let p1, p2 =
+    match handed with
+    | [ (a : Store.Retries.press); (b : Store.Retries.press) ] ->
+        (a.p_id, b.p_id)
+    | _ -> Alcotest.fail "two presses"
+  in
+  let reply request text =
+    call ~meth:"POST"
+      ~body:(`Assoc [ ("request", `Int request); ("text", `String text) ])
+      "inbox_agent/retries"
+  in
+  Alcotest.(check int)
+    "the first reply is kept" 200
+    (fst (reply p1 "Filed Shard specs: acme/digestif#1"));
+  let r1 = member "retry" (page id) in
+  Alcotest.(check string) "the other press still waits" "asked" (s "status" r1);
+  Alcotest.(check (list string))
+    "one reply" [ "Filed Shard specs: acme/digestif#1" ]
+    (List.map (s "text") (list (member "replies" r1)));
+  Alcotest.(check int)
+    "a reply is taken once" 422
+    (fst (reply p1 "Filed Shard specs: acme/digestif#2"));
+  Alcotest.(check int)
+    "and only for a press that was handed" 422
+    (fst (reply 9999 "Filed something"));
+  Alcotest.(check int)
+    "never empty" 422
+    (fst (reply p2 "  "));
+  Alcotest.(check int)
+    "the second press's reply" 200
+    (fst (reply p2 "Already filed Shard specs: acme/digestif#1"));
+  let r2 = member "retry" (page id) in
+  Alcotest.(check string) "answered" "answered" (s "status" r2);
+  Alcotest.(check (list string))
+    "one reply a press, oldest first"
+    [
+      "Filed Shard specs: acme/digestif#1";
+      "Already filed Shard specs: acme/digestif#1";
+    ]
+    (List.map (s "text") (list (member "replies" r2)));
+  Alcotest.(check int)
+    "never an answer of the item" 0
+    (List.length (list (member "answers" (page id))));
+  (* A press the read run ended without answering fails, saying why. *)
+  ignore (press ());
+  ignore (Store.Retries.hand n.log ~at:(Time_fmt.now ()));
+  Store.Retries.settle n.log ~at:(Time_fmt.now ())
+    ~why:"Your agent wrote no reply.";
+  let r3 = member "retry" (page id) in
+  Alcotest.(check string) "failed" "failed" (s "status" r3);
+  Alcotest.(check (pair string string))
+    "the third press's reply says why"
+    ("failed", "Your agent wrote no reply.")
+    (match List.rev (list (member "replies" r3)) with
+    | last :: _ -> (s "status" last, s "text" last)
+    | [] -> ("", ""));
+  (* A press left waiting past the read run's deadline reads as failed. *)
+  ignore (press ());
+  (match List.rev (Store.Retries.of_item n.log id) with
+  | (p : Store.Retries.press) :: _ ->
+      Store.Retries.set n.log p.p_id ~status:"handed"
+        ~at:"2000-01-01T00:00:00Z" ~reply:None
+  | [] -> Alcotest.fail "the press is kept");
+  Alcotest.(check string)
+    "a press handed to a run that never answered reads as failed" "failed"
+    (s "status" (member "retry" (page id)));
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
+  (* A press never handed to any run (none started) and left past the deadline reads as failed too. *)
+  ignore (press ());
+  (match List.rev (Store.Retries.of_item n.log id) with
+  | (p : Store.Retries.press) :: _ ->
+      Alcotest.(check string) "it was asked" "asked" p.p_status;
+      Store.Retries.set n.log p.p_id ~status:"asked"
+        ~at:"2000-01-01T00:00:00Z" ~reply:None
+  | [] -> Alcotest.fail "the press is kept");
+  Alcotest.(check string)
+    "an ask left asked reads as failed" "failed"
+    (s "status" (member "retry" (page id)));
+  Store.Retries.set n.log
+    (match List.rev (Store.Retries.of_item n.log id) with
+    | (p : Store.Retries.press) :: _ -> p.p_id
+    | [] -> 0)
+    ~status:"failed" ~at:(Time_fmt.now ()) ~reply:(Some "left");
+  (* A retry racing an ordinary read run, in the order the node does it: the run is spawned (it
+     hands what is asked, read_circle true), a press comes while it runs, the run is reaped (it
+     settles what it was handed). The press stays asked, is not failed, and goes to the next run. *)
+  ignore (press ());
+  let before = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
+  Alcotest.(check int) "a press made before the spawn goes to that run" 1 (List.length before);
+  ignore (press ());
+  Alcotest.(check bool) "the press made while it runs waits" true (Store.Retries.waiting n.log);
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"No reply to it was recorded.";
+  let waiting = List.filter (fun (p : Store.Retries.press) -> p.p_status = "asked") (Store.Retries.of_item n.log id) in
+  Alcotest.(check int) "reaping the run leaves it asked" 1 (List.length waiting);
+  Alcotest.(check string) "and the page says asked" "asked" (s "status" (member "retry" (page id)));
+  Alcotest.(check bool) "so the next pass wants a read run" true (Store.Retries.waiting n.log);
+  let next = Store.Retries.hand n.log ~at:(Time_fmt.now ()) in
+  Alcotest.(check (list int)) "and the next run is handed it"
+    (List.map (fun (p : Store.Retries.press) -> p.p_id) waiting)
+    (List.map (fun (p : Store.Retries.press) -> p.p_id) next);
+  Store.Retries.settle n.log ~at:(Time_fmt.now ()) ~why:"The run that retries it failed.";
+  (* Only a node's own Could not file notice takes one. *)
+  Alcotest.(check int)
+    "not a notice that filed" 422
+    (fst (call ~meth:"POST" ("items/" ^ filed_id ^ "/retry-filing")));
+  Alcotest.(check int)
+    "nor one gone" 404
+    (fst (call ~meth:"POST" "items/nope/retry-filing"))
 
 let inbox_drafts_and_sending () =
   let n = demo () in
@@ -16403,6 +16645,8 @@ let () =
           Alcotest.test_case "a quote's paragraph" `Quick source_find;
           Alcotest.test_case "the Inbox agent: replies to notes" `Quick
             inbox_agent_note_replies;
+          Alcotest.test_case "Try again on a Could not file notice" `Quick
+            inbox_retry_filing;
           Alcotest.test_case "the Inbox agent: practices from the circle" `Quick
             inbox_practices;
           Alcotest.test_case
@@ -16414,6 +16658,8 @@ let () =
             note_questions_and_closer;
           Alcotest.test_case "a reply to a note is a candidate answer" `Quick
             note_reply_is_a_candidate_answer;
+          Alcotest.test_case "the recent questions of the window" `Quick
+            questions_recent_window;
           Alcotest.test_case "the Inbox: the node's items and the digest" `Quick
             inbox_node_items_and_digest;
           Alcotest.test_case "the Inbox: the node's notices clear themselves"

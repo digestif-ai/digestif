@@ -1,0 +1,6 @@
+Worked on: the fetcher's retry logic and its docs.
+Learned: a polite backoff beats a fixed delay.
+Stuck on: the timer tests are flaky.
+Questions:
+- Has anyone used a fake clock for timer tests?
+- Which relay region answers fastest from Europe?
