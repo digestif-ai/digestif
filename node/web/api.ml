@@ -4120,7 +4120,14 @@ module Inbox = struct
      record the deny layer refuses, or that would pass the envelope cap, is not written. The credit
      stays sent whatever happens here. *)
   let write_adoption_records c ~me ~(item : Item.t) ~hash ~have =
+    let owed =
+      List.filter
+        (fun (i : Ideas.idea) -> not (List.mem (i.title, i.quote) have))
+        (Ideas.ideas_of_credit ~title:item.title ~detail:item.detail
+           ~quote:item.quote)
+    in
     match item.about with
+    | _ when owed = [] -> ()
     | None -> ()
     | Some about -> (
         match adoption_readers c ~me about with
@@ -4144,8 +4151,7 @@ module Inbox = struct
             | _, Ok keys ->
                 List.iter
                   (fun (i : Ideas.idea) ->
-                    if not (List.mem (i.title, i.quote) have) then
-                      let record : Item.t =
+                    let record : Item.t =
                         {
                           kind = "notice";
                           subject = Some "adoption";
@@ -4187,8 +4193,7 @@ module Inbox = struct
                               ~closes_unix:
                                 (Item.closes_at ~kind:"notice" ~sent:(unix at)
                                    ~deadline:None ~answered:false)))
-                  (Ideas.ideas_of_credit ~title:item.title ~detail:item.detail
-                     ~quote:item.quote)))
+                  owed))
 
   (* The credit [r] was just signed as [hash]: with the setting on, its records. *)
   let adopt_records c (r : I.row) ~hash =
@@ -4206,15 +4211,26 @@ module Inbox = struct
   let write_owed_adoptions c =
     match (self_identity c, Store.Adoption.since (log c)) with
     | Some me, Some since ->
-        let own =
+        let select () =
           I.select (log c) ~now:c.now
             "WHERE author = ?2 AND subject IN ('credit', 'adoption')"
             [ Log.s me ]
         in
+        (* A record row left unsigned by a crash between its insert and its signing is dropped, so
+           the record is written again and no stale draft stays beside it. *)
+        List.iter
+          (fun (r : I.row) ->
+            if r.item.subject = Some "adoption" && r.hash = None then
+              I.discard (log c) r.id)
+          (select ());
+        let own = select () in
         let written credit =
           List.filter_map
             (fun (r : I.row) ->
-              if r.item.subject = Some "adoption" && r.item.credit = Some credit
+              if
+                r.item.subject = Some "adoption"
+                && r.item.credit = Some credit
+                && r.hash <> None
               then Some (r.item.title, r.item.quote)
               else None)
             own
@@ -9028,7 +9044,10 @@ let send_notes node =
   let c = ctx_of node in
   Notes.send c;
   (* DIG-808: the adoption records owed for credits signed since writing was turned on. *)
-  Inbox.write_owed_adoptions c;
+  (try Inbox.write_owed_adoptions c
+   with e ->
+     Printf.eprintf "%s adoption records: %s\n" (Time_fmt.now ())
+       (Printexc.to_string e));
   (* An adopted suggestion this member wrote becomes the circle's live prompt (Prompts). *)
   Prompts.adopt_due c;
   (* An offered practice picked from the digest or a phone is adopted, or dropped (ISS-85004). *)
