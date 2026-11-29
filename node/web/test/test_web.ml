@@ -12808,6 +12808,31 @@ let removal_circle ~dee_admin =
   (Api.Phones.sync_first := fun n -> ignore (I.sync ~transport:net n));
   (host, host_identity, dee_identity, admin)
 
+(* ISS-188186: every member holding a key of the circle's signer set reads as an admin on every
+   node, not only this node's own member: a second admin bound by the circle's fold reads as one on
+   the host's Members page and member page, and a member holding no key reads as a member. *)
+let a_second_admin_reads_as_admin () =
+  let role_of ~dee_admin =
+    let host, host_identity, dee, _ = removal_circle ~dee_admin in
+    let call = call host (session host) in
+    let roles =
+      List.map
+        (fun m -> (s "identity" m, s "role" m))
+        (list (snd (call "members")))
+    in
+    ( List.assoc host_identity roles,
+      List.assoc dee roles,
+      s "role" (snd (call ("members/" ^ enc dee))) )
+  in
+  Alcotest.(check (triple string string string))
+    "Dee holds a key: an admin on the list and her page"
+    ("admin", "admin", "admin")
+    (role_of ~dee_admin:true);
+  Alcotest.(check (triple string string string))
+    "Dee holds none: a member"
+    ("admin", "member", "member")
+    (role_of ~dee_admin:false)
+
 let admin_removes_member () =
   let host, host_identity, dee, admin = removal_circle ~dee_admin:false in
   Alcotest.(check bool)
@@ -16356,6 +16381,8 @@ let () =
           Alcotest.test_case "access" `Quick access;
           Alcotest.test_case "second node cookie" `Quick second_node_cookie;
           Alcotest.test_case "signers and the halt" `Quick signers_and_the_halt;
+          Alcotest.test_case "a second admin reads as admin" `Quick
+            a_second_admin_reads_as_admin;
           Alcotest.test_case "deny layer" `Quick deny;
           Alcotest.test_case "deny list for the phone" `Quick deny_share;
           Alcotest.test_case "api" `Quick api;

@@ -425,16 +425,16 @@ let the_token_is_never_an_argument () =
   let config =
     Cf.curl_config ~meth:"GET" ~path:"/user/tokens/verify" ~token:"a\"b\\c"
       ~body:None
-  in
+  and argv = Curl.argv ~proto:"=https" ~connect_timeout:10 ~max_time:60 in
   Alcotest.(check bool)
     "the config carries it, quoted" true
     (contains config {|header = "Authorization: Bearer a\"b\\c"|});
   Alcotest.(check bool)
     "curl reads its config from stdin" true
-    (Array.exists (( = ) "-K") Cf.curl_argv);
+    (Array.exists (( = ) "-K") argv);
   Alcotest.(check bool)
     "no argument carries a token" false
-    (Array.exists (fun a -> contains a "Bearer") Cf.curl_argv)
+    (Array.exists (fun a -> contains a "Bearer") argv)
 
 (* DIG-349: the circles an operator's relay hosts, named by a root's short form or any prefix of at
    least 8 that names one. *)

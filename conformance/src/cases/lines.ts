@@ -29,6 +29,8 @@ export const LINES = {
   relayRelease:
     "Relay release: a relay serves it to every reader, a newcomer included, without checking its release signatures, and refuses one without a `document` and a `signatures` list.",
   signerSet: "Signer set: a relay refuses a `signer_set` without a `document` and a `signatures` list.",
+  signerSetReplay:
+    "Signer-set replay: a `signer_set` whose document the fold already adopted changes nothing when posted again, so an admin a later set removed is not seated again and their admin key revokes nobody.",
   prompt:
     "Prompt: a relay serves it to every reader, a newcomer included, and refuses one whose `suggestion` and `text` are not strings.",
   relayVersion:
