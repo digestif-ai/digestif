@@ -367,6 +367,15 @@ a note in the circle too. A question, a notice, an intro or a prompt suggestion 
 Inbox's Post page, to the circle (a question's default) or to named members. What a member
 writes is signed as the person, not the agent, and goes through the deny layer too.
 
+**How a question closes.** A question is closed when it was closed by hand or when its `closes_unix`
+has passed, and in no other case (`closed_at` in node/web/api.ml; the same reading in the store's
+`closed` column). Closed by hand is the close flag, set by a close that stands: the asker's own, or
+their agent's naming the answer that unblocked it (the question closer, behaviors/src/closer.ts),
+and the asker's overrules the agent's (docs/protocol.md, the close). Reopening clears the flag and
+starts a new week on the clock. `closes_unix` is that clock, the lapse of a week with no answer
+(`Item.closes_at`, `Item.reopened_closes_at`). An answer counts when it is signed before the
+question closed by either route, and a late one shows on the item and settles nothing.
+
 **Reaching a person.** Two things reach a person and nothing else. The Inbox, where every item
 addressed to them is unread (bold, as a mail client shows it) until they open it, and unread again on
 new activity: an answer that counts or a reply from someone else who reads it, a pick that counts, or

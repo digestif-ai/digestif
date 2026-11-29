@@ -3305,7 +3305,10 @@ module Inbox = struct
     (* DIG-102: an item's own signed time, which its lapse is counted from, is in the Z form or
        the item is unreadable, as a choice's deadline is (DIG-555). *)
     | Some author, Some (to_, item)
-      when Time_fmt.is_z at && not (Item.local_subject item.subject) ->
+      when Time_fmt.is_z at
+           && (not (Item.local_subject item.subject))
+           (* DIG-822: the cutoff rule of answers, closes and picks (in_force). *)
+           && in_force c r ->
         (* ISS-52614: the node's own items reach the member New, though signed as theirs. *)
         let read_at =
           if Some author = self_identity c && item.voice <> "node" then Some at
@@ -3367,8 +3370,16 @@ module Inbox = struct
      admission first. [fold_state] is recorded once the pass has used it. *)
   let index_pass c ~priv ~change ~fold_state =
     let l = log c in
-    if change <> Fold_keys.Unchanged then
-      I.forget_unread ?authors:(Fold_keys.authors change) l;
+    if change <> Fold_keys.Unchanged then begin
+      let authors = Fold_keys.authors change in
+      I.forget_unread ?authors l;
+      (* DIG-822: an item indexed before its author's revoke arrived, now past the cutoff. *)
+      I.forget_read l
+        (List.filter
+           (fun h ->
+             match Log.find l h with Some r -> not (in_force c r) | None -> false)
+           (I.read_hashes ?authors l))
+    end;
     let each kind f =
       let pass = I.unindexed l kind in
       let x =

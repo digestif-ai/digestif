@@ -10880,6 +10880,47 @@ let inbox_follow_up_membership_is_the_cutoff () =
        (fun i -> s "id" i = mine)
        (list (snd (call "items?limit=200&state=others"))))
 
+(* DIG-822: an item gets the same cutoff rule as an answer. One signed by a revoked key past its
+   cutoff is kept as unreadable and is not listed, whether it was indexed before the revoke or
+   after; one inside the cutoff is listed. *)
+let inbox_item_membership_is_the_cutoff () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let quinn = join_peer n "Quinn Ross" in
+  let quinn2 = second_device n quinn in
+  let listed () =
+    List.map (s "id") (list (snd (call "items?limit=200&state=others")))
+  in
+  let unreadable () =
+    match
+      Log.rows n.Node.log
+        "SELECT count(*) FROM ui_items WHERE kind IS NULL AND local = 0" []
+    with
+    | [ [| v |] ] -> Log.int v
+    | _ -> -1
+  in
+  let inside = peer_item n quinn2 (question "Inside the cutoff") in
+  let before = peer_item n quinn2 (question "Indexed before the revoke") in
+  ignore (call "items");
+  ignore
+    (peer_write n quinn "revoke"
+       (Bodies.make_revoke ~by:quinn.p_identity
+          ~target:(Keys.public quinn2.p_device)
+          ~after_seq:[ (Keys.public quinn2.p_device, 1) ]
+          ~mail_read:[]));
+  let after = peer_item n quinn2 (question "Indexed after the revoke") in
+  ignore (call "items");
+  let ids = listed () in
+  Alcotest.(check bool) "inside the cutoff is listed" true (List.mem inside ids);
+  Alcotest.(check bool)
+    "indexed before the revoke, past the cutoff: not listed" false
+    (List.mem before ids);
+  Alcotest.(check bool)
+    "indexed after the revoke, past the cutoff: not listed" false
+    (List.mem after ids);
+  Alcotest.(check int) "both are kept as unreadable" 2 (unreadable ())
+
 (* DIG-554: a revocation that arrives after a follow-up was decided changes the stored result, the
    same as on a node that had the revoke first. An answer past the cutoff, indexed in an earlier
    pass than the revoke, ends not counting and the question unanswered. *)
@@ -18033,6 +18074,7 @@ let () =
             inbox_answer_refused_at_its_signed_time;
           Alcotest.test_case "the Inbox: a follow-up's membership is the cutoff"
             `Quick inbox_follow_up_membership_is_the_cutoff;
+          Alcotest.test_case "an item past its author's cutoff is unreadable" `Quick inbox_item_membership_is_the_cutoff;
           Alcotest.test_case
             "the Inbox: a revoke after the decision decides again" `Quick
             inbox_follow_up_revoke_after_decision;

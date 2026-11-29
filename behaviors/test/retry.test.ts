@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { fileAll, lockTiming, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
+import { fileAll, lockTiming, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
 
 let dir = "";
 let calls: string[] = [];
@@ -67,6 +67,21 @@ test("a retry files the failed idea, not the filed one, and writes one line each
   assert.deepEqual(calls, ["Two"]);
   assert.deepEqual(r.lines, [`Already filed One: ${A}`, `Filed Two: ${B}`], "one line for each idea the notice lists, in its order");
   assert.equal(r.text, `Already filed One: ${A}\nFiled Two: ${B}`);
+});
+
+test("a notice with no kept ideas, whose title and reason both hold \": \", files the idea again (DIG-882)", async () => {
+  // noticeTitles reads this line back as "Cache: the feed: gh failed", the reason's start on the title.
+  const titles = noticeTitles("Could not file 2 of Ed's ideas", ["Ed had them, in their note: https://x/feed/1.", "- Could not file Cache: the feed: gh failed: auth required."].join("\n"));
+  assert.deepEqual(titles, ["Cache: the feed: gh failed"]);
+  const r = await retry(filer({ "Cache: the feed": { link: A } }), titles, async () => [idea("Cache: the feed")]);
+  assert.deepEqual(calls, ["Cache: the feed"]);
+  assert.deepEqual(r.lines, [`Filed Cache: the feed: ${A}`]);
+  rmSync(join(dir, "filed.json"), { force: true }); // each case is a notice of its own, with no ledger yet
+  const plain = await retry(filer({ "Cache the feed": { link: B } }), ["Cache the feed: gh failed"], async () => [idea("Cache the feed")]);
+  assert.deepEqual(plain.lines, [`Filed Cache the feed: ${B}`]);
+  rmSync(join(dir, "filed.json"), { force: true });
+  const other = await retry(filer({}), ["Cache the feed: gh failed"], async () => [idea("Something else")]);
+  assert.ok(other.lines[0]!.startsWith("Could not file Cache the feed: gh failed"), "a different idea is still not matched");
 });
 
 test("a ledger that cannot be read files nothing and is left as it was; so is a failed.json that cannot", async () => {
