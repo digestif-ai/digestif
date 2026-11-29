@@ -10891,8 +10891,9 @@ let inbox_item_membership_is_the_cutoff () =
   let call = call n c in
   let quinn = join_peer n "Quinn Ross" in
   let quinn2 = second_device n quinn in
+  (* Quinn's questions ask the member, so they wait on them (state=you). *)
   let listed () =
-    List.map (s "id") (list (snd (call "items?limit=200&state=others")))
+    List.map (s "id") (list (snd (call "items?limit=200&state=you")))
   in
   let unreadable () =
     match
