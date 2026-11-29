@@ -5695,6 +5695,20 @@ module Inbox_agent = struct
         | Error (`No_card id) -> keep (Some (id ^ " has no published card."))
         | Error (`Not_signed e) -> keep (Some e))
 
+  (* Who wrote the message a practice was seen in: an item that reached the member, or another
+     member's note. None for a message this node does not hold. *)
+  let message_author c hash =
+    match I.by_hash (log c) ~now:c.now hash with
+    | Some r -> Some r.author
+    | None -> (
+        match Log.find (log c) hash with
+        | Some row when row.signed.envelope.kind = "summary" ->
+            Some
+              (Option.value
+                 (identity_of c row.signed.envelope.author)
+                 ~default:row.signed.envelope.author)
+        | _ -> None)
+
   (* One item the agent wrote: an intro, a share or a behavior as a draft its member sends; work as
      a notice to the member alone, sent at once while they are Active; or a credit, the notice to an
      idea's author that the member's agent filed it (ISS-65274), sent at once only when the reading
@@ -5788,6 +5802,14 @@ module Inbox_agent = struct
       | "credit"
         when adopted <> "" && not (List.mem adopted Item.adopted_values) ->
           Error "credit: adopted is as_work or as_how_agent_works"
+      | "credit"
+        when (adopted = "" || adopted = "as_work")
+             && message_author c about <> Some (List.hd members) ->
+          (* DIG-821: work credited to a member is credited to who wrote the message; a message this
+             node does not hold has no author it can check. *)
+          Error
+            "credit: an as_work credit names the member who wrote the message \
+             it is about"
       | "credit" -> (
           let adopted = if adopted = "" then "as_work" else adopted in
           match to_ () with
@@ -5811,20 +5833,6 @@ module Inbox_agent = struct
                 Ok id
               else
                 Error ("work: the notice could not be sent: " ^ message_of res))
-
-  (* Who wrote the message a practice was seen in: an item that reached the member, or another
-     member's note. None for a message this node does not hold. *)
-  let message_author c hash =
-    match I.by_hash (log c) ~now:c.now hash with
-    | Some r -> Some r.author
-    | None -> (
-        match Log.find (log c) hash with
-        | Some row when row.signed.envelope.kind = "summary" ->
-            Some
-              (Option.value
-                 (identity_of c row.signed.envelope.author)
-                 ~default:row.signed.envelope.author)
-        | _ -> None)
 
   let has_link t =
     let has sub =

@@ -263,9 +263,25 @@ type row = {
   count : int;
 }
 
+(* DIG-821: an as_work credit credits the member who wrote its source. A record whose credit this
+   node holds, adopted as_work, naming one member other than the source's author, is not an
+   adoption of that member's work. A credit this node does not hold is not looked at. *)
+let credit_names_author c (record : Item.t) (src : source) =
+  match record.credit with
+  | None -> true
+  | Some h -> (
+      match Store.Items.by_hash c.log ~now:c.now h with
+      | Some (cr : Store.Items.row)
+        when cr.item.subject = Some "credit"
+             && Item.adopted_of cr.item = Some "as_work" -> (
+          match cr.to_ with
+          | Item.Members [ m ] -> m = src.author
+          | _ -> true)
+      | _ -> true)
+
 (* The records that count, as (source, adopter, idea): not a tombstone, by an admitted author who
    reads the source and is not its author, signed inside that author's cutoff, of a source this
-   node holds. The credit a record names is not looked at. *)
+   node holds, whose as_work credit (if this node holds it) names the source's author. *)
 let counted c =
   Store.Items.select c.log ~now:c.now "WHERE subject = 'adoption'" []
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
@@ -283,7 +299,9 @@ let counted c =
                  then None
                  else
                    match source c about with
-                   | Some src when is_reader src r.author ->
+                   | Some src
+                     when is_reader src r.author
+                          && credit_names_author c r.item src ->
                        Some
                          ( about,
                            r.author,

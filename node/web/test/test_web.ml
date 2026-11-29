@@ -10588,6 +10588,51 @@ let adoption_count_rules () =
     "a source this node does not hold has no rows" []
     (counted_rows (Ideas.count ~about:"sha256:not-held" c))
 
+(* DIG-821: a record whose as_work credit names a member who did not write the source is no
+   adoption of that member's work; one whose credit names the author, an as_how_agent_works one
+   and one whose credit this node does not hold count as before. *)
+let adoption_count_ignores_mismatched_as_work_credit () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let rory = join_peer n "Rory Vale" in
+  let src = peer_item n pia (question "A note") in
+  let held_credit hash ~adopted ~named =
+    let item : Item.t =
+      {
+        (question "Rory is adopting your idea") with
+        kind = "notice";
+        subject = Some "credit";
+        voice = "agent";
+        about = Some src;
+        adopted;
+      }
+    in
+    Store.Items.add n.log ~id:("id-" ^ hash) ~hash ~author:(Keys.public rory.p_identity)
+      ~item
+      ~to_:(Item.Members [ Keys.public named.p_identity ])
+      ~created_at:(Time_fmt.now ()) ~sent_at:(Time_fmt.now ()) ()
+  in
+  let record credit quote =
+    ignore
+      (peer_item n rory
+         (adoption ~about:(Some src) ~credit:(Some credit) ~quote "Back off"))
+  in
+  held_credit "sha256:to-author" ~adopted:(Some "as_work") ~named:pia;
+  held_credit "sha256:to-other" ~adopted:(Some "as_work") ~named:quinn;
+  held_credit "sha256:to-other-default" ~adopted:None ~named:quinn;
+  held_credit "sha256:to-other-how" ~adopted:(Some "as_how_agent_works")
+    ~named:quinn;
+  record "sha256:to-author" "Q1";
+  record "sha256:to-other" "Q2";
+  record "sha256:to-other-default" "Q3";
+  record "sha256:to-other-how" "Q4";
+  record "sha256:not-held" "Q5";
+  Alcotest.(check (list (pair (option string) int)))
+    "the mismatched as_work credits are left out of the count"
+    [ (Some "Q1", 1); (Some "Q4", 1); (Some "Q5", 1) ]
+    (counted_rows (Ideas.count ~about:src (ideas_ctx n)))
+
 let grouped_and_single_credit_one_row () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
@@ -16042,6 +16087,51 @@ let adoption_refused_subject () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "the agent item route wrote an adoption record"
 
+(* DIG-821: the agent's credit route refuses an as_work credit, or one with no adopted field, that
+   names a member who did not write the message, or a message this node does not hold, and writes
+   no draft; an as_how_agent_works credit is unchanged. *)
+let credit_route_checks_the_message_author () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let note = adoption_note n pia in
+  let me = adoption_me n in
+  let drafts () =
+    List.length
+      (Store.Items.select n.log ~now:(Unix.gettimeofday ())
+         "WHERE subject = 'credit'" [])
+  in
+  let credit ?adopted ~about who =
+    Api.Inbox_agent.item (Api.ctx_of n) ~me
+      (`Assoc
+         ([
+            ("subject", `String "credit");
+            ("members", `List [ `String (Keys.public who.p_identity) ]);
+            ("title", `String "Filed: digestif-ai/digestif#12");
+            ("about", `String about);
+          ]
+         @
+         match adopted with
+         | Some a -> [ ("adopted", `String a) ]
+         | None -> []))
+  in
+  let refused name r =
+    Alcotest.(check bool) name true (Result.is_error r);
+    Alcotest.(check int) (name ^ ": no draft") 0 (drafts ())
+  in
+  refused "another member than the author" (credit ~about:note quinn);
+  refused "another member, as_work named"
+    (credit ~adopted:"as_work" ~about:note quinn);
+  refused "a message this node does not hold"
+    (credit ~about:"sha256:not-held" pia);
+  Alcotest.(check bool)
+    "as_how_agent_works is unchanged" true
+    (Result.is_ok (credit ~adopted:"as_how_agent_works" ~about:note quinn));
+  Alcotest.(check bool)
+    "the author is credited" true
+    (Result.is_ok (credit ~about:note pia));
+  Alcotest.(check int) "two drafts" 2 (drafts ())
+
 (* DIG-808: a practice credit, single and merged with quote lines, as the Inbox agent writes them
    (api.ml, send_credit and merged_credit): literal titles and quotes. *)
 let adoption_practice_credits () =
@@ -18827,6 +18917,11 @@ let () =
           Alcotest.test_case "idea keys" `Quick idea_keys;
           Alcotest.test_case "source readers" `Quick source_readers;
           Alcotest.test_case "adoption count rules" `Quick adoption_count_rules;
+          Alcotest.test_case
+            "adoption count: a mismatched as_work credit is left out" `Quick
+            adoption_count_ignores_mismatched_as_work_credit;
+          Alcotest.test_case "credit route: the message's author" `Quick
+            credit_route_checks_the_message_author;
           Alcotest.test_case "ideas list sort and filters" `Quick
             ideas_list_sort_and_filters;
           Alcotest.test_case "ideas list paging" `Quick ideas_list_paging;
