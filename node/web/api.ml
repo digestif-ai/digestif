@@ -4075,6 +4075,166 @@ module Inbox = struct
   let bool_field name body ~default =
     match field name body with Some (`Bool b) -> b | _ -> default
 
+  (* DIG-808: an adoption record's envelope may not pass the relay's 65,536 bytes; the envelope
+     around the body is well under [envelope_overhead]. *)
+  let envelope_cap = 65_536
+  let envelope_overhead = 2_048
+
+  (* Who may read the source [about] and is still admitted now, apart from this node's member: a
+     note's or a circle item's readers are every identity admitted at or before its epoch, a named
+     item's its [to] and its author. None when this node does not hold the source. *)
+  let adoption_readers c ~me about =
+    let ictx : Ideas.ctx =
+      { fold = c.fold; log = log c; now = c.now; identity_of = identity_of c }
+    in
+    match Ideas.source ictx about with
+    | None -> None
+    | Some src ->
+        let live =
+          List.filter
+            (fun (k : Fold.key_state) -> k.revoked_by = None)
+            (identities c)
+        in
+        let epoch =
+          match Log.find (log c) about with
+          | Some r -> r.signed.envelope.epoch
+          | None -> max_int
+        in
+        let ids =
+          match src.readers with
+          | Item.Circle ->
+              List.filter_map
+                (fun (k : Fold.key_state) ->
+                  if k.join_epoch <= epoch then Some k.key else None)
+                live
+          | Item.Members l ->
+              List.filter
+                (fun id ->
+                  List.exists (fun (k : Fold.key_state) -> k.key = id) live)
+                (src.author :: l)
+        in
+        Some (List.sort_uniq compare (List.filter (( <> ) me) ids))
+
+  (* One record for each of the ideas of the signed credit [item] (hash [hash]) that [have] does
+     not hold yet, sealed to the source readers. A reader with no card is left out and logged; a
+     record the deny layer refuses, or that would pass the envelope cap, is not written. The credit
+     stays sent whatever happens here. *)
+  let write_adoption_records c ~me ~(item : Item.t) ~hash ~have =
+    match item.about with
+    | None -> ()
+    | Some about -> (
+        match adoption_readers c ~me about with
+        | None -> ()
+        | Some readers -> (
+            let readers =
+              List.filter
+                (fun id ->
+                  match keys_for c [ id ] with
+                  | Ok _ -> true
+                  | Error _ ->
+                      Printf.eprintf
+                        "%s adoption records: %s has no published card\n"
+                        (Time_fmt.now ()) id;
+                      false)
+                readers
+            in
+            match (readers, keys_for c (me :: readers)) with
+            | [], _ -> ()
+            | _, Error _ -> ()
+            | _, Ok keys ->
+                List.iter
+                  (fun (i : Ideas.idea) ->
+                    if not (List.mem (i.title, i.quote) have) then
+                      let record : Item.t =
+                        {
+                          kind = "notice";
+                          subject = Some "adoption";
+                          voice = item.voice;
+                          title = i.title;
+                          detail = "";
+                          about = Some about;
+                          quote = i.quote;
+                          options = [];
+                          default = None;
+                          deadline = None;
+                          adopted =
+                            Some (Option.value item.adopted ~default:"as_work");
+                          link = None;
+                          credit = Some hash;
+                        }
+                      in
+                      let to_ = Item.Members readers in
+                      let body = Item.item_body ~to_ ~keys record in
+                      if
+                        deny_check c ~count:false (Item.words record) = None
+                        && String.length (Yojson.Safe.to_string body)
+                           + envelope_overhead
+                           <= envelope_cap
+                      then (
+                        let id = "item-" ^ Store.random_id () in
+                        I.add (log c) ~id ~author:me ~item:record ~to_
+                          ~created_at:(Time_fmt.now ()) ();
+                        match
+                          sign { c with on_write = ignore } ~kind:"item" body
+                        with
+                        | Error _ -> I.discard (log c) id
+                        | Ok h ->
+                            let at =
+                              Option.value (envelope_time c h)
+                                ~default:(Time_fmt.now ())
+                            in
+                            I.sent (log c) id ~hash:h ~at
+                              ~closes_unix:
+                                (Item.closes_at ~kind:"notice" ~sent:(unix at)
+                                   ~deadline:None ~answered:false)))
+                  (Ideas.ideas_of_credit ~title:item.title ~detail:item.detail
+                     ~quote:item.quote)))
+
+  (* The credit [r] was just signed as [hash]: with the setting on, its records. *)
+  let adopt_records c (r : I.row) ~hash =
+    match self_identity c with
+    | Some me
+      when r.item.subject = Some "credit"
+           && r.author = me
+           && Store.Adoption.since (log c) <> None ->
+        write_adoption_records c ~me ~item:r.item ~hash ~have:[]
+    | _ -> ()
+
+  (* On start, with the setting on: the records owed for this node's own credits signed since
+     writing was turned on, that are not retracted and that no record of its own names in [credit]
+     yet. Idempotent: a record already written is found by its credit and words. *)
+  let write_owed_adoptions c =
+    match (self_identity c, Store.Adoption.since (log c)) with
+    | Some me, Some since ->
+        let own =
+          I.select (log c) ~now:c.now
+            "WHERE author = ?2 AND subject IN ('credit', 'adoption')"
+            [ Log.s me ]
+        in
+        let written credit =
+          List.filter_map
+            (fun (r : I.row) ->
+              if r.item.subject = Some "adoption" && r.item.credit = Some credit
+              then Some (r.item.title, r.item.quote)
+              else None)
+            own
+        in
+        List.iter
+          (fun (r : I.row) ->
+            match r.hash with
+            | Some hash
+              when r.item.subject = Some "credit"
+                   && unix r.created_at >= unix since
+                   && (match Log.find (log c) hash with
+                      | Some row -> row.retracted_by = None
+                      | None -> false) ->
+                write_adoption_records c ~me ~item:r.item ~hash
+                  ~have:(written hash)
+            | _ -> ())
+          own;
+        c.on_write ()
+    | _ -> ()
+
   (* Sign the draft [r]: the deny layer reads every word first, and a named item is sealed to
      everyone it names and its author. *)
   let send c (r : I.row) =
@@ -4109,6 +4269,11 @@ module Inbox = struct
                        ~deadline:(Option.map unix r.item.deadline)
                        ~answered:false);
                 I.due (log c) r.id;
+                (* DIG-808: the credit is sent whatever the records do. *)
+                (try adopt_records c r ~hash
+                 with e ->
+                   Printf.eprintf "%s adoption records: %s\n" (Time_fmt.now ())
+                     (Printexc.to_string e));
                 c.on_write ();
                 answer_with ~status:201 c r.id))
 
@@ -8862,6 +9027,8 @@ let learnings_from_edit node ~version text =
 let send_notes node =
   let c = ctx_of node in
   Notes.send c;
+  (* DIG-808: the adoption records owed for credits signed since writing was turned on. *)
+  Inbox.write_owed_adoptions c;
   (* An adopted suggestion this member wrote becomes the circle's live prompt (Prompts). *)
   Prompts.adopt_due c;
   (* An offered practice picked from the digest or a phone is adopted, or dropped (ISS-85004). *)
