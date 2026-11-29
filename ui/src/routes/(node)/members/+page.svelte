@@ -4,13 +4,13 @@
   import Button from '#lib/components/Button.svelte';
   import Empty from '#lib/components/Empty.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+  import MemberStageBadges from '#lib/components/MemberStageBadges.svelte';
   import MoreButton from '#lib/components/MoreButton.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
-  import { clockTime, memberRowStage, memberStage } from '#lib/format.ts';
+  import { clockTime, memberStage } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
   import { More } from '#lib/more.svelte.ts';
-  import { IN_REVIEW } from '#lib/review.ts';
   import { MemberStage, Stage, type MemberSummary } from '#generated/ai-digestif-digestif-node.ts';
   import type { PageData } from './$types';
 
@@ -92,9 +92,7 @@
             <a href={link} tabindex="-1">{member.stage === Stage.Onboarding ? '' : member.agent_name}</a>
           </td>
           <td class="px-3 py-2">
-            <a href={link} tabindex="-1" class="inline-flex flex-wrap gap-1" data-testid="member-stage"
-              ><StatusBadge status={memberRowStage(member)} />{#if member.in_review_since}<StatusBadge status={IN_REVIEW} />{/if}</a
-            >
+            <a href={link} tabindex="-1" class="inline-flex flex-wrap gap-1" data-testid="member-stage"><MemberStageBadges {member} /></a>
           </td>
           <td class="dg-muted hidden px-3 py-2 text-xs sm:table-cell" data-testid="member-last-note">
             <a href={link} tabindex="-1">{lastNote(member)}</a>
