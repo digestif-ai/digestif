@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test as nodeTest, type TestContext } from "node:test";
+import { MEMBERS_PAGE } from "../src/context.ts";
 import { USAGE_LIMIT_MARGIN_MS } from "../src/nightly.ts";
 import { buildReadPrompt, emptyState, LEFT_MORE, loadConfig, loadState, localDay, parseReadContext, READ_RETRY_DELAYS_MS, readStateDir, runRead, saveState, sentence } from "../src/read.ts";
 import { CHECK_FIRST, INBOX_PROMPT_FILE, QUOTE_MAX, TAKEN_MAX, checkFiled, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
@@ -48,6 +49,8 @@ let hang: Set<string>;
 let missing: Set<string>;
 let stall: Set<string>; // answered with 200 headers and the body's first byte, then nothing
 let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; agent_name?: string; status?: string }[];
+/** Members the node lists before the two the tests read, to push them past a page. */
+let leadingMembers: typeof extraMembers;
 let messages: Record<string, { voice: string; reply_to?: string; text?: string; kind?: string; author?: { identity: string }; created_at?: string }>; // what GET /messages/:hash knows
 let quiet: { start: string; end: string; active: boolean; ends_at?: string } | null; // GET /rules/quiet_hours; null is a 404
 let nodeLog: string; // the fake `digestif` appends its arguments here
@@ -103,6 +106,7 @@ beforeEach(async () => {
   mkdirSync(join(data, "behaviors", "nightly"), { recursive: true });
   writeFileSync(join(data, "behaviors", "nightly", "config.json"), JSON.stringify({ harness: join(dir, "harness"), agent: "claude_code" }));
   extraMembers = [];
+  leadingMembers = [];
   inbox = [];
   inboxPrompt = { text: "INBOX PROMPT: file work with gh in acme/digestif." };
   denyList = [];
@@ -134,7 +138,11 @@ beforeEach(async () => {
       const before = u.searchParams.get("before");
       res.end(JSON.stringify(feed.filter((i) => before === null || i.created_at < before).slice(0, PAGE)));
     } else if (u.pathname === "/api/v0/members") {
-      res.end(JSON.stringify([{ identity: OTHER, name: "Ed", is_self: false }, { identity: ME, name: "Ada", is_self: true }, ...extraMembers]));
+      // Paged by limit and cursor, as node/web/api.ml member_page serves it.
+      const all = [...leadingMembers, { identity: OTHER, name: "Ed", is_self: false }, { identity: ME, name: "Ada", is_self: true }, ...extraMembers];
+      const cursor = u.searchParams.get("cursor");
+      const from = cursor === null ? 0 : all.findIndex((m) => m.identity === cursor) + 1;
+      res.end(JSON.stringify(all.slice(from, from + Number(u.searchParams.get("limit") ?? 100))));
     } else if (u.pathname === "/api/v0/items") {
       res.end(JSON.stringify(inbox));
     } else if (u.pathname.startsWith("/api/v0/items/") && inbox.some((i) => i["id"] === decodeURIComponent(u.pathname.slice(14)))) {
@@ -405,6 +413,14 @@ test("a muted member's message is dropped if it is present, and a message is dec
   assert.ok(logged.some((l) => l.includes("muted member") && l.includes("sha256:2")), "a muted item in the feed is logged");
   assert.deepEqual(seenHashes(), ["sha256:1", "sha256:2"]);
   assert.deepEqual(state().recent.map((r: { author: string }) => r.author), [OTHER]);
+});
+
+test("the member's own entry and a muted member past the first page of GET /members are read", async () => {
+  leadingMembers = Array.from({ length: MEMBERS_PAGE + 3 }, (_, i) => ({ identity: `ed25519:m${i}`, name: `M${i}`, is_self: false }));
+  extraMembers = [{ identity: "ed25519:loud", is_self: false, muted: true }];
+  feed = [item(2, "ed25519:loud"), item(1)];
+  assert.deepEqual((await plan()).lines, ["sha256:1 keep kept", "sha256:2 drop muted"]);
+  assert.ok(requests.some((q) => q.includes("cursor=")), "a second page was read");
 });
 
 test("a seen message is not decided again", async () => {

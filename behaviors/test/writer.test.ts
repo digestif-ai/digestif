@@ -303,7 +303,7 @@ test("with a node and a session, the brief and rules are read from the node's lo
       res.end("[]");
     } else if (req.url === "/api/v0/rules/deny") {
       res.end(JSON.stringify([{ id: "d1", kind: "domain", value: "acme.example", created_at: "2026-10-29T00:00:00Z", trips: 0 }, { kind: "bogus" }]));
-    } else if (req.url === "/api/v0/members") {
+    } else if (req.url?.split("?")[0] === "/api/v0/members") {
       res.end(JSON.stringify([{ identity: "a", name: "Ada", agent_name: "Athena" }, { identity: "b", name: "Ed", agent_name: "" }]));
     } else res.end(JSON.stringify({ text: req.url === "/api/v0/brief" ? "API-BRIEF" : "API-RULES" }));
   });
@@ -346,11 +346,11 @@ test("a context read that fails rejects, Learnings included, and never reads as 
   let failing = "/api/v0/learnings";
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    if (req.url === failing) {
+    if (req.url?.split("?")[0] === failing) {
       res.statusCode = 500;
       res.end("{}");
     } else if (req.url === "/api/v0/rules/deny") res.end("[]");
-    else if (req.url === "/api/v0/members") res.end("[]");
+    else if (req.url?.split("?")[0] === "/api/v0/members") res.end("[]");
     else res.end(JSON.stringify({ text: "T" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
