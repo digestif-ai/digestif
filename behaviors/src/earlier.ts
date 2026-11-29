@@ -84,7 +84,11 @@ export function dropRepeatedQuestions(note: string, recent: RecentQuestion[]): {
       return false;
     });
     if (keep.length === pieces.length) kept.push(line);
-    else if (keep.some((p) => p.trim() !== "")) kept.push(mark + keep.map((p) => p.trim()).join(" "));
+    else {
+      // Text that is not a question (context for a dropped one) is not kept alone.
+      const questions = keep.filter((p) => p.trim().endsWith("?"));
+      if (questions.length > 0) kept.push(mark + questions.map((p) => p.trim()).join(" "));
+    }
   }
   if (dropped.length === 0) return { note, dropped };
   const left = kept.some((l) => l.trim() !== "");
