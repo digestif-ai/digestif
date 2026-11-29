@@ -6495,6 +6495,27 @@ module Questions = struct
     |> List.sort (fun (a : I.row) b -> compare a.created_at b.created_at)
     |> List.map (json c)
 
+  (* DIG-791: every question this member asked in the last [days] days, open or closed, answered
+     or not, oldest first, each with its state and all its replies: the answers from others and the
+     replies to the note it came from. Read-only: it closes nothing, and a reply to the note is
+     listed beside the answers, never counted as one. *)
+  let recent c ~days =
+    Inbox.index c;
+    let since = c.now -. (float_of_int days *. 86400.) in
+    let asked (r : I.row) = unix (Option.value r.sent_at ~default:r.created_at) in
+    I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
+    |> List.filter (fun (r : I.row) ->
+        r.item.kind = "question" && Inbox.own c r && r.hash <> None
+        && asked r >= since)
+    |> List.sort (fun (a : I.row) b -> compare (asked a) (asked b))
+    |> List.map (fun r ->
+        match json c r with
+        | `Assoc fields ->
+            `Assoc
+              (fields
+              @ [ ("state", str (if Inbox.closed c r then "closed" else "open")) ])
+        | j -> j)
+
   (* The agent closes [id], naming [answer]: one of the questions the closer reads, and one of its
      answers from someone else. *)
   let close c id ~answer =
