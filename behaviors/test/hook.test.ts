@@ -74,7 +74,7 @@ test("a handoff drives one run: the record, the handoff's binary and headers, an
     res.setHeader("content-type", "application/json");
     if (req.url === "/api/v0/note_prompt") return void res.end("{}");
     if (req.url?.startsWith("/api/v0/suggestions") === true) return void res.end("[]");
-    if (req.url === "/api/v0/members") return void res.end(JSON.stringify([{ identity: "a", name: "Ada", agent_name: "Athena" }]));
+    if (req.url?.split("?")[0] === "/api/v0/members") return void res.end(JSON.stringify([{ identity: "a", name: "Ada", agent_name: "Athena" }]));
     res.end(JSON.stringify({ text: req.url === "/api/v0/brief" ? "API-BRIEF" : "API-RULES" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
