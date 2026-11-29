@@ -1,32 +1,11 @@
 // Fixtures built in a temp directory by the tests: a fake ~/.claude/projects tree and a fake git
 // repository. Every value is made up; no transcript or repository of a real member is read.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 export type Entry = Record<string, unknown>;
-
-/**
- * Why a test that decodes a project's name from the real root is skipped, or false when it runs. A
- * sandbox that hides a folder between the root and this test folder (a factory run hides /Users)
- * stops the decode of a real path there, before it reaches the test's own folders (DIG-833). Only a
- * refused listing counts: any other error is thrown, so a broken machine does not skip tests quietly.
- */
-export function hiddenAboveDir(from: string): string | false {
-  for (let d = from; ; d = dirname(d)) {
-    try {
-      readdirSync(d);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EACCES") throw e;
-      return `${d} cannot be listed (${code}), so a real path under it cannot be decoded (DIG-833)`;
-    }
-    if (dirname(d) === d) return false;
-  }
-}
-
-export const hiddenAbove = hiddenAboveDir(import.meta.dirname);
 
 export function user(text: string | unknown[], at: string, extra: Entry = {}): Entry {
   return { type: "user", message: { role: "user", content: text }, timestamp: at, uuid: `u-${at}`, ...extra };

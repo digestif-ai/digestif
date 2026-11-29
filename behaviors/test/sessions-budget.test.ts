@@ -10,7 +10,7 @@ import { readRecord } from "../src/extract.ts";
 import { readingWriter } from "../src/hook.ts";
 import { ReadingOverran, sessionsSince, type LeftOut, type ReadingProgress } from "../src/sessions.ts";
 import type { Source } from "../src/sources.ts";
-import { hiddenAbove, jsonl, user } from "./fixtures.ts";
+import { jsonl, user } from "./fixtures.ts";
 
 let home: string;
 before(() => {
@@ -36,7 +36,7 @@ function transcript(projects: string, cwd: string, name: string, prompts: string
 
 const claude = (paths: string[]): Source => ({ id: "claude-code", kind: "claude_code", label: "Claude Code sessions", paths, yields: [], selected: true, start: SINCE, recorded: true });
 
-test("400 factory transcripts and one 700 MB member transcript: only the member's tail is read, the rest are skipped by path", { skip: hiddenAbove }, async () => {
+test("400 factory transcripts and one 700 MB member transcript: only the member's tail is read, the rest are skipped by path", async () => {
   const projects = join(home, "one", ".claude", "projects");
   const h = join(home, "one");
   mkdirSync(join(h, "code", "app"), { recursive: true });
@@ -65,6 +65,7 @@ test("400 factory transcripts and one 700 MB member transcript: only the member'
     // The budget the nightly gives a source: ten minutes of the clock.
     budget: { spent: () => (budgetChecks++, Date.now() - began > 10 * 60_000) },
     home: h,
+    root: home,
     tempRoots: [],
     maxBytes: MB,
     log: (l) => logged.push(l),
@@ -75,13 +76,13 @@ test("400 factory transcripts and one 700 MB member transcript: only the member'
   // Skipped by path, the budget is asked about the member's lines and the few projects, not 400 files' worth.
   assert.ok(budgetChecks > 0 && budgetChecks < 450, `${budgetChecks} budget checks`);
   assert.deepEqual(sessions.map((s) => s.prompts.map((p) => p.text)), [["Fix the build", "Now ship it"]]);
-  assert.ok(read.every((f) => f === file || f.startsWith(projects) && !f.includes("-devfactory-runs-")), `only the member's files were opened: ${[...new Set(read)].slice(0, 3).join(", ")}`);
+  assert.ok(read.every((f) => f === file || f.startsWith(projects) && !f.slice(projects.length).includes("-devfactory-runs-DF-")), `only the member's files were opened: ${[...new Set(read)].slice(0, 3).join(", ")}`);
   const line = logged.filter((l) => l.startsWith("skipped 400 transcripts"));
   assert.equal(line.length, 1, logged.join("\n"));
   assert.match(line[0]!, /^skipped 400 transcripts before reading, 400 under the factory's directory$/);
 });
 
-test("a temp root and the factory's other directories are skipped, each counted with its reason, and a denied name is not a root", { skip: hiddenAbove }, async () => {
+test("a temp root and the factory's other directories are skipped, each counted with its reason, and a denied name is not a root", async () => {
   const h = join(home, "two");
   const projects = join(h, ".claude", "projects");
   mkdirSync(join(h, "code", "app"), { recursive: true });
@@ -92,12 +93,12 @@ test("a temp root and the factory's other directories are skipped, each counted 
   // Rules have no path roots: a project named for a client is the member's, whatever the deny list says.
   transcript(projects, join(h, "clients", "acme-corp", "site"), "d", ["For a client"]);
   const logged: string[] = [];
-  const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, tempRoots: [join(h, "scratch")], log: (l) => logged.push(l) });
+  const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, root: home, tempRoots: [join(h, "scratch")], log: (l) => logged.push(l) });
   assert.deepEqual(sessions.map((s) => s.prompts[0]!.text).sort(), ["A member prompt", "For a client"]);
   assert.deepEqual(logged, ["skipped 3 transcripts before reading, 1 under the factory's directory, 2 under a temp root"]);
 });
 
-test("nothing under a skipped root is opened: an unreadable transcript there does not matter", { skip: hiddenAbove }, async () => {
+test("nothing under a skipped root is opened: an unreadable transcript there does not matter", async () => {
   const h = join(home, "locked");
   const projects = join(h, ".claude", "projects");
   mkdirSync(join(h, "code", "app"), { recursive: true });
@@ -105,7 +106,7 @@ test("nothing under a skipped root is opened: an unreadable transcript there doe
   const locked = [transcript(projects, join(h, ".devfactory", "runs", "DF-1", "work"), "s", ["Factory"]), transcript(projects, join(h, "scratch", "x"), "s", ["Temp"])];
   for (const f of locked) chmodSync(f, 0o000);
   try {
-    const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, tempRoots: [join(h, "scratch")] });
+    const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, root: home, tempRoots: [join(h, "scratch")] });
     assert.deepEqual(sessions.map((s) => s.prompts[0]!.text), ["A member prompt"]);
   } finally {
     for (const f of locked) chmodSync(f, 0o644);
@@ -224,7 +225,7 @@ test("a budget that runs out after transcripts with nothing in the window fails 
   assert.equal(record.ends["source:claude-code"], undefined, "the end does not move");
 });
 
-test("a look-alike beside a skipped root is read, and a temp root that is home or above it skips nothing", { skip: hiddenAbove }, async () => {
+test("a look-alike beside a skipped root is read, and a temp root that is home or above it skips nothing", async () => {
   const h = join(home, "alike");
   const projects = join(h, ".claude", "projects");
   mkdirSync(join(h, ".devfactory"), { recursive: true });
@@ -236,20 +237,20 @@ test("a look-alike beside a skipped root is read, and a temp root that is home o
   transcript(projects, join(h, "scratch", "x"), "t", ["In the temp root"]);
   transcript(projects, join(h, "scratch-pad", "b"), "p", ["Beside the temp root"]);
   const texts = async (tempRoots: string[]): Promise<string[]> =>
-    (await sessionsSince(projects, SINCE, NOW, { home: h, tempRoots })).map((s) => s.prompts[0]!.text).sort();
+    (await sessionsSince(projects, SINCE, NOW, { home: h, root: home, tempRoots })).map((s) => s.prompts[0]!.text).sort();
   assert.deepEqual(await texts([join(h, "scratch")]), ["Beside the factory", "Beside the temp root"]);
   for (const root of [h, dirname(h), h + "/"]) {
     assert.deepEqual(await texts([root]), ["Beside the factory", "Beside the temp root", "In the temp root"], `temp root ${root}`);
   }
 });
 
-test("the byte budget ends the source with the newest sessions it read, and the record says it was partial", { skip: hiddenAbove }, async () => {
+test("the byte budget ends the source with the newest sessions it read, and the record says it was partial", async () => {
   const h = join(home, "bytes");
   const projects = join(h, ".claude", "projects");
   mkdirSync(join(h, "code", "app"), { recursive: true });
   for (let i = 0; i < 5; i++) transcript(projects, join(h, "code", "app"), `s${i}`, [`Prompt ${i}`, "x".repeat(1000)], NOW - i * 3_600_000);
   const partial: string[] = [];
-  const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, tempRoots: [], maxTotalBytes: 2000, onPartial: (why) => partial.push(why) });
+  const sessions = await sessionsSince(projects, SINCE, NOW, { home: h, root: home, tempRoots: [], maxTotalBytes: 2000, onPartial: (why) => partial.push(why) });
   assert.deepEqual(sessions.map((s) => s.prompts[0]!.text), ["Prompt 1", "Prompt 0"], "the newest, answered oldest first, stopped at the budget");
   assert.deepEqual(partial, ["bytes"]);
 });
@@ -281,14 +282,14 @@ test("slow parsing: the source stops at its time budget, returns what it read, a
   assert.equal(record.ends["source:claude-code"]?.at, NOW, "read through, not failed");
 });
 
-test("progress advances as bytes are read: elapsed time and bytes change, and progress.json follows", { skip: hiddenAbove }, async () => {
+test("progress advances as bytes are read: elapsed time and bytes change, and progress.json follows", async () => {
   const h = join(home, "prog");
   const projects = join(h, ".claude", "projects");
   mkdirSync(join(h, "code", "app"), { recursive: true });
   for (let i = 0; i < 3; i++) transcript(projects, join(h, "code", "app"), `s${i}`, [`Prompt ${i}`, "x".repeat(2 * MB)], NOW - i * 3_600_000);
   let t = 0;
   const seen: ReadingProgress[] = [];
-  await sessionsSince(projects, SINCE, NOW, { home: h, tempRoots: [], clock: () => (t += 100), onProgress: (p) => void seen.push(p) });
+  await sessionsSince(projects, SINCE, NOW, { home: h, root: home, tempRoots: [], clock: () => (t += 100), onProgress: (p) => void seen.push(p) });
   assert.ok(seen.length >= 3, `${seen.length} reports`);
   for (let i = 1; i < seen.length; i++) {
     assert.ok(seen[i]!.elapsedMs >= seen[i - 1]!.elapsedMs && seen[i]!.bytes >= seen[i - 1]!.bytes, "neither goes back");
