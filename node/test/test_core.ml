@@ -2233,7 +2233,7 @@ let service_per_node_units () =
   let other = Filename.concat home "elsewhere" in
   let write_plan dir =
     let p = Service.plan ~exe:"/x/digestif" ~dir ~path:"/bin" () in
-    Node.mkdir_p (Filename.dirname p.path);
+    Fs.mkdir_p (Filename.dirname p.path);
     Out_channel.with_open_bin p.path (fun oc -> output_string oc p.contents);
     p.path
   in
@@ -2291,7 +2291,7 @@ let service_per_data_directory () =
   with_temp_home @@ fun home ->
   let standard = Node.standard_dir () in
   let second = Filename.concat home "circles/Second Circle" in
-  Node.mkdir_p second;
+  Fs.mkdir_p second;
   check_str "the standard node's label" "com.digestif.node"
     (Service.label_of standard);
   check_str "the standard node's unit" "digestif.service"
@@ -2333,7 +2333,7 @@ let service_per_data_directory () =
     [ ("Cookie", "digestif_session_7421=t"); ("Digestif-Local", "1") ]
     (Local_session.headers ~url:"http://127.0.0.1:7421" "t");
   let other = Filename.concat home "elsewhere/Second Circle" in
-  Node.mkdir_p other;
+  Fs.mkdir_p other;
   Alcotest.(check bool)
     "one base name in two places is two services" true
     (Service.label_of other <> label);
@@ -2345,7 +2345,7 @@ let service_per_data_directory () =
   (* A fixed-name file that runs this directory was this node's, installed before the names were
      derived: the install retires it. One that runs the standard node stays. *)
   let fixed = (plan standard).path in
-  Node.mkdir_p (Filename.dirname fixed);
+  Fs.mkdir_p (Filename.dirname fixed);
   let write_fixed dir =
     Out_channel.with_open_bin fixed (fun oc ->
         output_string oc (plan dir).contents)
@@ -2428,7 +2428,7 @@ let check_writers path n codes =
 
 let fresh_log_path () =
   let dir = tmpdir () in
-  Node.mkdir_p dir;
+  Fs.mkdir_p dir;
   Filename.concat dir "log.sqlite3"
 
 (* A connection reopened on a log this process opened answers its reads and writes without the
@@ -2754,6 +2754,83 @@ let proc_group_missing_program () =
   | Ok r -> Alcotest.(check int) "exit 127" 127 r.Proc.code
   | Error e -> Alcotest.failf "unexpected error: %s" e
 
+(* Fs: the one atomic write and mkdir -p every node file goes through *)
+
+let read_all p = In_channel.with_open_bin p In_channel.input_all
+let mode p = (Unix.stat p).Unix.st_perm
+
+let fs_write_atomic_replaces () =
+  let dir = tmpdir () in
+  let p = Filename.concat (Filename.concat dir "a/b") "f.json" in
+  Fs.mkdir_p (Filename.dirname p);
+  Fs.write_atomic p "first";
+  Alcotest.(check string) "written" "first" (read_all p);
+  Alcotest.(check int) "0600 by default" 0o600 (mode p);
+  Fs.write_atomic p "second";
+  Alcotest.(check string) "replaced" "second" (read_all p);
+  Alcotest.(check bool)
+    "no temporary file left" false
+    (Sys.file_exists (p ^ ".tmp"))
+
+let fs_write_atomic_keeps_mode () =
+  let dir = tmpdir () in
+  Fs.mkdir_p dir;
+  let old = Unix.umask 0o077 in
+  Fun.protect
+    ~finally:(fun () -> ignore (Unix.umask old))
+    (fun () ->
+      let exe = Filename.concat dir "exe" in
+      Fs.write_atomic ~perm:0o755 exe "#!";
+      Alcotest.(check int) "the umask does not narrow it" 0o755 (mode exe);
+      let pinned = Filename.concat dir "pinned" in
+      Fs.write_atomic ~perm:0o555 pinned "v1";
+      Alcotest.(check int) "read-only" 0o555 (mode pinned);
+      Fs.write_atomic ~perm:0o555 pinned "v2";
+      Alcotest.(check string)
+        "a read-only file is still replaced" "v2" (read_all pinned))
+
+let fs_write_atomic_failure_keeps_old () =
+  let dir = tmpdir () in
+  Fs.mkdir_p dir;
+  let p = Filename.concat dir "f" in
+  Fs.write_atomic p "old";
+  (* A stale temporary file a crash left, read-only, does not stop the next write. *)
+  Out_channel.with_open_bin (p ^ ".tmp") (fun oc -> output_string oc "torn");
+  Unix.chmod (p ^ ".tmp") 0o400;
+  Fs.write_atomic p "new";
+  Alcotest.(check string)
+    "written past a stale temporary file" "new" (read_all p);
+  (* A rename that fails (the target is a directory) leaves no temporary file. *)
+  let d = Filename.concat dir "d" in
+  Fs.mkdir_p (Filename.concat d "inside");
+  (match Fs.write_atomic d "x" with
+  | () -> Alcotest.fail "a write over a directory succeeded"
+  | exception Unix.Unix_error _ -> ());
+  Alcotest.(check bool)
+    "its temporary file is removed" false
+    (Sys.file_exists (d ^ ".tmp"))
+
+let fs_mkdir_p_concurrent () =
+  let dir = tmpdir () in
+  let deep = Filename.concat dir "a/b/c/d/e" in
+  let children =
+    List.init 8 (fun _ ->
+        match Unix.fork () with
+        | 0 -> (
+            match Fs.mkdir_p ~perm:0o755 deep with
+            | () -> Unix._exit 0
+            | exception _ -> Unix._exit 1)
+        | pid -> pid)
+  in
+  List.iter
+    (fun pid ->
+      match Unix.waitpid [] pid with
+      | _, Unix.WEXITED 0 -> ()
+      | _ -> Alcotest.fail "a process creating the same tree failed")
+    children;
+  Alcotest.(check bool) "made" true (Sys.is_directory deep);
+  Alcotest.(check int) "with its mode" 0o755 (mode deep)
+
 (* ISS-188202: Curl, over the real curl, against a one-request HTTP server on loopback. It answers
    [status] with [reply] and hands back the raw request it read. *)
 let one_request_server ~status ~reply =
@@ -2914,6 +2991,17 @@ let () =
           Alcotest.test_case "rejects" `Quick jcs_rejects;
         ] );
       ("encoding", [ Alcotest.test_case "base64url" `Quick b64 ]);
+      ( "fs",
+        [
+          Alcotest.test_case "write_atomic replaces" `Quick
+            fs_write_atomic_replaces;
+          Alcotest.test_case "write_atomic keeps the mode" `Quick
+            fs_write_atomic_keeps_mode;
+          Alcotest.test_case "write_atomic failure keeps the old file" `Quick
+            fs_write_atomic_failure_keeps_old;
+          Alcotest.test_case "mkdir_p by many processes at once" `Quick
+            fs_mkdir_p_concurrent;
+        ] );
       ( "log",
         [
           Alcotest.test_case "created by many processes at once" `Quick

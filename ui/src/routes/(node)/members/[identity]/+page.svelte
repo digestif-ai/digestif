@@ -8,12 +8,13 @@
   import CommandBlock from '#lib/components/CommandBlock.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
   import FeedRow from '#lib/components/FeedRow.svelte';
+  import MemberStageBadges from '#lib/components/MemberStageBadges.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
-  import { clockTime, memberRowStage, relativeTime, shortKey } from '#lib/format.ts';
+  import { clockTime, relativeTime, shortKey } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
   import { trash } from '#lib/icons.ts';
-  import { admins, IN_REVIEW, removeCommand, reviewLine } from '#lib/review.ts';
+  import { admins, removeCommand, reviewLine } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
   import type { PageData } from './$types';
 
@@ -103,7 +104,7 @@
     <dt class="dg-muted">Stage</dt>
     <dd>
       <span class="inline-flex flex-wrap gap-1">
-        <StatusBadge status={memberRowStage(member)} />{#if member.in_review_since}<StatusBadge status={IN_REVIEW} />{/if}
+        <MemberStageBadges {member} />
       </span>
     </dd>
     {#if member.review}

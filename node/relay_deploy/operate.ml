@@ -200,7 +200,7 @@ let load dir : (record option, string) result =
     | exception (Yojson.Json_error m | Sys_error m) -> Error (p ^ ": " ^ m)
 
 let save dir r =
-  Digestif_update.State.write_atomic (record_path dir)
+  Digestif_core.Fs.write_atomic (record_path dir)
     (Yojson.Safe.pretty_to_string (record_to_json r) ^ "\n")
 
 (* The deploy token, read from the keystore for one call. *)

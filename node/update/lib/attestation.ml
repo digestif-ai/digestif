@@ -199,13 +199,10 @@ let file_cache ?(keep = 200) path =
         | _ | (exception Yojson.Json_error _) -> [])
   in
   let write entries =
-    let tmp = path ^ ".tmp" in
     try
-      Out_channel.with_open_bin tmp (fun oc ->
-          Out_channel.output_string oc
-            (Yojson.Safe.to_string (`List (List.map entry_to_json entries))));
-      Sys.rename tmp path
-    with Sys_error _ -> ()
+      Fs.write_atomic ~perm:0o644 path
+        (Yojson.Safe.to_string (`List (List.map entry_to_json entries)))
+    with Unix.Unix_error _ -> ()
   in
   {
     find =
@@ -243,12 +240,7 @@ let manifest_attested ~gh ?trusted_root ~cache ~repo ~workflow ~tag ~commit ~dir
   match cache.find ~tag ~manifest:sha256 with
   | Some (k, l) when k = key && l <> [] -> Ok l
   | _ -> (
-      let rec mkdir_p d =
-        if not (Sys.file_exists d) then (
-          mkdir_p (Filename.dirname d);
-          try Sys.mkdir d 0o700 with Sys_error _ when Sys.file_exists d -> ())
-      in
-      mkdir_p dir;
+      Fs.mkdir_p dir;
       let file = Filename.concat dir "manifest.json" in
       Out_channel.with_open_bin file (fun oc ->
           Out_channel.output_string oc manifest);
