@@ -56,10 +56,8 @@
   ]);
 
   // The search box shows the query of the result page it is on, and is empty elsewhere.
-  let query = $state('');
-  $effect(() => {
-    query = page.url.pathname === '/search' ? (page.url.searchParams.get('q') ?? '') : '';
-  });
+  // Writable: the box binds it, and the next navigation derives it afresh.
+  let query = $derived(page.url.pathname === '/search' ? (page.url.searchParams.get('q') ?? '') : '');
 
   // On a narrow screen the box is closed behind a magnifier and takes the header's row when open.
   let searchOpen = $state(false);

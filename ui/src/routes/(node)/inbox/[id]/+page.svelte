@@ -311,7 +311,8 @@
     <StatusBadge status={item.archived_at === undefined ? itemStatus(item.status) : { label: 'Archived', tone: 'neutral' }} />
     <span>{itemKind(item)}</span>
     <span data-testid="item-sender"
-      >{from.lead}{#if from.agent}{' '}<AgentName author={from.agent} {self} />{/if}</span
+      >{from.lead}
+      {#if from.agent}<AgentName author={from.agent} {self} />{/if}</span
     >
     <span>{itemTo(item, self)}</span>
     <span>{relativeTime(item.created_at)}</span>
