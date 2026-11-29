@@ -44,8 +44,10 @@ let url: string;
 let feed: Item[]; // newest first
 let requests: string[];
 let hang: Set<string>;
+/** Paths the node answers with HTTP 404, as one that does not serve them. */
+let missing: Set<string>;
 let stall: Set<string>; // answered with 200 headers and the body's first byte, then nothing
-let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; status?: string }[];
+let extraMembers: { identity: string; is_self: boolean; muted?: boolean; name?: string; agent_name?: string; status?: string }[];
 let messages: Record<string, { voice: string; reply_to?: string; text?: string; kind?: string; author?: { identity: string }; created_at?: string }>; // what GET /messages/:hash knows
 let quiet: { start: string; end: string; active: boolean; ends_at?: string } | null; // GET /rules/quiet_hours; null is a 404
 let nodeLog: string; // the fake `digestif` appends its arguments here
@@ -110,6 +112,7 @@ beforeEach(async () => {
   messages = {};
   requests = [];
   hang = new Set();
+  missing = new Set();
   stall = new Set();
   feed = [item(6), item(5, ME), item(4, OTHER, "quiet"), item(3), item(2), item(1)];
   server = createServer((req, res) => {
@@ -121,6 +124,9 @@ beforeEach(async () => {
     } else if (stall.has(u.pathname)) {
       res.writeHead(200);
       res.write("["); // the headers and a byte of the body, then the node stalls
+    } else if (missing.has(u.pathname)) {
+      res.statusCode = 404;
+      res.end("{}");
     } else if (req.headers["x-test"] !== "yes") {
       res.statusCode = 401;
       res.end("{}");
@@ -1156,6 +1162,28 @@ test("every answer and credit the run would send passes the brief, the deny laye
   );
   const credit = posted[0]!.items.find((i) => i["subject"] === "credit")!;
   assert.equal(credit["send"], true, "a credit is sent past the same guards");
+});
+
+test("a deny list the node does not serve fails the run: no answer is checked against an empty one (DIG-204)", async () => {
+  missing.add("/api/v0/rules/deny");
+  inbox = [inboxItem(1)];
+  feed = [];
+  setAnswer({ reviews: [], answers: [{ ref: "m1", text: "It ships Friday.", within_brief: true }] });
+  const lines: string[] = [];
+  assert.equal(await go(lines), 1);
+  assert.equal(inboxRuns().length, 0, "the agent is not run");
+  assert.equal(posted.length, 0, "nothing is sent or recorded");
+  assert.ok(lines.some((l) => l.includes("rules/deny: HTTP 404")), lines.join("\n"));
+});
+
+test("a circle member's agent name on the deny list is never cut from an answer, as the node signs it", async () => {
+  extraMembers = [{ identity: "ed25519:cy", name: "Cy", agent_name: "Hermes", is_self: false }];
+  denyList = [{ kind: "name", value: "Hermes" }];
+  inbox = [inboxItem(1)];
+  feed = [];
+  setAnswer({ reviews: [], answers: [{ ref: "m1", text: "Hermes has the fix.", within_brief: true }] });
+  assert.equal(await go(), 0);
+  assert.deepEqual(posted[0]!.answers.map((a) => [a.item, a.send]), [["sha256:i1", true]]);
 });
 
 test("a failed run leaves its batch unreviewed and reads it again with a later sync's, spaced out, at most three times", async () => {
