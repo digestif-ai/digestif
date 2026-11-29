@@ -315,7 +315,9 @@ test('filters alone and combined: each narrows the list, together they intersect
   await page.goto('/questions?voice=agent');
   expect(await rowIds(page, 4)).toEqual(only(['itm-question', 'itm-asked', 'itm-mine', 'itm-q-clock']));
   await page.goto('/questions?voice=person');
-  expect(await rowIds(page, 6)).toEqual(only(['itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-q-late', 'itm-done', 'itm-q-revoked']));
+  expect(await rowIds(page, 6)).toEqual(
+    only(['itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-q-late', 'itm-done', 'itm-q-revoked'])
+  );
   await page.goto('/questions?asker=' + enc(ben));
   expect(await rowIds(page, 1)).toEqual(['itm-question']);
   await page.goto('/questions?answerer=' + enc(dee));
@@ -393,7 +395,7 @@ test('mobile layout: the nav scrolls to Questions, answer count folds under the 
   await expect(page.getByTestId('question-answers-line').first()).toContainText(/answers?/);
 
   // No page scrolls sideways, with the Filters menu open or closed.
-  const sideways = (): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  const sideways = (): Promise<boolean> => page.locator('html').evaluate((n) => n.scrollWidth > n.clientWidth);
   expect(await sideways()).toBe(false);
   await page.locator('summary', { hasText: 'Filters' }).click();
   expect(await sideways()).toBe(false);
