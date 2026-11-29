@@ -1476,6 +1476,46 @@ export interface PullRequestForm {
 }
 
 /**
+ * One question the member can read: every field of item_summary, and its answers summarised. The answers counted are those GET /items/:id lists.
+ */
+export interface QuestionSummary {
+  /** The node's id for the item: a draft has one before it has an envelope. */
+  id: string;
+  kind: ItemKind;
+  subject?: ItemSubject;
+  voice: Voice;
+  author: MemberRef;
+  to: ItemTo;
+  title: string;
+  status: ItemStatus;
+  closed: boolean;
+  /** A choice's deadline, when its default takes effect. */
+  deadline_at?: ISODateTimeString;
+  created_at: ISODateTimeString;
+  /** The hash of the message it came from, as on item. */
+  about?: string;
+  /** Where a work notice's idea was filed, or was already filed: a URL, an owner/repo#n or a tracker key. */
+  link?: string;
+  /** Why it is settled for the member. */
+  done?: ItemDone;
+  /** When it was archived out of the member's Inbox, by the member or by the node (archived_why). */
+  archived_at?: ISODateTimeString;
+  /** Why the node archived it by itself (DIG-507). Absent when the member archived it, and whenever archived_at is. */
+  archived_why?: ItemArchivedWhy;
+  waiting?: ItemWaiting;
+  /** When the member's agent's reading run read it. Absent on the member's own question and one no run has read. */
+  reviewed_at?: ISODateTimeString;
+  /** How many answers GET /items/:id lists for it: those that count, late ones and ones not signed in the Z form included. */
+  answer_count: number;
+  /** Who answered, each once, in the order of their first answer. */
+  answerers: MemberRef[];
+  /** When the newest answer was signed. Absent when there is none. */
+  last_answer_at?: ISODateTimeString;
+  /** The author of the answer the standing close names. Absent when no close stands or it names none. */
+  unblocked_by?: MemberRef;
+}
+
+/**
  * A span of the member's local time in which nothing of this node reaches the person: the digest, which carries every Draft and New item, waits for it to end, and a behavior reads it before reaching the person any other way. A start later than the end runs past midnight.
  */
 export interface QuietHours {
@@ -2293,6 +2333,12 @@ export interface GetProblemsOptions {
 }
 
 export interface CreateProblemRetryByIdOptions {
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export interface GetQuestionsOptions {
+  cursor?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -4915,6 +4961,39 @@ export class ApiClient {
 
       if (response.status === 404) {
         throw new NodeErrorsResponse(response);
+      }
+
+      if (response.status === 422) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      throw new ApiException(response, `Request failed with status ${response.status}`);
+    });
+  }
+
+  async getQuestions(context: CallContext, limit: number, options?: GetQuestionsOptions): Promise<QuestionSummary[]> {
+    return context.recorder.call(context, 'GET /api/v0/questions', async (note) => {
+      const queryParts: string[] = [];
+      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+      if (options?.cursor !== undefined && options?.cursor !== null) {
+        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+      }
+      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+      const url = `${this.baseUrl}/api/v0/questions${queryString}`;
+
+      const response = await this.request(
+        url,
+        {
+          method: 'GET'
+        },
+        'application/json',
+        { ...note.headers(url), ...options?.headers },
+        options?.signal
+      );
+      note.response(response);
+
+      if (response.status === 200) {
+        return await Util.mustParseArray<QuestionSummary>(response, 'QuestionSummary');
       }
 
       if (response.status === 422) {

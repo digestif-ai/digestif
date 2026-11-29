@@ -3912,6 +3912,78 @@ module Inbox = struct
                 (I.page (log c) ~now:c.now ?inbox:(self_identity c) ?status
                    ?state ?kinds ?subjects ?voices ?after ~limit ())))
 
+  (* DIG-795: a question's row and its answers summarised. The answers are [answers], the set
+     GET /items/:id lists (every one with counts = 1: late ones and ones not signed in the Z form
+     too), so the count is the length of that list; [answerers] are their authors in order of first
+     answer, [last_answer_at] is the signed time of the last of them in that order, and
+     [unblocked_by] is the author of the answer the standing close names. *)
+  let question_summary c (r : I.row) =
+    let counted = answers c r in
+    (* By signed instant (offset forms read too), the follow-up order breaking ties: the sort is
+       stable and [counted] is in that order. A non-Z answer is not last for being non-Z. *)
+    let by_time =
+      List.stable_sort
+        (fun (a : I.answer) (b : I.answer) ->
+          compare (unix a.a_at) (unix b.a_at))
+        counted
+    in
+    let answerers =
+      List.fold_left
+        (fun acc (a : I.answer) ->
+          if List.mem a.a_author acc then acc else acc @ [ a.a_author ])
+        [] by_time
+    in
+    let last =
+      match List.rev by_time with
+      | (a : I.answer) :: _ -> Some a.a_at
+      | [] -> None
+    in
+    let unblocked_by =
+      match standing (closes c r) with
+      | Some (x : I.close) when x.closed ->
+          Option.bind x.answer (fun h ->
+              Option.map
+                (fun (a : I.answer) -> member_ref c a.a_author)
+                (List.find_opt (fun (a : I.answer) -> a.a_hash = h) counted))
+      | _ -> None
+    in
+    `Assoc
+      (summary_fields c r
+      @ [
+          ("answer_count", `Int (List.length counted));
+          ("answerers", `List (List.map (member_ref c) answerers));
+        ]
+      @ opt "last_answer_at" last
+      @
+      match unblocked_by with
+      | Some j -> [ ("unblocked_by", j) ]
+      | None -> [])
+
+  (* GET /questions (DIG-795): one page of every question the member can read, newest first
+     (Store.Items.questions). Reads only: no Prompts.sync, and nothing is marked read or sent. *)
+  let questions c query =
+    index c;
+    let find id = I.find (log c) ~now:c.now id in
+    let known id = find id <> None in
+    match
+      let* limit = limit_param query ~default:25 in
+      let* after = cursor_param query ~known in
+      Ok (limit, after)
+    with
+    | Error e -> e
+    | Ok (limit, after) -> (
+        match self_identity c with
+        | None -> ok (`List [])
+        | Some me ->
+            let after =
+              Option.bind after (fun id ->
+                  Option.map (fun (r : I.row) -> (r.created_at, id)) (find id))
+            in
+            ok
+              (`List
+                 (List.map (question_summary c)
+                    (I.questions (log c) ~now:c.now ~me ?after ~limit ()))))
+
   (* GET /items/threads/:key (DIG-225): one Inbox thread, oldest first, read by its key. *)
   let thread c key =
     ok
@@ -8474,6 +8546,7 @@ let route c ~meth ~path ~query ~body =
   | "GET", [ "items" ] ->
       Prompts.sync c;
       Inbox.list c query
+  | "GET", [ "questions" ] -> Inbox.questions c query
   | "GET", [ "items"; "threads"; key ] -> Inbox.thread c key
   | "POST", [ "items"; id; "ask-agent" ] -> Ask_agent.ask c id
   | "POST", [ "items"; id; "retry-filing" ] -> Inbox.retry_filing c id

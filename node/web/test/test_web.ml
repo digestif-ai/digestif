@@ -16510,6 +16510,440 @@ let search () =
   Alcotest.(check (list string))
     "a retract stays out of a refill" [] (hashes "feed" "zeppelin")
 
+(* DIG-795: GET /questions, the questions the member can read with their answers summarised. *)
+let questions_all call =
+  let st, r = call "questions?limit=200" in
+  Alcotest.(check int) "the list answers" 200 st;
+  list r
+
+let questions_titles call = List.map (s "title") (questions_all call)
+
+let questions_row call title =
+  match List.find_opt (fun j -> s "title" j = title) (questions_all call) with
+  | Some j -> j
+  | None -> Alcotest.fail ("not listed: " ^ title)
+
+let questions_dedup l =
+  List.fold_left (fun acc x -> if List.mem x acc then acc else acc @ [ x ]) [] l
+
+(* The identities of an item's answers as GET /items/:id lists them, and the hashes. *)
+let item_answers call id =
+  list (member "answers" (snd (call ("items/" ^ id))))
+
+let questions_lists_the_readable_set () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let pia = join_peer n "Pia Gale" in
+  let pia_id = Keys.public pia.p_identity in
+  ignore (peer_item n pia (question "Q circle"));
+  ignore
+    (peer_item n pia
+       ~to_:(`Members ([ me ], [ raw_key my_key ]))
+       (question "Q named to me"));
+  let archived = peer_item n pia (question "Q archived") in
+  ignore (call ~meth:"POST" ("items/" ^ archived ^ "/archive"));
+  ignore
+    (ok
+       (Node.write n ~kind:"item"
+          (Item.item_body ~to_:Circle ~keys:[] (question "Q own circle"))));
+  ignore
+    (ok
+       (Node.write n ~kind:"item"
+          (Item.item_body ~to_:(Members [ pia_id ])
+             ~keys:[ raw_key my_key; pia.p_enc.public ]
+             (question "Q own to Pia"))));
+  let titles = questions_titles call in
+  List.iter
+    (fun t -> Alcotest.(check bool) (t ^ " is listed") true (List.mem t titles))
+    [ "Q circle"; "Q named to me"; "Q archived"; "Q own circle"; "Q own to Pia" ];
+  Alcotest.(check bool)
+    "the archived one says so" true
+    (member "archived_at" (questions_row call "Q archived") <> `Null);
+  Alcotest.(check string)
+    "a row is an item summary" "question"
+    (s "kind" (questions_row call "Q circle"))
+
+let questions_excludes_each_unreadable_case () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let quinn_id = Keys.public quinn.p_identity in
+  let at = Time_fmt.now () in
+  ignore (peer_item n pia (question "Q kept"));
+  ignore
+    (peer_item n pia
+       ~to_:(`Members ([ quinn_id ], [ quinn.p_enc.public ]))
+       (question "Q to Quinn only"));
+  (* A draft: saved, never sent. *)
+  ignore
+    (call ~meth:"POST"
+       ~body:
+         (`Assoc
+            [ ("kind", `String "question"); ("title", `String "Q draft") ])
+       "items");
+  let add ?(item = question "") ~title id =
+    Store.Items.add n.log ~id ~hash:("sha256:" ^ id) ~author:me
+      ~item:{ item with title } ~to_:Circle ~created_at:at ~sent_at:at ()
+  in
+  add ~title:"Q node voice" ~item:{ (question "") with voice = "node" } "q-node";
+  add ~title:"Q local"
+    ~item:{ (question "") with subject = Some "review" }
+    "q-local";
+  Store.Items.add_unreadable n.log ~hash:"sha256:q-null" ~created_at:at;
+  ignore
+    (peer_item n pia
+       (question ~kind:"choice"
+          ~options:[ { Item.id = "yes"; label = "Yes"; recommended = false } ]
+          ~default:"yes" "Q a choice"));
+  let gone = peer_item n pia (question "Q retracted") in
+  let retract = peer_write n pia "retract" (Bodies.make_retract ~target:gone) in
+  Log.drop_body n.log ~hash:gone ~retracted_by:retract;
+  let titles = questions_titles call in
+  Alcotest.(check bool) "the readable one is there" true (List.mem "Q kept" titles);
+  List.iter
+    (fun t ->
+      Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
+    [
+      "Q to Quinn only"; "Q draft"; "Q node voice"; "Q local"; "Q a choice";
+      "Q retracted";
+    ];
+  Alcotest.(check bool)
+    "the row of no kind is absent" false
+    (List.exists (fun j -> s "id" j = "sha256:q-null") (questions_all call))
+
+let questions_clock_close_reads_closed () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let old = peer_item n pia ~created_at:(hours_ago 200.) (question "Q lapsed") in
+  let fresh = peer_item n pia ~created_at:(hours_ago 2.) (question "Q open") in
+  Alcotest.(check bool)
+    "the list reads it closed" true
+    (member "closed" (questions_row call "Q lapsed") = `Bool true);
+  Alcotest.(check bool)
+    "and the item reads it closed" true
+    (member "closed" (snd (call ("items/" ^ old))) = `Bool true);
+  Alcotest.(check bool)
+    "a recent one is open" true
+    (member "closed" (questions_row call "Q open") = `Bool false);
+  ignore fresh
+
+let questions_counts_match_item_answers () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let quinn_id = Keys.public quinn.p_identity in
+  let h =
+    peer_item n pia
+      ~to_:(`Members ([ me ], [ raw_key my_key ]))
+      (question "Q named to me")
+  in
+  (* Pia, its author, counts; Quinn, whom it does not name, does not. *)
+  ignore
+    (peer_write n pia "item_answer"
+       (Item.answer_body ~item:h ~to_:(Members [ me ])
+          ~keys:[ raw_key my_key; pia.p_enc.public ]
+          ~text:"Mine." ~voice:"person"));
+  ignore
+    (peer_write n quinn "item_answer"
+       (Item.answer_body ~item:h ~to_:(Members [ me ])
+          ~keys:[ raw_key my_key; quinn.p_enc.public ]
+          ~text:"Not for me." ~voice:"person"));
+  let row = questions_row call "Q named to me" in
+  Alcotest.(check int)
+    "the count is the answers the item lists"
+    (List.length (item_answers call h))
+    (match member "answer_count" row with `Int i -> i | _ -> -1);
+  Alcotest.(check int) "one counts" 1 (List.length (item_answers call h));
+  Alcotest.(check (list string))
+    "the non-reader is not an answerer"
+    [ Keys.public pia.p_identity ]
+    (List.map (s "identity") (list (member "answerers" row)));
+  Alcotest.(check bool)
+    "Quinn is not listed" false
+    (List.exists
+       (fun j -> s "identity" j = quinn_id)
+       (list (member "answerers" row)))
+
+let questions_late_answer_counts () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let h = peer_item n pia ~created_at:(hours_ago 250.) (question "Q late") in
+  ignore
+    (peer_write n quinn ~created_at:(hours_ago 50.) "item_answer"
+       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+          ~voice:"person"));
+  let row = questions_row call "Q late" in
+  Alcotest.(check bool) "it is closed" true (member "closed" row = `Bool true);
+  Alcotest.(check bool)
+    "the late answer is in the count" true
+    (member "answer_count" row = `Int 1);
+  Alcotest.(check int) "as the item lists it" 1 (List.length (item_answers call h))
+
+let questions_non_z_answer_counts () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let in_week = Time_fmt.of_unix (Unix.gettimeofday () -. (106. *. 3600.)) in
+  let offset = String.sub in_week 0 19 ^ "+00:00" in
+  let h = peer_item n pia ~created_at:(hours_ago 250.) (question "Q non-Z") in
+  ignore
+    (peer_write n quinn ~created_at:offset "item_answer"
+       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+          ~voice:"person"));
+  let row = questions_row call "Q non-Z" in
+  Alcotest.(check int) "the item lists it" 1 (List.length (item_answers call h));
+  Alcotest.(check bool)
+    "and the count has it" true
+    (member "answer_count" row = `Int 1)
+
+let questions_summary_fields () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let h =
+    ok
+      (Node.write n ~kind:"item"
+         (Item.item_body ~to_:Circle ~keys:[] (question "Q mine")))
+    |> fst
+  in
+  let answer who at =
+    ignore
+      (peer_write n who ~created_at:at "item_answer"
+         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+            ~voice:"person"))
+  in
+  let ravi = join_peer n "Ravi Shah" in
+  let newest = hours_ago 1. in
+  (* Ravi's answer is the oldest, signed with an offset (not the Z form): GET /items/:id lists it
+     after the Z ones, but it is not the newest. *)
+  answer ravi (String.sub (hours_ago 100.) 0 19 ^ "+00:00");
+  answer pia (hours_ago 5.);
+  answer quinn (hours_ago 3.);
+  answer pia newest;
+  let row = questions_row call "Q mine" in
+  let answers = item_answers call h in
+  Alcotest.(check int) "four answers" 4 (List.length answers);
+  Alcotest.(check bool) "no close stands" true (member "unblocked_by" row = `Null);
+  Alcotest.(check string)
+    "the newest answer's time, as signed" newest
+    (s "last_answer_at" row);
+  Alcotest.(check (list string))
+    "each answerer once, in order of first answer by signed time"
+    [
+      Keys.public ravi.p_identity; Keys.public pia.p_identity;
+      Keys.public quinn.p_identity;
+    ]
+    (List.map (s "identity") (list (member "answerers" row)));
+  (* The author closes it naming Quinn's answer. *)
+  let quinns = List.find (fun a -> s "identity" (member "author" a) = Keys.public quinn.p_identity) answers in
+  let st, _ =
+    call ~meth:"PUT"
+      ~body:
+        (`Assoc [ ("closed", `Bool true); ("answer", `String (s "hash" quinns)) ])
+      ("items/" ^ h ^ "/close")
+  in
+  Alcotest.(check int) "closed" 200 st;
+  let row = questions_row call "Q mine" in
+  Alcotest.(check string)
+    "unblocked by the author of the answer the close names"
+    (Keys.public quinn.p_identity)
+    (s "identity" (member "unblocked_by" row));
+  Alcotest.(check bool) "and it is closed" true (member "closed" row = `Bool true)
+
+let questions_paging () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  (* Two share one created_at: the id breaks the tie. *)
+  let same = hours_ago 20. in
+  List.iter
+    (fun (t, at) -> ignore (peer_item n pia ~created_at:at (question t)))
+    [
+      ("P1", hours_ago 10.); ("P2", hours_ago 12.); ("P3", same); ("P4", same);
+      ("P5", hours_ago 30.);
+    ];
+  let ids = List.map (s "id") (questions_all call) in
+  Alcotest.(check bool) "there are rows to page" true (List.length ids >= 5);
+  let rec walk acc cursor =
+    let path =
+      "questions?limit=2"
+      ^ match cursor with Some id -> "&cursor=" ^ enc id | None -> ""
+    in
+    let st, r = call path in
+    Alcotest.(check int) "a page" 200 st;
+    match List.map (s "id") (list r) with
+    | [] -> List.concat (List.rev acc)
+    | page -> walk (page :: acc) (Some (List.nth page (List.length page - 1)))
+  in
+  Alcotest.(check (list string)) "paging repeats none and skips none" ids (walk [] None);
+  let field path =
+    let st, j = call path in
+    (st, match list j with e :: _ -> s "field" e | [] -> "")
+  in
+  List.iter
+    (fun (path, want) ->
+      Alcotest.(check (pair int string)) path (422, want) (field path))
+    [
+      ("questions?limit=0", "limit");
+      ("questions?limit=201", "limit");
+      ("questions?limit=abc", "limit");
+      ("questions?cursor=sha256:nothing", "cursor");
+    ]
+
+let questions_has_no_side_effects () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  ignore (peer_item n pia (question "Q unread"));
+  ignore (peer_item n pia ~created_at:(hours_ago 200.) (question "Q lapsed"));
+  let snapshot () =
+    ( Log.rows n.log
+        "SELECT id, sent_at, read_at, fresh, done, done_at, closed, \
+         closes_unix, archived_at FROM ui_items ORDER BY id"
+        [],
+      Log.rows n.log "SELECT count(*) FROM envelopes" [] )
+  in
+  let before = snapshot () in
+  ignore (call "questions");
+  ignore (call "questions?limit=1");
+  Alcotest.(check bool)
+    "no status, read_at or done changed and no envelope was signed" true
+    (before = snapshot ());
+  Alcotest.(check string)
+    "the unread one is still New" "new"
+    (s "status" (questions_row call "Q unread"))
+
+let questions_reach_property () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let quinn2 = second_device n quinn in
+  let quinn_id = Keys.public quinn.p_identity in
+  let at = Time_fmt.now () in
+  let circle = peer_item n pia (question "R circle") in
+  let named =
+    peer_item n pia
+      ~to_:(`Members ([ me ], [ raw_key my_key ]))
+      (question "R named to me")
+  in
+  ignore
+    (peer_item n pia
+       ~to_:(`Members ([ quinn_id ], [ quinn.p_enc.public ]))
+       (question "R sealed to Quinn"));
+  ignore
+    (ok
+       (Node.write n ~kind:"item"
+          (Item.item_body ~to_:Circle ~keys:[] (question "R own"))));
+  Store.Items.add n.log ~id:"r-node" ~hash:"sha256:r-node" ~author:me
+    ~item:{ (question "R node") with voice = "node" }
+    ~to_:Circle ~created_at:at ~sent_at:at ();
+  Store.Items.add n.log ~id:"r-local" ~hash:"sha256:r-local" ~author:me
+    ~item:{ (question "R local") with subject = Some "review" }
+    ~to_:Circle ~created_at:at ~sent_at:at ();
+  let answer who h to_ keys =
+    ignore
+      (peer_write n who "item_answer"
+         (Item.answer_body ~item:h ~to_ ~keys ~text:"Thursday." ~voice:"person"))
+  in
+  (* Readers, a non-reader of a named question, and a departed member whose last answer is past
+     the cutoff of its revoked key. *)
+  answer pia circle Circle [];
+  answer quinn circle Circle [];
+  answer quinn named (Members [ me ]) [ raw_key my_key; quinn.p_enc.public ];
+  answer quinn2 circle Circle [];
+  answer quinn2 circle Circle [];
+  ignore
+    (peer_write n quinn "revoke"
+       (Bodies.make_revoke ~by:quinn.p_identity
+          ~target:(Keys.public quinn2.p_device)
+          ~after_seq:[ (Keys.public quinn2.p_device, 2) ]
+          ~mail_read:[]));
+  answer quinn2 circle Circle [];
+  ignore (call "items");
+  let rows = questions_all call in
+  Alcotest.(check bool) "there are rows" true (rows <> []);
+  List.iter
+    (fun row ->
+      let id = s "id" row in
+      let st, item = call ("items/" ^ id) in
+      Alcotest.(check int) (id ^ " is a readable item") 200 st;
+      let answers = list (member "answers" item) in
+      Alcotest.(check int)
+        (id ^ ": the count is the answers")
+        (List.length answers)
+        (match member "answer_count" row with `Int i -> i | _ -> -1);
+      Alcotest.(check (list string))
+        (id ^ ": the answerers are the answers' authors")
+        (questions_dedup
+           (List.map (fun a -> s "identity" (member "author" a)) answers))
+        (List.map (s "identity") (list (member "answerers" row))))
+    rows;
+  Alcotest.(check bool)
+    "the departed member's answer past the cutoff is in neither" true
+    (List.length (item_answers call circle) = 4);
+  let titles = List.map (s "title") rows in
+  Alcotest.(check bool) "named is listed" true (List.mem "R named to me" titles);
+  ignore named;
+  List.iter
+    (fun t -> Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
+    [ "R sealed to Quinn"; "R node"; "R local" ]
+
+(* DIG-795: the list query reads through ui_items_created for its first page and for a page after
+   a cursor, and sorts nothing. *)
+let questions_query_plan () =
+  let n = demo () in
+  let now = Sqlite3.Data.FLOAT (Unix.gettimeofday ()) in
+  let me = Log.s "ed25519:me" in
+  let plan ~paged params =
+    List.map
+      (fun r -> Log.text r.(3))
+      (Log.rows n.log
+         ("EXPLAIN QUERY PLAN " ^ Store.Items.questions_query ~paged)
+         params)
+  in
+  let holds want lines = List.exists (fun l -> contains l want) lines in
+  List.iter
+    (fun (name, lines) ->
+      Alcotest.(check bool)
+        (name ^ " reads through ui_items_created")
+        true
+        (holds "ui_items_created" lines);
+      Alcotest.(check bool)
+        (name ^ " sorts nothing") false (holds "TEMP B-TREE" lines))
+    [
+      ("the first page", plan ~paged:false [ now; me; me; Log.i 25 ]);
+      ( "a page after a cursor",
+        plan ~paged:true
+          [
+            now; me; me; Log.s "2026-01-01T00:00:00.000Z"; Log.s "item"; Log.i 25;
+          ] );
+    ]
+
 (* DIG-238: the note queries a pass or a search runs read through an index, never a scan of every
    note or an index SQLite builds for one query. *)
 let notes_query_plans () =
@@ -16590,6 +17024,26 @@ let () =
           Alcotest.test_case "search" `Quick search;
           Alcotest.test_case "search excerpt" `Quick excerpt;
           Alcotest.test_case "note query plans" `Quick notes_query_plans;
+          Alcotest.test_case "questions lists the readable set" `Quick
+            questions_lists_the_readable_set;
+          Alcotest.test_case "questions excludes each unreadable case" `Quick
+            questions_excludes_each_unreadable_case;
+          Alcotest.test_case "questions clock close reads closed" `Quick
+            questions_clock_close_reads_closed;
+          Alcotest.test_case "questions counts match item answers" `Quick
+            questions_counts_match_item_answers;
+          Alcotest.test_case "questions late answer counts" `Quick
+            questions_late_answer_counts;
+          Alcotest.test_case "questions non-Z answer counts" `Quick
+            questions_non_z_answer_counts;
+          Alcotest.test_case "questions summary fields" `Quick
+            questions_summary_fields;
+          Alcotest.test_case "questions paging" `Quick questions_paging;
+          Alcotest.test_case "questions has no side effects" `Quick
+            questions_has_no_side_effects;
+          Alcotest.test_case "questions reach property" `Quick
+            questions_reach_property;
+          Alcotest.test_case "questions query plan" `Quick questions_query_plan;
           Alcotest.test_case "the Inbox: a prompt suggestion" `Quick
             inbox_suggestion;
           Alcotest.test_case "the Inbox: no reply to self" `Quick
