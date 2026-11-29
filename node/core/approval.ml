@@ -6,8 +6,8 @@
 
 let admission_format = "digestif-admission-v0"
 let admission_domain = "DIGESTIF-ADMISSION-V0\n"
-let signers_format = "digestif-signers-v0"
-let signers_domain = "DIGESTIF-SIGNERS-V0\n"
+let signers_format = Signed_document.signers_format
+let signers_domain = Signed_document.signers_domain
 
 (* How long an approval waits for its last signature, judged from its created_at. *)
 let lifetime_seconds = 7. *. 24. *. 3600.
@@ -147,10 +147,12 @@ let reply_of_json j =
 (* ---- the documents: a digestif-signers-v0 here, a digestif-admission-v0 in
    Digestif_invite.Approved_invite ---- *)
 
-(* One entry of a signer set: its holder's name, the ed25519 admin key, and the circle identity of
-   the admin who holds it (docs/protocol.md, circle), which a node and a relay read to tell a sitting
-   admin from a member. An entry without one leaves its key unbound. *)
-type signer = { name : string; key : string; identity : string option }
+(* One entry of a signer set (Signed_document.signer). *)
+type signer = Signed_document.signer = {
+  name : string;
+  key : string;
+  identity : string option;
+}
 
 let signer_fields s =
   [ ("name", `String s.name); ("key", `String s.key) ]
@@ -189,38 +191,15 @@ let admission_document ~circle ~created_at ~guest_name ~guest_email ~role
 
 let parse_json = Jcs.parse_unique
 
-(* An entry's optional [identity]: absent, or an ed25519 key; anything else is an error. *)
-let parse_identity s =
-  match get "identity" s with
-  | None -> Ok None
-  | Some (`String i) -> (
-      match Keys.parse_ed25519 i with
-      | Ok i -> Ok (Some i)
-      | Error _ -> Error "a signer's identity is an ed25519 key")
-  | Some _ -> Error "a signer's identity is an ed25519 key"
-
-(* The entries of a digestif-signers-v0 or a circle root's admins, in order. *)
-let parse_signer_list l =
-  List.fold_right
-    (fun s acc ->
-      let* acc = acc in
-      match (str "name" s, Option.map Keys.parse_ed25519 (str "key" s)) with
-      | Some name, Some (Ok key) ->
-          let* identity = parse_identity s in
-          Ok ({ name; key; identity } :: acc)
-      | _ -> Error "every signer has a name and an ed25519 key")
-    l (Ok [])
-
-let parse_signers_json j =
-  if str "format" j <> Some signers_format then Error ("not a " ^ signers_format)
-  else
-    match get "signers" j with
-    | Some (`List l) -> parse_signer_list l
-    | _ -> Error "no signers list"
+(* The strict readers of a digestif-signers-v0 and its entries live in Signed_document, which the
+   fold and the update state read them through too. *)
+let parse_identity = Signed_document.parse_identity
+let parse_signer_list = Signed_document.parse_signer_list
 
 let parse_signers bytes =
-  let* j = parse_json bytes in
-  parse_signers_json j
+  Result.map
+    (fun (s : Signed_document.signer_set) -> s.signers)
+    (Signed_document.parse_signers bytes)
 
 (* Whether [signature] by the release key [key] is over [kind]'s domain line and [document]. *)
 let verifies ~kind ~document ~key ~signature =

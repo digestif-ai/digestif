@@ -23,11 +23,44 @@ function isObject(value: Json | undefined): value is { [key: string]: Json } {
 }
 
 /**
+ * Whether `text` is an ed25519 key in its text form: `ed25519:` and the base64url of 32 bytes. The
+ * form, not whether it is a curve point, as node/core/signed_document.ml checks a signature's key.
+ */
+export function isEd25519Key(text: Json | undefined): text is string {
+  if (typeof text !== "string" || !/^ed25519:[A-Za-z0-9_-]{43}$/.test(text)) return false;
+  try {
+    return fromB64url(text.slice("ed25519:".length)).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A signature list, each entry an object naming an ed25519 key and carrying its signature as a
+ * string; undefined when it is not a list or any entry is of another shape (docs/protocol.md, Signed
+ * release documents). A signature that is a string and does not verify is well-formed and counts for
+ * nobody (validSigners).
+ */
+export function signaturesOf(list: Json | undefined): SignedDocument["signatures"] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const signatures: SignedDocument["signatures"] = [];
+  for (const s of list) {
+    if (!isObject(s) || !isEd25519Key(s["key"]) || typeof s["signature"] !== "string") return undefined;
+    signatures.push({ key: s["key"], signature: s["signature"] });
+  }
+  return signatures;
+}
+
+/**
  * `{ document, signatures }` decoded, its document parsed as a JSON object; undefined when it is not
- * of that shape, or when the document holds a member twice (the signers were shown the first).
+ * wholly of that shape (a signature entry of any other shape included), or when the document holds a
+ * member twice (the signers were shown the first). node/core/signed_document.ml's of_body is the
+ * node's copy.
  */
 export function signedDocumentOf(body: Json | undefined): SignedDocument | undefined {
-  if (!isObject(body) || typeof body["document"] !== "string" || !Array.isArray(body["signatures"])) return undefined;
+  if (!isObject(body) || typeof body["document"] !== "string") return undefined;
+  const signatures = signaturesOf(body["signatures"]);
+  if (signatures === undefined) return undefined;
   let bytes: Uint8Array;
   let value: Json;
   try {
@@ -37,10 +70,6 @@ export function signedDocumentOf(body: Json | undefined): SignedDocument | undef
     return undefined;
   }
   if (!isObject(value)) return undefined;
-  const signatures: SignedDocument["signatures"] = [];
-  for (const s of body["signatures"]) {
-    if (isObject(s) && typeof s["key"] === "string" && typeof s["signature"] === "string") signatures.push({ key: s["key"], signature: s["signature"] });
-  }
   return { bytes, value, signatures };
 }
 
@@ -56,13 +85,17 @@ export function validSigners(domain: string, doc: SignedDocument): Set<string> {
 
 /**
  * The keys a digestif-signers-v0 names, in order: at least two, none twice. Undefined when the
- * document is not one, which is also how node/update/release-signers.json is read.
+ * document is not one, which is also how node/update/release-signers.json is read: a `created_at`
+ * that is not a string, or an entry without a non-empty `name` and an ed25519 `key`, makes it none,
+ * as node/core/signed_document.ml's parse_signers reads it.
  */
 export function signerKeysOf(value: Json | undefined): string[] | undefined {
   if (!isObject(value) || value["format"] !== "digestif-signers-v0" || !Array.isArray(value["signers"])) return undefined;
+  const createdAt = value["created_at"];
+  if (createdAt !== undefined && createdAt !== null && typeof createdAt !== "string") return undefined;
   const keys: string[] = [];
   for (const s of value["signers"]) {
-    if (!isObject(s) || typeof s["key"] !== "string" || !s["key"].startsWith("ed25519:")) return undefined;
+    if (!isObject(s) || typeof s["name"] !== "string" || s["name"] === "" || !isEd25519Key(s["key"])) return undefined;
     keys.push(s["key"]);
   }
   if (keys.length < 2 || new Set(keys).size !== keys.length) return undefined;
@@ -81,7 +114,7 @@ export function signerIdentitiesOf(entries: Json | undefined): Map<string, strin
   for (const s of entries) {
     if (!isObject(s) || typeof s["key"] !== "string" || s["identity"] === undefined) continue;
     const identity = s["identity"];
-    if (typeof identity !== "string" || !identity.startsWith("ed25519:")) return undefined;
+    if (!isEd25519Key(identity)) return undefined;
     bound.set(s["key"], identity);
   }
   return bound;
@@ -168,12 +201,20 @@ export class SignerSet {
     return doc !== undefined && this.revokeDocument(doc);
   }
 
-  /** revoke, for a revocation document already read. */
+  /**
+   * revoke, for a revocation document already read: a digestif-revocation-v0 naming an ed25519
+   * `key`, a string `revoked_at` and, if any, a string `reason`, as node/core/signed_document.ml's
+   * parse_revocation reads it. Any other document revokes nothing.
+   */
   revokeDocument(doc: SignedDocument): boolean {
-    if (doc.value["format"] !== "digestif-revocation-v0" || typeof doc.value["key"] !== "string") return false;
+    const { value } = doc;
+    const key = value["key"];
+    const reason = value["reason"];
+    if (value["format"] !== "digestif-revocation-v0" || !isEd25519Key(key) || typeof value["revoked_at"] !== "string") return false;
+    if (reason !== undefined && reason !== null && typeof reason !== "string") return false;
     const valid = validSigners(REVOCATION_DOMAIN, doc);
     if (!this.keys.some((k) => valid.has(k))) return false;
-    this.revoked.add(doc.value["key"]);
+    this.revoked.add(key);
     return true;
   }
 
