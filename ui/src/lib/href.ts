@@ -24,6 +24,16 @@ export const href = {
   /** Every item of one Inbox thread, oldest first (ISS-85464). */
   itemThread: (key: string): string => '/inbox/threads/' + seg(key),
   newItem: (): string => '/inbox/new',
+  /** The Ideas list, in the sort and the author and adopter filters picked (DIG-815). */
+  ideas: (view: { sort?: string | undefined; author?: string | undefined; adopter?: string | undefined } = {}): string => {
+    const params = new URLSearchParams();
+    if (view.sort !== undefined) params.set('sort', view.sort);
+    if (view.author !== undefined) params.set('author', view.author);
+    if (view.adopter !== undefined) params.set('adopter', view.adopter);
+    const q = params.toString();
+    return '/ideas' + (q === '' ? '' : '?' + q);
+  },
+  idea: (key: string): string => '/ideas/' + seg(key),
   /** The questions list (DIG-800); [filter] is the place the filters of the next story go. */
   questions: (_filter: Record<string, never> = {}): string => '/questions',
   question: (id: string): string => '/questions/' + seg(id),
