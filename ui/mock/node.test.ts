@@ -12,6 +12,7 @@ import type {
   Note,
   NotePrompt,
   Notes,
+  QuestionSummary,
   Source,
   Suggestion,
   SuggestionSummary
@@ -361,6 +362,157 @@ describe('mock node', () => {
         send: true
       }).status
     ).toBe(422);
+  });
+
+  describe('GET /questions (DIG-798)', () => {
+    const ids = (node: MockNode, q = ''): string[] => body<QuestionSummary[]>(node, 'GET', 'questions?' + q).map((r) => r.id);
+    const at = (node: MockNode, id: string): string => node.items.items.find((i) => i.id === id)?.created_at ?? '';
+    const memberId = (node: MockNode, first: string): string => node.store.members.find((m) => m.name.startsWith(first))?.identity ?? '';
+    const enc = encodeURIComponent;
+    const newestFirst = [
+      'itm-question',
+      'itm-asked',
+      'itm-q-named',
+      'itm-q-own-named',
+      'itm-q-closed-bare',
+      'itm-mine',
+      'itm-q-late',
+      'itm-q-clock',
+      'itm-done',
+      'itm-q-revoked'
+    ];
+
+    it('mock questions readable set', () => {
+      const node = new MockNode();
+      // Own, circle, named, agent, closed, a revoked member's: all in, newest first, one row each. Ben's question to Cy alone,
+      // the notices and the choice are out.
+      expect(ids(node)).toEqual(newestFirst);
+      expect(ids(node)).not.toContain('itm-q-private');
+      const rows = body<QuestionSummary[]>(node, 'GET', 'questions');
+      expect(rows.map((r) => r.created_at)).toEqual(rows.map((r) => r.created_at).sort().reverse());
+      const by = (id: string) => rows.find((r) => r.id === id);
+      expect(by('itm-q-revoked')?.author.name).toBe('Gus Vane');
+      expect(by('itm-question')?.voice).toBe('agent');
+      expect(by('itm-q-named')?.to.members.map((m) => m.name)).toEqual(['Ada Park']);
+      // Closed by a close, by none (the clock), and open.
+      expect([by('itm-mine')?.closed, by('itm-q-closed-bare')?.closed, by('itm-q-clock')?.closed, by('itm-asked')?.closed]).toEqual([
+        true,
+        true,
+        true,
+        false
+      ]);
+      // A passed clock deadline reads closed, though nothing stored says so.
+      const open = node.items.items.find((i) => i.id === 'itm-q-clock');
+      if (open === undefined) throw new Error('seed missing');
+      open.closed = false;
+      expect(body<QuestionSummary[]>(node, 'GET', 'questions').find((r) => r.id === 'itm-q-clock')?.closed).toBe(true);
+      // One that was never sent is out.
+      const asked = node.items.items.find((i) => i.id === 'itm-asked');
+      if (asked === undefined) throw new Error('seed missing');
+      delete asked.sent_at;
+      expect(ids(node)).not.toContain('itm-asked');
+    });
+
+    it('mock questions filters', () => {
+      const node = new MockNode();
+      const ben = memberId(node, 'Ben');
+      const cy = memberId(node, 'Cy');
+      const dee = memberId(node, 'Dee');
+      const gus = 'ed25519:' + 'gus'.padEnd(43, 'x');
+      const only = (want: string[], q: string): void => expect(ids(node, q)).toEqual(newestFirst.filter((i) => want.includes(i)));
+      only(['itm-question'], 'asker=' + enc(ben));
+      only(['itm-question', 'itm-asked', 'itm-mine', 'itm-q-clock'], 'voice=agent');
+      only(['itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-q-late', 'itm-done', 'itm-q-revoked'], 'voice=person');
+      // The late answer by Dee counts, and so does the one on a question she never wrote.
+      only(['itm-question', 'itm-q-closed-bare', 'itm-q-late'], 'answerer=' + enc(dee));
+      // A revoked member's identity is known.
+      only(['itm-q-revoked'], 'asker=' + enc(gus));
+      only(['itm-q-revoked'], 'asker=' + enc(gus) + '&voice=person&answerer=' + enc(memberId(node, 'Ben')));
+      // The range is half open: since in, until out.
+      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-question')));
+      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-question')) + '&voice=agent');
+      expect(ids(node, 'until=' + enc(at(node, 'itm-question')))).not.toContain('itm-question');
+      expect(ids(node, 'since=' + enc(at(node, 'itm-question')))).toEqual(['itm-question']);
+      // An offset reads as an instant.
+      const off = at(node, 'itm-q-named').replace('Z', '+00:00');
+      expect(ids(node, 'since=' + enc(off))).toEqual(newestFirst.slice(0, 3));
+      // Between filters AND, among the values of one OR.
+      only(['itm-question', 'itm-q-named'], 'asker=' + enc(ben) + '&asker=' + enc(cy));
+      only(['itm-question'], 'asker=' + enc(ben) + '&asker=' + enc(cy) + '&voice=agent');
+      // The member's own questions and Cy's, whatever the voice.
+      only(
+        ['itm-asked', 'itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-mine', 'itm-q-late', 'itm-q-clock'],
+        'voice=agent&voice=person&asker=' + enc(cy) + '&asker=' + enc(memberId(node, 'Ada'))
+      );
+      only([], 'asker=' + enc(ben) + '&voice=person');
+      only(
+        ['itm-question', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-mine', 'itm-q-late', 'itm-q-revoked'],
+        'answerer=' + enc(dee) + '&answerer=' + enc(cy) + '&answerer=' + enc(ben)
+      );
+      // An empty value is no value.
+      expect(ids(node, 'asker=&voice=&answerer=&since=&until=')).toEqual(newestFirst);
+      // A cursor and a limit page the filtered list, with nothing skipped or repeated.
+      const walked: string[] = [];
+      for (;;) {
+        const cursor = walked.length === 0 ? '' : '&cursor=' + enc(walked[walked.length - 1] ?? '');
+        const page = ids(node, 'voice=person&limit=2' + cursor);
+        if (page.length === 0) break;
+        walked.push(...page);
+      }
+      expect(walked).toEqual(ids(node, 'voice=person'));
+    });
+
+    it('mock questions counts', () => {
+      const node = new MockNode();
+      const rows = body<QuestionSummary[]>(node, 'GET', 'questions');
+      for (const r of rows) expect(r.answer_count).toBe(body<Item>(node, 'GET', 'items/' + r.id).answers.length);
+      const by = (id: string) => rows.find((r) => r.id === id);
+      // A question with no answers, and one with a late one: signed after its close, still counted.
+      expect([by('itm-asked')?.answer_count, by('itm-asked')?.answerers, by('itm-asked')?.last_answer_at]).toEqual([0, [], undefined]);
+      const late = node.items.items.find((i) => i.id === 'itm-q-late');
+      expect(Date.parse(late?.answers[1]?.created_at ?? '')).toBeGreaterThan(Date.parse(late?.close?.at ?? ''));
+      expect(by('itm-q-late')?.answer_count).toBe(2);
+      expect(by('itm-q-late')?.answerers.map((m) => m.name)).toEqual(['Ben Ortiz', 'Dee Rao']);
+      expect(by('itm-q-late')?.last_answer_at).toBe(late?.answers[1]?.created_at);
+      // A closed question with an answer named says who unblocked it; one with none says nothing.
+      expect(by('itm-mine')?.unblocked_by?.name).toBe('Ben Ortiz');
+      expect(by('itm-q-closed-bare')?.unblocked_by).toBeUndefined();
+      // An answer sent now joins the count.
+      body<Item>(node, 'POST', 'items/itm-question/answers', { text: 'Hold out a whole vendor.' });
+      expect(body<QuestionSummary[]>(node, 'GET', 'questions').find((r) => r.id === 'itm-question')?.answer_count).toBe(3);
+    });
+
+    it('mock questions 422', () => {
+      const node = new MockNode();
+      const field = (q: string): [number, string | undefined] => {
+        const out = node.handle('GET', '/api/v0/questions?' + q);
+        return [out.status, (out.body as NodeError[])[0]?.field];
+      };
+      const ben = enc(memberId(node, 'Ben'));
+      const bad: [string, string][] = [
+        ['asker=ed25519:nobody', 'asker'],
+        ['asker=' + ben + '&asker=ed25519:nobody', 'asker'],
+        ['answerer=ed25519:nobody', 'answerer'],
+        ['voice=robot', 'voice'],
+        ['voice=node', 'voice'],
+        ['voice=person&voice=robot', 'voice'],
+        ['since=2025-03-10T00:00:00', 'since'],
+        ['since=2025-03-10', 'since'],
+        ['since=yesterday', 'since'],
+        ['until=2025-03-10T00:00:00', 'until'],
+        ['until=not-a-time', 'until'],
+        ['since=2025-03-11T00:00:00Z&until=2025-03-10T00:00:00Z', 'since'],
+        ['since=2025-03-10T00:00:00Z&until=2025-03-10T00:00:00Z', 'since'],
+        ['since=' + enc('2025-03-10T05:00:00+05:00') + '&until=' + enc('2025-03-10T00:00:00Z'), 'since'],
+        ['limit=0', 'limit'],
+        ['limit=201', 'limit'],
+        ['limit=many', 'limit'],
+        ['cursor=nope', 'cursor']
+      ];
+      for (const [q, want] of bad) expect([q, ...field(q)]).toEqual([q, 422, want]);
+      for (const q of ['since=' + enc('2025-03-10T00:00:00+05:30'), 'until=' + enc('2025-03-10T00:00:00.5-05:00'), 'asker=' + ben + '&asker=', 'limit=200'])
+        expect([q, field(q)[0]]).toEqual([q, 200]);
+    });
   });
 
   it('refuses a run asked for now while a note waits or writing is paused, as the node does (DIG-212)', () => {
