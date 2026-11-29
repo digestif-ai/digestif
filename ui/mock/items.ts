@@ -16,7 +16,8 @@ import {
   type ItemSummary,
   type ItemWaiting,
   type MemberRef,
-  type NodeError
+  type NodeError,
+  type QuestionSummary
 } from '#generated/ai-digestif-digestif-node.ts';
 import { itemThreadKey } from '#lib/threads.ts';
 
@@ -191,6 +192,7 @@ export class MockItems {
     };
     return [
       ['GET', 'items', (_p, _b, q) => this.list(q)],
+      ['GET', 'questions', (_p, _b, q) => this.questions(q)],
       ['GET', 'items/threads/:', ([key]) => ok(this.thread(key ?? ''))],
       ['POST', 'items', (_p, b) => this.create(b)],
       ['GET', 'items/:', ([id]) => found(id, (x) => ok(this.view(this.withReply(x))))],
@@ -232,6 +234,93 @@ export class MockItems {
       .filter((x) => itemThreadKey(x) === key && theirs(x))
       .sort((x, y) => x.created_at.localeCompare(y.created_at))
       .map((x) => summaryOf(this.view(x)));
+  }
+
+  /** Every identity the mock has seen sign something: the circle's, and a revoked member's too, as the node's fold keeps them. */
+  private known(): Set<string> {
+    const ids = new Set(this.circle.members().map((m) => m.identity));
+    for (const x of this.items) {
+      ids.add(x.author.identity);
+      for (const a of x.answers) ids.add(a.author.identity);
+    }
+    return ids;
+  }
+
+  /** One question's row (node/web/api.ml Inbox.question_summary): the item's summary, closed read through the clock, and its answers summarised. */
+  private questionRow(x: Item, now: number): QuestionSummary {
+    const v = this.view(x);
+    // The mock lists every answer a question has, as GET /items/:id does, so the count is that list's length.
+    const byTime = x.answers.map((a, i) => ({ a, i, t: Date.parse(a.created_at) })).sort((p, r) => p.t - r.t || p.i - r.i);
+    const answerers: MemberRef[] = [];
+    for (const { a } of byTime) if (!answerers.some((m) => m.identity === a.author.identity)) answerers.push(a.author);
+    const last = byTime.at(-1)?.a.created_at;
+    const named = x.close?.closed === true ? x.close.answer : undefined;
+    const unblocked = named === undefined ? undefined : x.answers.find((a) => a.hash === named)?.author;
+    const clockShut = x.deadline_at !== undefined && Date.parse(x.deadline_at) <= now;
+    return {
+      ...summaryOf(v),
+      closed: x.closed || clockShut,
+      answer_count: x.answers.length,
+      answerers,
+      ...(last === undefined ? {} : { last_answer_at: last }),
+      ...(unblocked === undefined ? {} : { unblocked_by: unblocked })
+    };
+  }
+
+  /**
+   * GET /questions (node/web/api.ml Inbox.questions, Store.Items.questions): every question the member can read, newest first,
+   * through the filters. Different filters combine with AND, the values of one with OR; since is inclusive and until exclusive.
+   */
+  private questions(q: URLSearchParams): MockResponse {
+    const bad = (name: string): MockResponse => err(422, name, 'Not a valid ' + name + '.', name);
+    const rawLimit = q.get('limit') ?? '';
+    const limit = rawLimit === '' ? 25 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) return bad('limit');
+    const cursor = q.get('cursor') ?? '';
+    const after = cursor === '' ? undefined : this.all().find((x) => x.id === cursor);
+    if (cursor !== '' && after === undefined) return bad('cursor');
+    const known = this.known();
+    const given = (name: string): string[] => q.getAll(name).filter((v) => v !== '');
+    const askers = given('asker');
+    if (askers.some((v) => !known.has(v))) return bad('asker');
+    const voices = given('voice');
+    if (voices.some((v) => v !== Voice.Person && v !== Voice.Agent)) return bad('voice');
+    const answerers = given('answerer');
+    if (answerers.some((v) => !known.has(v))) return bad('answerer');
+    const instant = (name: string): number | undefined | null => {
+      const v = q.get(name) ?? '';
+      if (v === '') return undefined;
+      const t = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(v) ? Date.parse(v) : NaN;
+      return Number.isNaN(t) ? null : t;
+    };
+    const since = instant('since');
+    if (since === null) return bad('since');
+    const until = instant('until');
+    if (until === null) return bad('until');
+    if (since !== undefined && until !== undefined && since >= until) return bad('since');
+    const me = this.circle.self().identity;
+    const readable = (x: Item): boolean =>
+      x.kind === ItemKind.Question &&
+      x.sent_at !== undefined &&
+      !x.local &&
+      x.voice !== Voice.Node &&
+      (x.author.identity === me || x.to.circle || x.to.members.some((m) => m.identity === me));
+    const now = Date.now();
+    const rows = this.all()
+      .filter(readable)
+      .filter(
+        (x) =>
+          (askers.length === 0 || askers.includes(x.author.identity)) &&
+          (voices.length === 0 || voices.includes(x.voice)) &&
+          (answerers.length === 0 || x.answers.some((a) => answerers.includes(a.author.identity))) &&
+          (since === undefined || Date.parse(x.created_at) >= since) &&
+          (until === undefined || Date.parse(x.created_at) < until) &&
+          (after === undefined || x.created_at < after.created_at || (x.created_at === after.created_at && x.id < after.id))
+      )
+      .sort((x, y) => (x.created_at === y.created_at ? (x.id < y.id ? 1 : -1) : x.created_at < y.created_at ? 1 : -1))
+      .slice(0, limit)
+      .map((x) => this.questionRow(x, now));
+    return ok(rows);
   }
 
   private list(q: URLSearchParams): MockResponse {
@@ -797,7 +886,133 @@ function seedItems(circle: ItemsCircle, now: Date): Item[] {
       // A question with no answer for a week closes by itself.
       closed: true,
       created_at: ago(9 * 24),
+      sent_at: ago(9 * 24),
       read_at: ago(9 * 24)
+    },
+    // The questions below are for GET /questions (DIG-798). Each one the member did not write is archived.
+    // All of them are Read, so the Inbox count stays the same; the member's own answered ones (own-named,
+    // closed-bare, late) do show as rows in the Inbox list and in search.
+    {
+      // Named: asked of the member alone, with no answer yet.
+      ...base,
+      id: 'itm-q-named',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: cy,
+      to: { circle: false, members: [me] },
+      title: 'Can you review the fake clock change before Friday?',
+      detail: 'It touches the timer helpers only.',
+      status: ItemStatus.Read,
+      created_at: ago(20),
+      sent_at: ago(20),
+      read_at: ago(19),
+      archived_at: ago(18)
+    },
+    {
+      // Own and named: the member asked Ben and Cy, and only Cy answered.
+      ...base,
+      id: 'itm-q-own-named',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: me,
+      to: { circle: false, members: [ben, cy] },
+      title: 'Who still runs the relay on Node 18?',
+      detail: 'I want to drop it from the matrix.',
+      status: ItemStatus.Read,
+      created_at: ago(40),
+      sent_at: ago(40),
+      read_at: ago(40),
+      answers: [answer(31, cy, Voice.Person, 'Not us, we moved in March.', 36)]
+    },
+    {
+      // Closed by its author naming no answer.
+      ...base,
+      id: 'itm-q-closed-bare',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: me,
+      to: { circle: true, members: [] },
+      title: 'Is the staging relay down for anyone else?',
+      detail: 'Joins fail with a timeout since this morning.',
+      status: ItemStatus.Read,
+      done: ItemDone.Closed,
+      closed: true,
+      created_at: ago(50),
+      sent_at: ago(50),
+      read_at: ago(50),
+      answers: [answer(32, dee, Voice.Person, 'Fine here.', 48)],
+      close: { closed: true, voice: Voice.Person, at: ago(47) },
+      closes: [{ closed: true, voice: Voice.Person, at: ago(47) }]
+    },
+    {
+      // A late answer: signed after the question closed, and listed all the same.
+      ...base,
+      id: 'itm-q-late',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: me,
+      to: { circle: true, members: [] },
+      title: 'What do you use to diff two protocol logs?',
+      detail: 'Byte for byte is too strict.',
+      status: ItemStatus.Read,
+      done: ItemDone.Closed,
+      closed: true,
+      created_at: ago(120),
+      sent_at: ago(120),
+      read_at: ago(120),
+      answers: [answer(33, ben, Voice.Person, 'jq after sorting the keys.', 110), answer(34, dee, Voice.Agent, 'Dee diffs the folded state, not the log.', 20)],
+      close: { closed: true, voice: Voice.Person, at: ago(100) },
+      closes: [{ closed: true, voice: Voice.Person, at: ago(100) }]
+    },
+    {
+      // Closed by the clock: its deadline has passed and no close names it.
+      ...base,
+      id: 'itm-q-clock',
+      kind: ItemKind.Question,
+      voice: Voice.Agent,
+      author: me,
+      to: { circle: true, members: [] },
+      title: 'Is anyone on the Tuesday call?',
+      detail: 'Asking for the host.',
+      status: ItemStatus.Read,
+      closed: true,
+      created_at: ago(200),
+      sent_at: ago(200),
+      read_at: ago(200),
+      deadline_at: ago(30)
+    },
+    {
+      // A revoked member's question: the identity is no longer in the circle.
+      ...base,
+      id: 'itm-q-revoked',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: { identity: 'ed25519:' + 'gus'.padEnd(43, 'x'), name: 'Gus Vane', agent_name: 'Rex' },
+      to: { circle: true, members: [] },
+      title: 'Does anyone have the old retry numbers?',
+      detail: 'I wrote them down before I left.',
+      status: ItemStatus.Read,
+      created_at: ago(300),
+      sent_at: ago(300),
+      read_at: ago(299),
+      archived_at: ago(290),
+      answers: [answer(35, ben, Voice.Person, 'In the March note.', 295)]
+    },
+    {
+      // Not the member's to read: Ben asked Cy alone.
+      ...base,
+      id: 'itm-q-private',
+      kind: ItemKind.Question,
+      voice: Voice.Person,
+      author: ben,
+      to: { circle: false, members: [cy] },
+      title: 'Did you get the new laptop key?',
+      detail: 'Between us.',
+      status: ItemStatus.Read,
+      created_at: ago(10),
+      sent_at: ago(10),
+      read_at: ago(10),
+      archived_at: ago(9)
     }
   ];
 }

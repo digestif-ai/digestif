@@ -7,7 +7,6 @@ import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { hiddenAboveDir } from "./fixtures.ts";
 import { factoryRoots, FINANCIAL_MARK, MAX_LISTING_MS, sessionFiles, type SkipReason } from "../src/sessions.ts";
 
 type Verdict = "read" | "financial" | "skipped" | "cannot_judge";
@@ -34,10 +33,6 @@ const corpus = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "no
 };
 
 const asRoot = process.getuid?.() === 0;
-
-// Every case is built under the system temp folder and decoded from the real root, so a sandbox that
-// hides a folder above the temp folder leaves no case a verdict of its own (DIG-833, DIG-835).
-const hiddenAboveTemp = hiddenAboveDir(tmpdir());
 
 /** A project directory's name for a path, as Claude Code writes it. */
 const encoded = (p: string) => p.replace(/[^a-zA-Z0-9]/g, "-");
@@ -84,9 +79,10 @@ async function run(c: Case): Promise<{ verdict: Verdict; mark: boolean }> {
     let now = 0;
     let listing = "";
     const skipped: SkipReason[] = [];
-    const listed = await sessionFiles(projects, "/", 0, home, undefined, {
+    // The case's own folder is the decode root: the sandbox may hide everything above it.
+    const listed = await sessionFiles(projects, base, 0, home, undefined, {
       tempRoots: (c.temp_roots ?? []).map(at),
-      // The fixture sits under the system temp folder, so decoding from the real root must be let through it.
+      // The fixture sits under the system temp folder, which is no root of this decode.
       systemTempRoots: [],
       factoryRoots: factoryRoots(home),
       maxJudgedEntries: corpus.max_entries,
@@ -109,7 +105,7 @@ test("the corpus has cases", () => {
 });
 
 for (const c of corpus.cases) {
-  const skip = asRoot && (c.unreadable ?? []).length > 0 ? "root reads a folder of mode 000" : hiddenAboveTemp;
+  const skip = asRoot && (c.unreadable ?? []).length > 0 ? "root reads a folder of mode 000" : false;
   test(`sessions corpus: ${c.name}`, { skip }, async () => {
     assert.deepEqual(await run(c), { verdict: c.verdict, mark: c.mark });
   });
