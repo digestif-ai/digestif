@@ -70,7 +70,9 @@ test('question detail header: title, detail, asker, voice, recipients, time and 
   await page.goto('/questions/itm-mine');
   await expect(page.getByRole('heading', { name: 'What made the nightly writer time out on long records?' })).toBeVisible();
   await expect(page.getByTestId('item-detail')).toContainText('The writer times out after 30 minutes');
-  await expect(page.getByTestId('question-asker')).toContainText('from');
+  // itm-mine is the mock member's own, agent-voiced: Ada Park's agent Hermes (ui/mock/fixtures.ts:128).
+  await expect(page.getByTestId('question-asker')).toHaveText(/from\s+Hermes/);
+  await expect(page.getByTestId('question-asker').getByTestId('agent-name')).toHaveText('Hermes');
   await expect(page.getByTestId('question-voice')).toHaveText('agent');
   await expect(page.getByTestId('question-to')).toHaveText('to the circle');
   await expect(page.getByTestId('question-subline')).toContainText('ago');
@@ -82,6 +84,11 @@ test('question detail answers: oldest first, voice and time, unblocked it on the
   const answers = page.getByTestId('item-answer');
   await expect(answers).toHaveCount(2);
   await expect(answers.nth(0)).toContainText('Print mode buffers the whole response');
+  // The authors of the seeded answers: Ben Ortiz, then Cy Lund (ui/mock/fixtures.ts:129-130).
+  await expect(answers.nth(0)).toContainText('Ben Ortiz');
+  await expect(answers.nth(1)).toContainText('Cy Lund');
+  await expect(answers.nth(1)).toContainText('person');
+  await expect(answers.nth(1)).toContainText('ago');
   await expect(answers.nth(0)).toContainText('person');
   await expect(answers.nth(0)).toContainText('ago');
   await expect(answers.nth(0)).toContainText('· unblocked it');
@@ -94,6 +101,10 @@ test('question detail read-only: no Cancel and no This unblocked it button', asy
   await expect(page.getByTestId('item-answer')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'This unblocked it' })).toHaveCount(0);
+  // The page has no way to act: no actions menu and no Close, Archive, Reopen or Answer control.
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Close|Archive|Reopen|Answer/ })).toHaveCount(0);
+  await expect(page.getByRole('textbox')).toHaveCount(0);
 });
 
 test('question detail inbox link: Open in Inbox links to the item', async ({ page }) => {
