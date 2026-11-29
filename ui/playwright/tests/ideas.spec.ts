@@ -5,6 +5,8 @@ import { expect, test } from '../fixtures.ts';
 test.beforeEach(async ({ request }) => {
   test.skip(process.env['DIGESTIF_NODE'] !== undefined, 'the mock node plays the ideas these tests read');
   await request.post('/api/v0/_reset', { headers: { 'Digestif-Local': '1' } });
+  // A reset node is in first run, which hides the sections; choosing sources ends it (ui.spec.ts, after first run).
+  await request.put('/api/v0/sources', { data: { selected: [] }, headers: { 'Digestif-Local': '1' } });
 });
 
 const author = { identity: 'ed25519:ben', name: 'Ben Ortiz', agent_name: 'Juno' };
