@@ -70,6 +70,11 @@ export enum FoundBy {
   NewRemote = 'new_remote'
 }
 
+export enum IdeaSort {
+  Newest = 'newest',
+  MostAdopted = 'most_adopted'
+}
+
 export enum InboxAnswerOutcome {
   Sent = 'sent',
   Kept = 'kept'
@@ -699,6 +704,30 @@ export interface InboxRunForm {
   answers?: InboxAgentAnswerForm[];
   items?: InboxAgentItemForm[];
   practices?: InboxAgentPracticeForm[];
+}
+
+/**
+ * One idea the member can read that members have adopted: named by its source note and its anchor (its quote when it has one, else its title).
+ */
+export interface IdeaRow {
+  /** The idea's key: base32 of the SHA-256 of its source's hash and its anchor, the first 20 characters. */
+  key: string;
+  /** The title of the first adoption record that counted for it. */
+  title: string;
+  /** Who wrote the source. */
+  author: MemberRef;
+  /** The hash of the source note. */
+  about: string;
+  /** When the source was created. */
+  appeared_at: ISODateTimeString;
+  /** How many members adopted it, each once, by the rules of the adoption count. */
+  adoptions: number;
+  /** Whether the member is one of them. */
+  you_adopted: boolean;
+  /** Whether the source was retracted. A retracted source is not held, so a listed row has false. */
+  source_retracted: boolean;
+  /** Opaque. Give it as the cursor, with the same sort, to get the page that starts after this row. */
+  cursor: string;
 }
 
 /**
@@ -2030,6 +2059,15 @@ export interface DeleteInboxPromptOptions {
 
 export interface CreateInboxRunOptions {
   body: InboxRunForm;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export interface GetIdeasOptions {
+  sort?: IdeaSort;
+  author?: string;
+  adopter?: string;
+  cursor?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -3471,6 +3509,48 @@ export class ApiClient {
 
       if (response.status === 200) {
         return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
+      }
+
+      if (response.status === 422) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      throw new ApiException(response, `Request failed with status ${response.status}`);
+    });
+  }
+
+  async getIdeas(context: CallContext, limit: number, options?: GetIdeasOptions): Promise<IdeaRow[]> {
+    return context.recorder.call(context, 'GET /api/v0/ideas', async (note) => {
+      const queryParts: string[] = [];
+      if (options?.sort !== undefined && options?.sort !== null) {
+        queryParts.push(`sort=${encodeURIComponent(String(options?.sort))}`);
+      }
+      if (options?.author !== undefined && options?.author !== null) {
+        queryParts.push(`author=${encodeURIComponent(options?.author)}`);
+      }
+      if (options?.adopter !== undefined && options?.adopter !== null) {
+        queryParts.push(`adopter=${encodeURIComponent(options?.adopter)}`);
+      }
+      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+      if (options?.cursor !== undefined && options?.cursor !== null) {
+        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+      }
+      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+      const url = `${this.baseUrl}/api/v0/ideas${queryString}`;
+
+      const response = await this.request(
+        url,
+        {
+          method: 'GET'
+        },
+        'application/json',
+        { ...note.headers(url), ...options?.headers },
+        options?.signal
+      );
+      note.response(response);
+
+      if (response.status === 200) {
+        return await Util.mustParseArray<IdeaRow>(response, 'IdeaRow');
       }
 
       if (response.status === 422) {

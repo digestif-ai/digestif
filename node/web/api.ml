@@ -8515,6 +8515,87 @@ module Feed_thread = struct
         |> fun l -> ok (`List l)
 end
 
+(* GET /ideas (DIG-811): the ideas the member can read that members have adopted, one page at a time.
+   Reads only. An idea is listed when its source is held and readable by the member and it has a
+   counted adoption (Ideas.count); one known only from the member's own unsigned records is not. *)
+module Idea_list = struct
+  let row_json c ~me ~sort (l : Ideas.listed) : Yojson.Safe.t =
+    `Assoc
+      [
+        ("key", str Ideas.(l.idea.key));
+        ("title", str Ideas.(l.idea.title));
+        ("author", member_ref c Ideas.(l.writer));
+        ("about", str Ideas.(l.idea.about));
+        ("appeared_at", str Ideas.(l.appeared_at));
+        ("adoptions", `Int Ideas.(l.idea.count));
+        ("you_adopted", `Bool (List.mem me Ideas.(l.idea.adopters)));
+        (* A retracted source is not held for this purpose (Store.Items.shown), so no listed row has
+           a retracted source. *)
+        ("source_retracted", `Bool false);
+        ("cursor", str (Ideas.cursor_of sort l));
+      ]
+
+  let list c query =
+    Inbox.index c;
+    let member_known id =
+      List.exists (fun (k : Fold.key_state) -> k.key = id) (identities c)
+    in
+    let member name =
+      match List.assoc_opt name query with
+      | None | Some "" -> Ok None
+      | Some id when member_known id -> Ok (Some id)
+      | Some _ -> Error (invalid ~field:name name ("Not a known " ^ name ^ "."))
+    in
+    match
+      let* sort =
+        match List.assoc_opt "sort" query with
+        | None | Some "" | Some "newest" -> Ok Ideas.Newest
+        | Some "most_adopted" -> Ok Ideas.Most_adopted
+        | Some _ -> Error (invalid ~field:"sort" "sort" "Not a valid sort.")
+      in
+      let* author = member "author" in
+      let* adopter = member "adopter" in
+      let* limit = limit_param query ~default:25 in
+      let* after =
+        match List.assoc_opt "cursor" query with
+        | None | Some "" -> Ok None
+        | Some s -> (
+            match Ideas.position_of_cursor sort s with
+            | Some p -> Ok (Some p)
+            | None -> Error (invalid ~field:"cursor" "cursor" "Not a valid cursor."))
+      in
+      Ok (sort, author, adopter, limit, after)
+    with
+    | Error e -> e
+    | Ok (sort, author, adopter, limit, after) -> (
+        match self_identity c with
+        | None -> ok (`List [])
+        | Some me ->
+            let ctx : Ideas.ctx =
+              {
+                fold = c.fold;
+                log = log c;
+                now = c.now;
+                identity_of = identity_of c;
+              }
+            in
+            let rows =
+              Ideas.listed ctx ~me
+              |> List.filter (fun (l : Ideas.listed) ->
+                  (match author with
+                  | None -> true
+                  | Some a -> Ideas.(l.writer) = a)
+                  &&
+                  match adopter with
+                  | None -> true
+                  | Some a -> List.mem a Ideas.(l.idea.adopters))
+            in
+            ok
+              (`List
+                 (List.map (row_json c ~me ~sort)
+                    (Ideas.page ~sort ?after ~limit rows))))
+end
+
 let route c ~meth ~path ~query ~body =
   match (meth, path) with
   | "GET", [ "status" ] ->
@@ -8648,6 +8729,7 @@ let route c ~meth ~path ~query ~body =
       Prompts.sync c;
       Inbox.list c query
   | "GET", [ "questions" ] -> Inbox.questions c query
+  | "GET", [ "ideas" ] -> Idea_list.list c query
   | "GET", [ "items"; "threads"; key ] -> Inbox.thread c key
   | "POST", [ "items"; id; "ask-agent" ] -> Ask_agent.ask c id
   | "POST", [ "items"; id; "retry-filing" ] -> Inbox.retry_filing c id
