@@ -338,6 +338,35 @@ judges it), the suggestion must be adopted in this node's own fold, written by t
 with the same text; a node that cannot read it (it is sealed to its judges, or predates the node's
 join) takes the prompt on its signature.
 
+## Signed release documents
+
+A `release_revocation`, `release_recall`, `relay_release` and `signer_set` body, and a channel
+document beside its `.sig.json` ([releases.md](releases.md), "The channel"), is a document's exact
+bytes and a list of release-key signatures over a domain line and those bytes. Every reader, a
+node's admission fold, its update state and a relay's fold alike, reads one the same way, so the
+same bytes reach the same verdict everywhere; a reader takes all of a document or none of it:
+
+- **The signature list.** Each entry is an object whose `key` is an ed25519 key in its text form
+  (`ed25519:` and the base64url of 32 bytes) and whose `signature` is a string. An entry of any other
+  shape makes the list, and the body or document carrying it, malformed. An entry of that shape
+  whose signature does not verify counts for nobody and the rest still count.
+- **A `digestif-signers-v0`.** `created_at`, when present, is a string. Each entry of `signers` has a
+  non-empty `name`, an ed25519 `key` and, optionally, an `identity` that is an ed25519 key. One entry
+  that is not makes the whole set malformed, in a circle's fold as in a node's update state, which
+  does not use `identity` but still refuses a set whose `identity` is malformed.
+- **A `digestif-revocation-v0`.** `key` is an ed25519 key, `revoked_at` a string, and `reason`, when
+  present, a string.
+- **A change of the set** is accepted under the rule of a change ([releases.md](releases.md),
+  "Changing the signer set"): the set it replaces is not empty, the same document was never adopted
+  before, every key of that set and of the new one signed it, and the new set has at least two keys,
+  none twice and none revoked. A revocation is honoured when any key of the set it is judged by
+  signed it.
+
+A malformed body or document grants nothing and is no fault of the relay that stored it: a relay
+checks only that the body has a `document` and a `signatures` list (below), and a node shows one
+its update state cannot read to the member as a fault. node/core/signed_document.ml is the node's
+reader and conformance/src/admission.ts the relay's.
+
 ## Invites
 
 The host's node writes one invite per guest and hands it over as an **invite code** in the invite
@@ -1347,6 +1376,9 @@ The repo's conformance suite runs these against any relay and any node:
 - Relay release: a relay serves it to every reader, a newcomer included, without checking its
   release signatures, and refuses one without a `document` and a `signatures` list.
 - Signer set: a relay refuses a `signer_set` without a `document` and a `signatures` list.
+- Signer-set shape: a `signer_set` whose signature list holds an entry that is not a key and a
+  signature, or whose document names an entry without a name, changes nothing, though every key
+  signed it, so the admin it names is not seated.
 - Signer-set replay: a `signer_set` whose document the fold already adopted changes nothing when
   posted again, so an admin a later set removed is not seated again and their admin key revokes
   nobody.

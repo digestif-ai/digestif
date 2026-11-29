@@ -53,21 +53,24 @@ type relay_manifest = {
       (** The oldest relay version this one is wire-compatible with. *)
 }
 
-type signature = { by : Keys.public_key; signature : string }
+type signature = Signed_document.signature = {
+  by : Keys.public_key;
+  signature : string;
+}
 
 (* A document as fetched: its exact bytes, parsed, and the signatures published beside it. *)
 type 'a signed = { bytes : string; doc : 'a; signatures : signature list }
 
 let release_domain = "DIGESTIF-RELEASE-V0\n"
-let revocation_domain = "DIGESTIF-REVOCATION-V0\n"
+let revocation_domain = Signed_document.revocation_domain
 let recall_domain = "DIGESTIF-RECALL-V0\n"
 let manifest_format = "digestif-release-v1"
-let revocation_format = "digestif-revocation-v0"
+let revocation_format = Signed_document.revocation_format
 let recall_format = "digestif-recall-v0"
 let relay_release_domain = "DIGESTIF-RELAY-RELEASE-V0\n"
 let relay_manifest_format = "digestif-relay-release-v1"
-let signer_set_domain = "DIGESTIF-SIGNERS-V0\n"
-let signer_set_format = "digestif-signers-v0"
+let signer_set_domain = Signed_document.signers_domain
+let signer_set_format = Signed_document.signers_format
 let ( let* ) = Result.bind
 let field name = function `Assoc kv -> List.assoc_opt name kv | _ -> None
 
@@ -116,6 +119,9 @@ let expect_format want json =
   if got = want then Ok ()
   else Error (Printf.sprintf "format %S, expected %S" got want)
 
+(* One signer as the update state records it (State): the node's own file, written by
+   [signer_to_json] from a set it already adopted. A signed document's entries are read by
+   Signed_document.parse_signer_list, which holds them to the whole rule. *)
 let signer_of_json json =
   let* name = string_field "name" json in
   let* key = string_field "key" json in
@@ -125,21 +131,12 @@ let signer_of_json json =
 let signer_to_json s =
   `Assoc [ ("name", `String s.name); ("key", `String s.key) ]
 
-(* A digest as every signed document writes one: sha256:<64 lowercase hex>. *)
-let is_sha256 sha256 =
-  let hex = String.length Keys.sha256_prefix in
-  String.length sha256 = hex + 64
-  && String.sub sha256 0 hex = Keys.sha256_prefix
-  && String.for_all
-       (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-       (String.sub sha256 hex 64)
-
 let artifact_of_json json =
   let* platform = string_field "platform" json in
   let* url = string_field "url" json in
   let* sha256 = string_field "sha256" json in
   let* size = int_field "size" json in
-  if not (is_sha256 sha256) then
+  if not (Keys.is_hash sha256) then
     Error
       (Printf.sprintf "artifact %s: sha256 must be sha256:<64 lowercase hex>"
          platform)
@@ -164,23 +161,37 @@ let manifest_of_string bytes =
          digestif-signers-v0 document"
 
 (* The signer set a digestif-signers-v0 names, as release-signers.json and the channel's signers/
-   write it. created_at is optional: the build's own release-signers.json carries none. *)
+   write it, read by Signed_document.parse_signers, the reader the admission fold uses too. Each
+   entry's identity is checked there and not kept here: the update state does not read it.
+   created_at is optional: the build's own release-signers.json carries none. *)
 let signer_set_of_string bytes =
-  let* json = parse_json "signer set" bytes in
-  let* () = expect_format signer_set_format json in
-  let* l = list_field "signers" json in
-  let* set_signers = all signer_of_json l in
-  let* set_created_at = optional_string "created_at" json in
-  Ok { set_signers; set_created_at }
+  let* s =
+    Result.map_error
+      (fun e -> "signer set: " ^ e)
+      (Signed_document.parse_signers bytes)
+  in
+  Ok
+    {
+      set_signers =
+        List.map
+          (fun (x : Signed_document.signer) -> { name = x.name; key = x.key })
+          s.signers;
+      set_created_at = Option.value s.created_at ~default:"";
+    }
 
+(* A revocation, read by Signed_document.parse_revocation, the reader the admission fold uses. *)
 let revocation_of_string bytes =
-  let* json = parse_json "revocation" bytes in
-  let* () = expect_format revocation_format json in
-  let* key = string_field "key" json in
-  let* key = Keys.parse_ed25519 key in
-  let* reason = optional_string "reason" json in
-  let* revoked_at = string_field "revoked_at" json in
-  Ok { revoked_key = key; reason; revoked_at }
+  let* r =
+    Result.map_error
+      (fun e -> "revocation: " ^ e)
+      (Signed_document.parse_revocation bytes)
+  in
+  Ok
+    {
+      revoked_key = r.revoked_key;
+      reason = Option.value r.reason ~default:"";
+      revoked_at = r.revoked_at;
+    }
 
 let recall_of_string bytes =
   let* json = parse_json "recall" bytes in
@@ -236,7 +247,7 @@ let migration_of_json json =
     Error
       (Printf.sprintf "migration %S: a name is NNNN_<lowercase words>.sql"
          migration)
-  else if not (is_sha256 migration_sha256) then
+  else if not (Keys.is_hash migration_sha256) then
     Error
       (Printf.sprintf "migration %s: sha256 must be sha256:<64 lowercase hex>"
          migration)
@@ -268,7 +279,7 @@ let relay_manifest_of_string bytes =
         let* bundle_url = string_field "url" b in
         let* bundle_sha256 = string_field "sha256" b in
         let* bundle_size = int_field "size" b in
-        if not (is_sha256 bundle_sha256) then
+        if not (Keys.is_hash bundle_sha256) then
           Error "bundle: sha256 must be sha256:<64 lowercase hex>"
         else Ok { bundle_url; bundle_sha256; bundle_size }
     | _ -> Error "field \"bundle\" must be an object"
@@ -377,42 +388,19 @@ let document_kind bytes =
 
 let signatures_of_string bytes =
   let* json = parse_json "signatures" bytes in
-  let* l = list_field "signatures" json in
-  all
-    (fun s ->
-      let* by = string_field "key" s in
-      let* by = Keys.parse_ed25519 by in
-      let* signature = string_field "signature" s in
-      Ok { by; signature })
-    l
+  match field "signatures" json with
+  | Some l -> Signed_document.signatures_of_json l
+  | None -> Error "field \"signatures\" must be a list"
 
 let signatures_to_string sigs =
   Yojson.Safe.pretty_to_string
-    (`Assoc
-       [
-         ( "signatures",
-           `List
-             (List.map
-                (fun s ->
-                  `Assoc
-                    [
-                      ("key", `String s.by); ("signature", `String s.signature);
-                    ])
-                sigs) );
-       ])
+    (`Assoc [ ("signatures", Signed_document.signatures_to_json sigs) ])
   ^ "\n"
 
 let signed_bytes ~domain bytes = domain ^ bytes
 
 (* The keys among [sigs] whose signature over [bytes] verifies, each counted once. *)
-let valid_signers ~domain bytes sigs =
-  let msg = signed_bytes ~domain bytes in
-  List.fold_left
-    (fun acc s ->
-      if List.mem s.by acc then acc
-      else if Keys.verify ~pub:s.by ~signature:s.signature msg then s.by :: acc
-      else acc)
-    [] sigs
+let valid_signers = Signed_document.valid_signers
 
 (* The signatures of [sigs] that verify over [bytes], the first that verifies per key, each by a key
    [wanted] answers true for: what a signature file carries for those keys. An invalid signature by a
@@ -439,36 +427,12 @@ let add_signature ~domain ~secret bytes sigs =
    release_recall): the document's exact bytes in base64url, since a signature is over those bytes
    and JCS would re-encode a JSON object, and the signatures from its .sig.json. *)
 let body_of_signed (s : _ signed) : Yojson.Safe.t =
-  `Assoc
-    [
-      ("document", `String (B64url.encode s.bytes));
-      ( "signatures",
-        `List
-          (List.map
-             (fun s ->
-               `Assoc
-                 [ ("key", `String s.by); ("signature", `String s.signature) ])
-             s.signatures) );
-    ]
+  Signed_document.to_body s.bytes s.signatures
 
 (* The document a circle body carries, parsed with [parse], and its signatures read but not yet
-   checked against any signer set. *)
+   checked against any signer set (Signed_document.of_body: a body any entry of which is malformed
+   is refused whole). *)
 let signed_of_body parse (json : Yojson.Safe.t) =
-  let* encoded = string_field "document" json in
-  let* bytes =
-    Result.map_error
-      (fun e -> "field \"document\" is not base64url: " ^ e)
-      (B64url.decode encoded)
-  in
+  let* bytes, signatures = Signed_document.of_body json in
   let* doc = parse bytes in
-  let* signatures = list_field "signatures" json in
-  let* signatures =
-    all
-      (fun s ->
-        let* by = string_field "key" s in
-        let* by = Keys.parse_ed25519 by in
-        let* signature = string_field "signature" s in
-        Ok { by; signature })
-      signatures
-  in
   Ok { bytes; doc; signatures }
