@@ -81,6 +81,94 @@ test('ideas list pages: 25 rows, then More loads the next page', async ({ page }
   await expect(page.getByRole('button', { name: 'More ideas' })).toHaveCount(0);
 });
 
+// The sort and filters of the idea list (DIG-816), against the mock node's seeded ideas (ui/mock/ideas.ts, seedIdeas): 30 ideas,
+// the viewer Ada Park, and one idea by Gus Vane, who is no member.
+type Page = import('@playwright/test').Page;
+
+/** Opens the Filters menu and presses [name] in the group [group] ("Sort ideas", "Filter by author", "Filter by adopter"). */
+async function pick(page: Page, group: string, name: string): Promise<void> {
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  await page
+    .getByRole('navigation', { name: group })
+    .getByRole('link', { name: new RegExp('^(Showing )?' + name + '$') })
+    .click();
+}
+
+test('ideas filters change list and address', async ({ page }) => {
+  await page.goto('/ideas');
+  await expect(page.getByTestId('idea-row')).toHaveCount(25);
+  await pick(page, 'Sort ideas', 'Most adopted');
+  await expect(page).toHaveURL(/\/ideas\?sort=most_adopted$/);
+  await expect(page.getByTestId('idea-count').first()).toHaveText(/^[4-9] adopted$/);
+  await pick(page, 'Filter by author', 'Gus Vane');
+  await expect(page).toHaveURL(/sort=most_adopted&author=/);
+  await expect(page.getByTestId('idea-row')).toHaveCount(1);
+  await expect(page.getByTestId('idea-meta')).toContainText('Gus Vane');
+  await pick(page, 'Filter by author', 'Anyone');
+  await pick(page, 'Filter by adopter', 'Me');
+  await expect(page).toHaveURL(/sort=most_adopted&adopter=/);
+  const adopted = page.getByTestId('idea-you-adopted');
+  await expect(adopted).not.toHaveCount(0);
+  await expect(adopted).toHaveCount(await page.getByTestId('idea-row').count());
+});
+
+test('ideas filters survive reload', async ({ page }) => {
+  await page.goto('/ideas');
+  await pick(page, 'Sort ideas', 'Most adopted');
+  await pick(page, 'Filter by author', 'Gus Vane');
+  const address = page.url();
+  await page.reload();
+  expect(page.url()).toBe(address);
+  await expect(page.getByTestId('idea-row')).toHaveCount(1);
+  await expect(page.getByText('Filters (on)')).toBeVisible();
+});
+
+test('ideas filters back and forward', async ({ page }) => {
+  await page.goto('/ideas');
+  await pick(page, 'Sort ideas', 'Most adopted');
+  await pick(page, 'Filter by author', 'Gus Vane');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ideas\?sort=most_adopted$/);
+  await expect(page.getByTestId('idea-row')).toHaveCount(25);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ideas$/);
+  await expect(page.getByText('Filters (on)')).toHaveCount(0);
+  await page.goForward();
+  await page.goForward();
+  await expect(page).toHaveURL(/sort=most_adopted&author=/);
+  await expect(page.getByTestId('idea-row')).toHaveCount(1);
+});
+
+test('ideas filters on label: Filters reads (on) only while something is set', async ({ page }) => {
+  await page.goto('/ideas');
+  await expect(page.locator('summary', { hasText: 'Filters' })).toHaveText('Filters');
+  await pick(page, 'Filter by adopter', 'Me');
+  await expect(page.locator('summary', { hasText: 'Filters' })).toHaveText('Filters (on)');
+});
+
+test('ideas filter choices: Anyone, Me, every member, then an author who is no member', async ({ page }) => {
+  await page.goto('/ideas');
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  for (const group of ['Filter by author', 'Filter by adopter']) {
+    const names = (await page.getByRole('navigation', { name: group }).getByRole('link').allInnerTexts()).map((t) => t.replace(/^✓?\s*(Showing\s+)?/, '').trim());
+    expect(names.slice(0, 2)).toEqual(['Anyone', 'Me']);
+    expect(names).toContain('Ben Ortiz');
+    // Me is not repeated by the member row of the viewer, and the departed author comes after every member.
+    expect(names).not.toContain('Ada Park');
+    expect(names[names.length - 1]).toBe('Gus Vane');
+  }
+});
+
+test('ideas filters empty and clear: no match shows the text and Clear filters returns to the default list', async ({ page }) => {
+  await page.goto('/ideas');
+  await pick(page, 'Filter by author', 'Gus Vane');
+  await pick(page, 'Filter by adopter', 'Me');
+  await expect(page.getByText('No ideas match these filters')).toBeVisible();
+  await page.getByRole('link', { name: 'Clear filters' }).click();
+  await expect(page).toHaveURL(/\/ideas$/);
+  await expect(page.getByTestId('idea-row')).toHaveCount(25);
+});
+
 test('ideas list empty: no ideas shows the empty text', async ({ page }) => {
   await page.route('**/api/v0/ideas?*', (route) => route.fulfill({ json: [] }));
   await page.goto('/ideas');

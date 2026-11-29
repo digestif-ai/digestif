@@ -1,7 +1,7 @@
-import type { IdeaRow } from '#generated/ai-digestif-digestif-node.ts';
+import { IdeaSort, MemberStatus, type IdeaRow } from '#generated/ai-digestif-digestif-node.ts';
 import { describe, expect, it } from 'vitest';
 import { href } from './href.ts';
-import { ideaCount, ideaMeta, ideaRetracted, ideaYouAdopted } from './ideas.ts';
+import { ideaCount, ideaFilter, ideaFiltersOn, ideaMeta, ideaParams, ideaPeople, ideaRetracted, ideaView, ideaYouAdopted } from './ideas.ts';
 
 const row: IdeaRow = {
   key: 'abcdefghij0123456789',
@@ -35,6 +35,70 @@ describe('ideas row words', () => {
   it('badges a retracted row with the retracted wording', () => {
     expect(ideaRetracted({ ...row, source_retracted: true })).toEqual({ label: 'Retracted', tone: 'neutral' });
     expect(ideaRetracted(row)).toBeUndefined();
+  });
+});
+
+describe('ideas query', () => {
+  it('ideas query round trip', () => {
+    const view = { sort: IdeaSort.MostAdopted, author: 'ed25519:ben', adopter: 'ed25519:me' };
+    expect(ideaParams(view).toString()).toBe('sort=most_adopted&author=ed25519%3Aben&adopter=ed25519%3Ame');
+    expect(ideaView(ideaParams(view))).toEqual(view);
+    expect(ideaView(new URLSearchParams('author=ed25519%3Aben'))).toEqual({ sort: undefined, author: 'ed25519:ben', adopter: undefined });
+    expect(ideaView(new URLSearchParams('adopter=ed25519%3Ame'))).toEqual({ sort: undefined, author: undefined, adopter: 'ed25519:me' });
+    expect(ideaParams(ideaView(new URLSearchParams())).toString()).toBe('');
+  });
+
+  it('reads the default newest, an unknown sort and empty values as not set', () => {
+    expect(ideaView(new URLSearchParams('sort=newest&author=&adopter='))).toEqual({ sort: undefined, author: undefined, adopter: undefined });
+    expect(ideaView(new URLSearchParams('sort=oldest')).sort).toBeUndefined();
+    expect(ideaParams({ sort: IdeaSort.Newest }).toString()).toBe('');
+  });
+
+  it('asks the node for the view, and is on for any non-default part', () => {
+    const none = ideaView(new URLSearchParams());
+    expect(ideaFiltersOn(none)).toBe(false);
+    expect(ideaFiltersOn({ ...none, sort: IdeaSort.MostAdopted })).toBe(true);
+    expect(ideaFiltersOn({ ...none, author: 'a' })).toBe(true);
+    expect(ideaFiltersOn({ ...none, adopter: 'a' })).toBe(true);
+    expect(ideaFilter({ sort: IdeaSort.MostAdopted, author: 'a', adopter: undefined })).toEqual({
+      sort: 'most_adopted',
+      author: 'a',
+      adopter: undefined
+    });
+  });
+});
+
+describe('ideas people', () => {
+  const members = [
+    { identity: 'ed25519:gone', name: 'Dee Rao', status: MemberStatus.Revoked },
+    { identity: 'ed25519:me', name: 'Ada Park', status: MemberStatus.Active },
+    { identity: 'ed25519:ben', name: 'Ben Ortiz', status: MemberStatus.Active }
+  ];
+
+  it('lists Anyone, Me, members with revoked last, then a departed author, without repeating Me', () => {
+    const authors = [
+      { identity: 'ed25519:ben', name: 'Ben Ortiz' },
+      { identity: 'ed25519:gus', name: 'Gus Vane' },
+      { identity: 'ed25519:gus', name: 'Gus Vane' }
+    ];
+    expect(ideaPeople(members, 'ed25519:me', authors).map((p) => p.label)).toEqual([
+      'Anyone',
+      'Me',
+      'Ben Ortiz',
+      'Dee Rao (revoked)',
+      'Gus Vane'
+    ]);
+    expect(ideaPeople(members, 'ed25519:me', authors).map((p) => p.identity)).toEqual([
+      undefined,
+      'ed25519:me',
+      'ed25519:ben',
+      'ed25519:gone',
+      'ed25519:gus'
+    ]);
+  });
+
+  it('leaves Me out before the member has joined', () => {
+    expect(ideaPeople([], undefined, []).map((p) => p.label)).toEqual(['Anyone']);
   });
 });
 
