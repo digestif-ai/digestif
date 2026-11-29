@@ -69,6 +69,8 @@ let posted: { reviews: { hash: string; review: string }[]; answers: { item: stri
 let nodeRecords: boolean;
 /** Every POST /inbox_agent/retries body: one press's reply (DIG-825). */
 let retryReplies: { request: number; text: string }[];
+/** The HTTP status each next POST /inbox_agent/retries is answered with; 200 once it is empty. */
+let retryStatuses: number[];
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "digestif-read-test-"));
@@ -114,6 +116,7 @@ beforeEach(async () => {
   denyList = [];
   posted = [];
   retryReplies = [];
+  retryStatuses = [];
   nodeRecords = true;
   quiet = null;
   messages = {};
@@ -179,6 +182,7 @@ beforeEach(async () => {
       req.on("data", (b: Buffer) => (body += b));
       req.on("end", () => {
         retryReplies.push(JSON.parse(body) as { request: number; text: string });
+        res.statusCode = retryStatuses.shift() ?? 200;
         res.end("{}");
       });
     } else if (u.pathname === "/api/v0/brief") {
@@ -815,6 +819,31 @@ test("a retry whose note is gone writes no reply, so the node settles the press 
   assert.deepEqual(retryReplies, []);
   assert.equal(filingRuns().length, 0);
   assert.ok(lines.some((l) => l.includes("is gone")));
+});
+
+test("a reply whose second write gets 422 not_handed counts as recorded; any other second failure does not (DIG-882)", async () => {
+  retryStatuses = [500, 422];
+  const lines: string[] = [];
+  assert.equal(await runRead({ ctx: retryContext([7]), log: (l) => lines.push(l) }), 0);
+  assert.equal(retryReplies.length, 2, "the write is tried twice");
+  assert.ok(lines.some((l) => l.endsWith("retried the filing, one reply")), lines.join("\n"));
+  assert.ok(!lines.some((l) => l.includes("could not be recorded")), lines.join("\n"));
+  retryStatuses = [500, 500];
+  retryReplies = [];
+  const again: string[] = [];
+  await runRead({ ctx: retryContext([7]), log: (l) => again.push(l) });
+  assert.ok(again.some((l) => l.includes("could not be recorded") && l.includes("HTTP 500")), again.join("\n"));
+  assert.ok(!again.some((l) => l.endsWith("retried the filing, one reply")), again.join("\n"));
+});
+
+test("agent arguments that cannot be read skip the retries and the pass goes on (DIG-882)", async () => {
+  const ctx = retryContext([7]);
+  missing.add("/api/v0/rules/deny");
+  const lines: string[] = [];
+  await runRead({ ctx, log: (l) => lines.push(l) });
+  assert.deepEqual(retryReplies, []);
+  assert.equal(filingRuns().length, 0);
+  assert.ok(lines.some((l) => l.includes("filing retries are skipped") && l.includes("HTTP 404")), lines.join("\n"));
 });
 
 test("filing_retries must be a list of requests, and is empty by default (DIG-825)", () => {

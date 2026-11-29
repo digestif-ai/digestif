@@ -69,6 +69,19 @@ test("a retry files the failed idea, not the filed one, and writes one line each
   assert.equal(r.text, `Already filed One: ${A}\nFiled Two: ${B}`);
 });
 
+test("a notice with no kept ideas, whose title and reason both hold \": \", files the idea again (DIG-882)", async () => {
+  // noticeTitles reads "- Could not file Cache: the feed: gh failed: auth required." back as "Cache: the feed: gh failed".
+  const r = await retry(filer({ "Cache: the feed": { link: A } }), ["Cache: the feed: gh failed"], async () => [idea("Cache: the feed")]);
+  assert.deepEqual(calls, ["Cache: the feed"]);
+  assert.deepEqual(r.lines, [`Filed Cache: the feed: ${A}`]);
+  rmSync(join(dir, "filed.json"), { force: true }); // each case is a notice of its own, with no ledger yet
+  const plain = await retry(filer({ "Cache the feed": { link: B } }), ["Cache the feed: gh failed"], async () => [idea("Cache the feed")]);
+  assert.deepEqual(plain.lines, [`Filed Cache the feed: ${B}`]);
+  rmSync(join(dir, "filed.json"), { force: true });
+  const other = await retry(filer({}), ["Cache the feed: gh failed"], async () => [idea("Something else")]);
+  assert.ok(other.lines[0]!.startsWith("Could not file Cache the feed: gh failed"), "a different idea is still not matched");
+});
+
 test("a ledger that cannot be read files nothing and is left as it was; so is a failed.json that cannot", async () => {
   writeFileSync(join(dir, "filed.json"), "{not json");
   const fileOne = filer({ One: { link: A } });
