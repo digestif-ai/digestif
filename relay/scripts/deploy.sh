@@ -5,14 +5,18 @@
 # Without --release it deploys a build of this checkout. With --release it deploys the signed relay
 # release <version> instead (README "Operations", Break glass): it downloads the manifest and its
 # combined signatures from the version's GitHub release (relay-v<version>), checks them with
-# `digestif-update verify` against the release signer
-# set, downloads the bundle the manifest names, checks its sha256, its size and every migration
+# `digestif-update verify --channel` against the trust a node reading the channel holds: the
+# release signer set the channel's signers/ chain leaves, with the channel's revocations applied,
+# so a release missing a key of that set, or signed while a key of it is revoked, is refused. It
+# downloads the bundle the manifest names, checks its sha256, its size and every migration
 # against the manifest, and deploys those bytes: the bundle's module (not bundled again), its app/
 # and its migrations, under this environment's own settings from wrangler.jsonc. Nothing touches
 # an account until all of that passed. DIGESTIF_UPDATE names the digestif-update to check with
 # (default: the node's own, then one on PATH, then the digestif-update of the newest version the
 # release list on main names that no recall takes out); DIGESTIF_RELEASES names another place the
-# releases' files are read from (a url or a directory holding relay-v<version>/).
+# releases' files are read from (a url or a directory holding relay-v<version>/); DIGESTIF_CHANNEL
+# names another channel the signer set and revocations are read from (a url or a directory laid
+# out as release/ on main).
 # The relay's home circle is HOME_ROOT (README "Configuration"): a fresh relay has none, and
 # `digestif circle found --relay` sets it; every deploy keeps the one the deployment holds
 # (keep_vars). The ROOT_HASH environment variable sets it at deploy time instead; an environment
@@ -59,6 +63,8 @@ releases="${DIGESTIF_RELEASES:-https://github.com/$repo/releases/download/}"
 # The channel (docs/releases.md, The channel): release/ on main, and the channel branch's root while
 # main's release list names no version.
 channel="https://raw.githubusercontent.com/$repo/main/release/"
+# The channel the signatures are checked against: its signers/ chain and its revocations.
+trust_channel="${DIGESTIF_CHANNEL:-$channel}"
 branch_channel="https://raw.githubusercontent.com/$repo/channel/"
 
 # Copies a url or path ($1) to the file $2.
@@ -70,7 +76,8 @@ fetch() {
 }
 
 # The digestif-update that checks the signatures. Never one from the relay release under review:
-# the tool ships on the node line, and the signer set it checks against is the one built into it.
+# the tool ships on the node line, and the signer set it starts from is the one built into it,
+# advanced by the channel's signers/ chain.
 update_tool() {
   local data good os arch platform
   if [ -n "${DIGESTIF_UPDATE:-}" ]; then echo "$DIGESTIF_UPDATE"; return; fi
@@ -105,8 +112,9 @@ if [ -n "$release" ]; then
   fetch "$base/manifest.json" "$stage/manifest.json" || { echo "refusing: relay $release is not published ($base/manifest.json)" >&2; exit 1; }
   fetch "$base/manifest.sig.json" "$stage/manifest.sig.json" || { echo "refusing: relay $release has no combined signatures on its release ($base/manifest.sig.json)" >&2; exit 1; }
   tool="$(update_tool)"
-  echo "signatures:  checked with $tool"
-  if ! "$tool" verify "$stage/manifest.json" "$stage/manifest.sig.json" --expect-version "$release" | sed 's/^/             /'; then
+  echo "signatures:  checked with $tool, against the signers and revocations of $trust_channel"
+  if ! "$tool" verify "$stage/manifest.json" "$stage/manifest.sig.json" --channel "$trust_channel" \
+    --expect-version "$release" 2>&1 | sed 's/^/             /'; then
     echo "refusing: the signatures of relay $release do not verify; nothing was deployed" >&2
     exit 1
   fi
