@@ -772,6 +772,19 @@
         }
       ]
     },
+    "idea_sort": {
+      "description": "How GET /ideas orders its rows.",
+      "values": [
+        {
+          "name": "newest",
+          "description": "By the time of the idea's source, newest first; ties by key."
+        },
+        {
+          "name": "most_adopted",
+          "description": "By adoptions, most first, then by the time of the source, newest first; ties by key."
+        }
+      ]
+    },
     "inbox_answer_outcome": {
       "values": [
         {
@@ -3084,6 +3097,56 @@
           "type": "member_ref",
           "required": false,
           "description": "The author of the answer the standing close names. Absent when no close stands or it names none."
+        }
+      ]
+    },
+    "idea_row": {
+      "description": "One idea the member can read that members have adopted: named by its source note and its anchor (its quote when it has one, else its title).",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "description": "The idea's key: base32 of the SHA-256 of its source's hash and its anchor, the first 20 characters."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "The title of the first adoption record that counted for it."
+        },
+        {
+          "name": "author",
+          "type": "member_ref",
+          "description": "Who wrote the source."
+        },
+        {
+          "name": "about",
+          "type": "string",
+          "description": "The hash of the source note."
+        },
+        {
+          "name": "appeared_at",
+          "type": "date-time-iso8601",
+          "description": "When the source was created."
+        },
+        {
+          "name": "adoptions",
+          "type": "integer",
+          "description": "How many members adopted it, each once, by the rules of the adoption count."
+        },
+        {
+          "name": "you_adopted",
+          "type": "boolean",
+          "description": "Whether the member is one of them."
+        },
+        {
+          "name": "source_retracted",
+          "type": "boolean",
+          "description": "Whether the source was retracted. A retracted source is not held, so a listed row has false."
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Opaque. Give it as the cursor, with the same sort, to get the page that starts after this row."
         }
       ]
     },
@@ -5921,6 +5984,58 @@
             "422": {
               "type": "[node_error]",
               "description": "A limit out of range, a cursor the node does not hold, an asker or answerer the node does not know, an unknown voice (node included), a since or until that is not a date-time with an offset or is given more than once, or a since that is not before until. The error names the field. Different filters combine with AND, the values of one with OR."
+            }
+          }
+        }
+      ]
+    },
+    "idea": {
+      "path": "/api/v0/ideas",
+      "operations": [
+        {
+          "method": "GET",
+          "description": "The ideas members have adopted, in the sources the member can read, one page at a time. An idea is listed when its source is held and the member can read it and it has a counted adoption; one known only from the member's own records is not. It writes nothing. A count that moves between two pages can repeat or skip a row under most_adopted.",
+          "parameters": [
+            {
+              "name": "sort",
+              "type": "idea_sort",
+              "required": false,
+              "description": "Defaults to newest."
+            },
+            {
+              "name": "author",
+              "type": "string",
+              "required": false,
+              "description": "Only ideas whose source was written by this identity. An identity the node's fold does not know answers 422."
+            },
+            {
+              "name": "adopter",
+              "type": "string",
+              "required": false,
+              "description": "Only ideas this identity adopted. An identity the node's fold does not know answers 422. With author, both must hold."
+            },
+            {
+              "name": "limit",
+              "type": "integer",
+              "required": true,
+              "default": 25,
+              "minimum": 1,
+              "maximum": 200
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": false,
+              "description": "The cursor of the last row of the page before, read from that row, with the same sort. Opaque; any other value answers 422."
+            }
+          ],
+          "responses": {
+            "200": {
+              "type": "[idea_row]"
+            },
+            "422": {
+              "type": "[node_error]",
+              "description": "An unknown sort, a limit out of range, an author or adopter the node does not know, or a cursor that is not one of this sort. The error names the field."
             }
           }
         }

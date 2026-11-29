@@ -10587,6 +10587,231 @@ let grouped_credit_without_quote_lines_gives_title_keys () =
     (Ideas.credit_keys ~about ~title:grouped_title ~detail
        ~quote:(Some "the credit's quote is never an idea's"))
 
+(* DIG-811: GET /ideas. Three notes in the circle's hands: A (Pia, 5 hours ago), B (Quinn, 3 hours
+   ago) and C (Pia, 1 hour ago). Idea A is adopted by Quinn and Rory, B by Pia and by the node's own
+   member, C by Quinn. *)
+let ideas_fixture () =
+  let n = demo () in
+  let c = session n in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let rory = join_peer n "Rory Vale" in
+  let source p h = peer_item n p ~created_at:(hours_ago h) (question "A note") in
+  let src1 = source pia 5. in
+  let src2 = source quinn 3. in
+  let src3 = source pia 1. in
+  let adopt p about title =
+    ignore (peer_item n p (adoption ~about:(Some about) ~quote:title title))
+  in
+  adopt quinn src1 "Idea A";
+  adopt rory src1 "Idea A";
+  adopt pia src2 "Idea B";
+  ignore
+    (ok
+       (Node.write n ~kind:"item"
+          (Item.item_body ~to_:Circle ~keys:[]
+             (adoption ~about:(Some src2) ~quote:"Idea B" "Idea B"))));
+  adopt quinn src3 "Idea C";
+  (n, c, me, pia, quinn, rory)
+
+let ideas_get call q =
+  let st, r = call ("ideas" ^ q) in
+  Alcotest.(check int) ("ideas" ^ q ^ " answers") 200 st;
+  list r
+
+let ideas_titles call q = List.map (s "title") (ideas_get call q)
+
+let ideas_list_sort_and_filters () =
+  let n, c, me, pia, quinn, rory = ideas_fixture () in
+  let call = call n c in
+  let id p = enc (Keys.public p.p_identity) in
+  let check name want q =
+    Alcotest.(check (list string)) name want (ideas_titles call q)
+  in
+  check "newest by the source's time" [ "Idea C"; "Idea B"; "Idea A" ] "";
+  check "newest is the default" [ "Idea C"; "Idea B"; "Idea A" ] "?sort=newest";
+  check "most adopted by count, then newest"
+    [ "Idea B"; "Idea A"; "Idea C" ]
+    "?sort=most_adopted";
+  check "author" [ "Idea C"; "Idea A" ] ("?author=" ^ id pia);
+  check "another author" [ "Idea B" ] ("?author=" ^ id quinn);
+  check "adopter" [ "Idea A" ] ("?adopter=" ^ id rory);
+  check "adopter of two" [ "Idea C"; "Idea A" ] ("?adopter=" ^ id quinn);
+  check "the node's own member as adopter" [ "Idea B" ] ("?adopter=" ^ enc me);
+  check "author and adopter together are an AND" [ "Idea C"; "Idea A" ]
+    ("?author=" ^ id pia ^ "&adopter=" ^ id quinn);
+  check "an author who adopted nothing of theirs" []
+    ("?author=" ^ id quinn ^ "&adopter=" ^ id quinn);
+  check "filters under most_adopted" [ "Idea A"; "Idea C" ]
+    ("?sort=most_adopted&author=" ^ id pia);
+  let rows = ideas_get call "?sort=most_adopted" in
+  Alcotest.(check (list int))
+    "adoptions" [ 2; 2; 1 ]
+    (List.map
+       (fun r -> match member "adoptions" r with `Int i -> i | _ -> -1)
+       rows);
+  Alcotest.(check (list bool))
+    "you_adopted is the member's own" [ true; false; false ]
+    (List.map (fun r -> member "you_adopted" r = `Bool true) rows);
+  let b = List.hd rows in
+  Alcotest.(check string)
+    "author is a member ref" (Keys.public quinn.p_identity)
+    (s "identity" (member "author" b));
+  Alcotest.(check string)
+    "author's name" "Quinn Ross" (s "name" (member "author" b));
+  Alcotest.(check bool)
+    "source_retracted" true
+    (member "source_retracted" b = `Bool false);
+  Alcotest.(check bool) "appeared_at" true (s "appeared_at" b <> "");
+  Alcotest.(check bool) "about" true (s "about" b <> "");
+  Alcotest.(check int) "key" 20 (String.length (s "key" b))
+
+let ideas_list_paging () =
+  let n, c, _, _, _, _ = ideas_fixture () in
+  let call = call n c in
+  List.iter
+    (fun sort ->
+      let whole = ideas_titles call ("?sort=" ^ sort) in
+      List.iter
+        (fun limit ->
+          let rec go cursor acc =
+            let rows =
+              ideas_get call
+                ("?sort=" ^ sort ^ "&limit=" ^ string_of_int limit
+                ^ match cursor with Some c -> "&cursor=" ^ c | None -> "")
+            in
+            match List.rev rows with
+            | [] -> acc
+            | last :: _ -> go (Some (s "cursor" last)) (acc @ List.map (s "title") rows)
+          in
+          Alcotest.(check (list string))
+            (sort ^ " by pages of " ^ string_of_int limit)
+            whole (go None []))
+        [ 1; 2 ])
+    [ "newest"; "most_adopted" ];
+  Alcotest.(check int) "a page is cut at its limit" 2
+    (List.length (ideas_get call "?limit=2"))
+
+let ideas_list_422 () =
+  let n, c, _, _, _, _ = ideas_fixture () in
+  let call = call n c in
+  let bad q field =
+    let st, r = call ("ideas" ^ q) in
+    Alcotest.(check int) ("ideas" ^ q ^ " is refused") 422 st;
+    Alcotest.(check string) ("ideas" ^ q ^ " names the field") field
+      (s "field" (List.hd (list r)))
+  in
+  bad "?sort=oldest" "sort";
+  bad "?author=nobody" "author";
+  bad "?adopter=nobody" "adopter";
+  bad "?limit=0" "limit";
+  bad "?limit=201" "limit";
+  bad "?limit=many" "limit";
+  bad "?cursor=nope" "cursor";
+  bad "?cursor=6e" "cursor";
+  (* A cursor of the other sort is not this sort's. *)
+  let newest = List.hd (ideas_get call "?sort=newest") in
+  bad ("?sort=most_adopted&cursor=" ^ s "cursor" newest) "cursor"
+
+let ideas_list_leaves_out () =
+  let n, c, me, pia, quinn, rory = ideas_fixture () in
+  let call = call n c in
+  let id p = Keys.public p.p_identity in
+  let before = ideas_titles call "" in
+  (* A note Pia sent to Quinn alone, which the node cannot read, adopted by Quinn. *)
+  let private_ =
+    peer_item n pia
+      ~to_:(`Members ([ id quinn ], [ quinn.p_enc.public ]))
+      (question "Private")
+  in
+  ignore
+    (peer_item n quinn
+       (adoption ~about:(Some private_) ~quote:"Idea P" "Idea P"));
+  (* An adoption of a note this node does not hold. *)
+  ignore
+    (peer_item n rory
+       (adoption ~about:(Some "sha256:not-held") ~quote:"Idea N" "Idea N"));
+  (* The member's own agent's record of an idea that no one else adopted, with no envelope. *)
+  let held = peer_item n pia (question "Another note") in
+  Store.Items.add n.log ~id:"own-record" ~author:me
+    ~item:(adoption ~about:(Some held) ~quote:"Idea O" "Idea O")
+    ~to_:Item.Circle ~created_at:(Time_fmt.now ()) ~sent_at:(Time_fmt.now ()) ();
+  Alcotest.(check (list string))
+    "none of them is a row" before (ideas_titles call "");
+  (* A note Pia sent to the member and Quinn, adopted by Quinn: a row for those who may read it. *)
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let shared =
+    peer_item n pia
+      ~to_:(`Members ([ me; id quinn ], [ raw_key my_key; quinn.p_enc.public ]))
+      (question "Shared")
+  in
+  ignore
+    (peer_item n quinn
+       (adoption ~about:(Some shared) ~quote:"Idea S" "Idea S"));
+  Alcotest.(check bool)
+    "the member reads it" true
+    (List.mem "Idea S" (ideas_titles call ""));
+  let ctx = ideas_ctx n in
+  let titles_for who =
+    List.map
+      (fun (l : Ideas.listed) -> l.Ideas.idea.Ideas.title)
+      (Ideas.listed ctx ~me:who)
+  in
+  Alcotest.(check bool)
+    "Quinn reads it" true
+    (List.mem "Idea S" (titles_for (id quinn)));
+  Alcotest.(check bool)
+    "Pia wrote it" true
+    (List.mem "Idea S" (titles_for (id pia)));
+  Alcotest.(check bool)
+    "Rory, who is not named, has no row for it" false
+    (List.mem "Idea S" (titles_for (id rory)));
+  Alcotest.(check bool)
+    "and the circle's notes are his" true
+    (List.mem "Idea A" (titles_for (id rory)))
+
+(* 5,000 credits: 100 notes, each with 25 ideas adopted by two members. *)
+let ideas_list_scale () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let rory = join_peer n "Rory Vale" in
+  let arrive p item =
+    ignore (peer_arrive n p "item" (peer_item_body p ~to_:`Circle item))
+  in
+  for i = 0 to 99 do
+    let h = peer_arrive n pia "item" (peer_item_body pia ~to_:`Circle (question "A note")) in
+    for j = 0 to 24 do
+      let t = Printf.sprintf "Idea %d-%d" i j in
+      let a = adoption ~about:(Some h) ~quote:t t in
+      arrive quinn a;
+      arrive rory a
+    done
+  done;
+  keep_up n;
+  let limit_s = 20.0 in
+  let started = Unix.gettimeofday () in
+  let newest = ideas_get call "?limit=200" in
+  let most = ideas_get call "?sort=most_adopted&limit=200" in
+  let after =
+    ideas_get call
+      ("?limit=200&cursor=" ^ s "cursor" (List.nth newest 199))
+  in
+  let took = Unix.gettimeofday () -. started in
+  Alcotest.(check int) "a full page of newest" 200 (List.length newest);
+  Alcotest.(check int) "a full page of most adopted" 200 (List.length most);
+  Alcotest.(check int) "the next page" 200 (List.length after);
+  Alcotest.(check bool)
+    "every idea has two adopters" true
+    (List.for_all (fun r -> member "adoptions" r = `Int 2) (newest @ most @ after));
+  Alcotest.(check bool)
+    (Printf.sprintf "three pages of 5,000 credits within %.0f s (took %.2f s)"
+       limit_s took)
+    true (took < limit_s)
+
 (* DIG-554: a member answers a circle question and then leaves. An answer inside the cutoff keeps
    counting, on a node that indexed it before the revoke and on one that indexes it after; one
    past the cutoff does not. An author never admitted does not count. *)
@@ -17985,6 +18210,13 @@ let () =
           Alcotest.test_case "idea keys" `Quick idea_keys;
           Alcotest.test_case "source readers" `Quick source_readers;
           Alcotest.test_case "adoption count rules" `Quick adoption_count_rules;
+          Alcotest.test_case "ideas list sort and filters" `Quick
+            ideas_list_sort_and_filters;
+          Alcotest.test_case "ideas list paging" `Quick ideas_list_paging;
+          Alcotest.test_case "ideas list 422" `Quick ideas_list_422;
+          Alcotest.test_case "ideas list leaves out" `Quick
+            ideas_list_leaves_out;
+          Alcotest.test_case "ideas list scale" `Slow ideas_list_scale;
           Alcotest.test_case "grouped and single credit one row" `Quick
             grouped_and_single_credit_one_row;
           Alcotest.test_case "grouped credit without quote lines gives title keys"
