@@ -5797,19 +5797,65 @@ module Inbox_agent = struct
      credit for several ideas reads (DIG-306): "<member> is adopting <n> of your ideas", its detail
      the message's day and then each line saved. Sent only when every line's own credit would have
      been, else one draft the member sends. *)
+  (* DIG-855: a quote on one line: every run of space, tab, CR and LF is one space, and those
+     characters are trimmed from its ends. Any other character, a non-breaking space too, is
+     kept. *)
+  let one_line q =
+    let b = Buffer.create (String.length q) in
+    let pending = ref false in
+    String.iter
+      (fun ch ->
+        if ch = ' ' || ch = '\t' || ch = '\r' || ch = '\n' then
+          pending := true
+        else begin
+          if !pending && Buffer.length b > 0 then Buffer.add_char b ' ';
+          pending := false;
+          Buffer.add_char b ch
+        end)
+      q;
+    Buffer.contents b
+
+  (* The most bytes of UTF-8 a grouped credit's detail may take once quote lines are in it. *)
+  let credit_detail_bound = 16384
+
+  (* DIG-855: the quote line after each idea's line, "  > <quote on one line>", for each idea with
+     a quote that is not empty then, in order while the whole detail stays within the bound; an
+     idea whose quote line would pass it gets none and later ideas are still tried. *)
+  let with_quote_lines head (lines : (string * string) list) =
+    let size =
+      List.fold_left
+        (fun n (l, _) -> n + 1 + String.length l)
+        (match head with [ h ] -> String.length h | _ -> -1)
+        lines
+    in
+    let size = ref size in
+    List.concat_map
+      (fun (l, q) ->
+        match one_line q with
+        | "" -> [ l ]
+        | one ->
+            let ql = "  > " ^ one in
+            let add = 1 + String.length ql in
+            if !size + add > credit_detail_bound then [ l ]
+            else begin
+              size := !size + add;
+              [ l; ql ]
+            end)
+      lines
+
   let merged_credit c ~me (ws : (owed * credit) list) =
     let name, _ = names c me in
     let details =
       List.sort_uniq compare (List.map (fun (_, cr) -> cr.cr_detail) ws)
     in
-    let lines = List.map (fun (w, _) -> list_line w.w_text) ws in
+    let lines = List.map (fun (w, _) -> (list_line w.w_text, w.w_quote)) ws in
     let head =
       match details with [ d ] when bare d <> "" -> [ bare d ^ ":" ] | _ -> []
     in
     {
       cr_title =
         Printf.sprintf "%s is adopting %d of your ideas" name (List.length ws);
-      cr_detail = String.concat "\n" (head @ lines);
+      cr_detail = String.concat "\n" (head @ with_quote_lines head lines);
       cr_send = List.for_all (fun (_, cr) -> cr.cr_send) ws;
     }
 

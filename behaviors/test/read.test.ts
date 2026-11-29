@@ -9,7 +9,7 @@ import { afterEach, beforeEach, test as nodeTest, type TestContext } from "node:
 import { MEMBERS_PAGE } from "../src/context.ts";
 import { USAGE_LIMIT_MARGIN_MS } from "../src/nightly.ts";
 import { buildReadPrompt, emptyState, LEFT_MORE, loadConfig, loadState, localDay, parseReadContext, READ_RETRY_DELAYS_MS, readStateDir, runRead, saveState, sentence } from "../src/read.ts";
-import { CHECK_FIRST, INBOX_PROMPT_FILE, noticeTitles, QUOTE_MAX, TAKEN_MAX, checkFiled, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
+import { CHECK_FIRST, CREDIT_DETAIL_BOUND, INBOX_PROMPT_FILE, noticeTitles, QUOTE_MAX, TAKEN_MAX, checkFiled, creditWords, quoteLine, filingPlaces, onNamedTracker, parseFiled, parseRun } from "../src/inbox.ts";
 import { ALWAYS_ON_FILE } from "../src/writer.ts";
 import { assertGone } from "./processes.ts";
 import { noLoopback } from "./loopback.ts";
@@ -1097,8 +1097,11 @@ test("a run adopting three ideas from one message sends its author one credit na
     detail: [
       "From your note of 2026-11-01:",
       "- Back off retries, filed as acme/digestif#12. Taken from it: Your point that the loader retries in a tight loop.",
+      `  > ${quote}`,
       "- Treat rate limits as a wait, filed as acme/digestif#13.",
+      `  > ${quote}`,
       "- Test the read ceiling, filed as https://github.com/acme/digestif/issues/14.",
+      `  > ${quote}`,
     ].join("\n"),
     send: true,
   });
@@ -1114,9 +1117,9 @@ test("of several ideas from one message, the credit lists the ones whose credit 
     reviews: [],
     filings: [
       { ref: "m1", title: "Back off retries", body: "x", credit_within_brief: true },
-      { ref: "m1", title: "Treat rate limits as a wait", body: "y", credit_within_brief: false, taken: "Your rate limit idea." },
+      { ref: "m1", title: "Treat rate limits as a wait", body: "y", credit_within_brief: false, taken: "Your rate limit idea.", quote: "A 429 should mean wait." },
       { ref: "m1", title: "Test the read ceiling", body: "z", credit_within_brief: true },
-      { ref: "m1", title: "Shard the tests", body: "w", credit_within_brief: false },
+      { ref: "m1", title: "Shard the tests", body: "w", credit_within_brief: false, quote: "Shard it." },
     ],
   });
   writeFileSync(
@@ -1131,11 +1134,86 @@ test("of several ideas from one message, the credit lists the ones whose credit 
       ["Ada is adopting 2 of your ideas", ["From your note of 2026-11-01:", "- Back off retries, filed as acme/digestif#12.", "- Test the read ceiling, filed as acme/digestif#14."].join("\n"), true],
       [
         "Ada is adopting 2 of your ideas",
-        ["From your note of 2026-11-01:", "- Treat rate limits as a wait, filed as acme/digestif#13. Taken from it: Your rate limit idea.", "- Shard the tests, filed as acme/digestif#15."].join("\n"),
+        [
+          "From your note of 2026-11-01:",
+          "- Treat rate limits as a wait, filed as acme/digestif#13. Taken from it: Your rate limit idea.",
+          "  > A 429 should mean wait.",
+          "- Shard the tests, filed as acme/digestif#15.",
+          "  > Shard it.",
+        ].join("\n"),
         false,
       ],
     ],
   );
+});
+
+test("a grouped credit carries each idea's own quote", async () => {
+  feed = [item(1)];
+  setAnswer({
+    reviews: [],
+    filings: [
+      { ref: "m1", title: "Back off retries", body: "x", credit_within_brief: true, quote: "The loader retries in a tight loop." },
+      { ref: "m1", title: "Treat rate limits as a wait", body: "y", credit_within_brief: true, quote: "A 429 from the relay\nshould mean wait,\r\n  not fail. Really." },
+      { ref: "m1", title: "Test the read ceiling", body: "z", credit_within_brief: true },
+    ],
+  });
+  writeFileSync(
+    fileAnswerFile,
+    JSON.stringify({ byTitle: { "Back off": { filed: "acme/digestif#12" }, "rate limits": { filed: "acme/digestif#13" }, "read ceiling": { filed: "acme/digestif#14" } } }),
+  );
+  assert.equal(await go(), 0);
+  const c = posted[0]!.items.find((i) => i["subject"] === "credit")!;
+  assert.equal(
+    c["detail"],
+    [
+      "From your note of 2026-11-01:",
+      "- Back off retries, filed as acme/digestif#12.",
+      "  > The loader retries in a tight loop.",
+      "- Treat rate limits as a wait, filed as acme/digestif#13.",
+      "  > A 429 from the relay should mean wait, not fail. Really.",
+      "- Test the read ceiling, filed as acme/digestif#14.",
+    ].join("\n"),
+  );
+  assert.ok(!("quote" in c), "the credit-level quote is what oneQuote gives: none for two different quotes");
+  const checks = harnessRuns().filter((r) => r.check && r.stdin.includes("3 of your ideas"));
+  assert.ok(checks.length > 0 && checks.every((r) => !r.stdin.includes("  > ")), "the check input holds no quote line");
+});
+
+test("quote line one-lines and caps", () => {
+  assert.equal(quoteLine("a \t b\r\nc\n\n d"), "  > a b c d");
+  assert.equal(quoteLine("  \n padded \t"), "  > padded");
+  assert.equal(quoteLine("a b"), "  > a b", "a non-breaking space is kept");
+  assert.equal(quoteLine(" "), "  >  ", "a quote of only a non-breaking space is not empty");
+  assert.equal(quoteLine(" \t\r\n"), undefined);
+  assert.equal(quoteLine("y".repeat(5000)), `  > ${"y".repeat(5000)}`, "no cap of its own");
+  const m = { type: "note", created_at: "2026-11-01T00:00:00Z", author_name: "Ed", hash: "sha256:1" } as unknown as Parameters<typeof creditWords>[1];
+  const plain = creditWords("Ada", m, [{ title: "T", link: "x#1" }]).detail;
+  const room = CREDIT_DETAIL_BOUND - Buffer.byteLength(plain) - 1 - 4;
+  const fit = creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q".repeat(room) }]).detail;
+  assert.equal(Buffer.byteLength(fit), CREDIT_DETAIL_BOUND, "exactly at the bound is written");
+  assert.ok(fit.includes("  > qq"));
+  const over = creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q".repeat(room + 1) }]).detail;
+  assert.equal(over, plain, "one byte past the bound is left out");
+  assert.ok(!creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q" }], { quotes: false }).detail.includes("  > "));
+});
+
+test("a grouped credit's quote lines stop at 16 KiB", async () => {
+  feed = [item(1)];
+  const big = "b".repeat(QUOTE_MAX - 1);
+  const filings = Array.from({ length: 18 }, (_, n) => ({ ref: "m1", title: `Idea ${String.fromCharCode(65 + n)} here`, body: "x", credit_within_brief: true, quote: `${String.fromCharCode(97 + n)}${big}` }));
+  filings.push({ ref: "m1", title: "Idea last", body: "x", credit_within_brief: true, quote: "short" });
+  setAnswer({ reviews: [], filings });
+  const byTitle: Record<string, { filed: string }> = {};
+  filings.forEach((f, k) => (byTitle[f.title] = { filed: `acme/digestif#${100 + k}` }));
+  writeFileSync(fileAnswerFile, JSON.stringify({ byTitle }));
+  assert.equal(await go(), 0);
+  const detail = String(posted[0]!.items.find((i) => i["subject"] === "credit")!["detail"]);
+  assert.ok(Buffer.byteLength(detail) <= 16384, "the whole detail is within the bound");
+  const lines = detail.split("\n");
+  const quoted = lines.filter((l) => l.startsWith("  > "));
+  assert.ok(quoted.length > 1 && quoted.length < 18, "some of the long quotes are written, then none");
+  assert.equal(lines[lines.length - 1], "  > short", "a later idea whose line fits still gets one");
+  assert.ok(Buffer.byteLength(detail) + 1 + 1002 > 16384, "the next long quote would not have fit");
 });
 
 test("a credit naming several ideas that a check would cut whole is kept for the member as a draft (DIG-306)", async () => {
