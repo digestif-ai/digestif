@@ -55,6 +55,13 @@ function isObject(value: Json | undefined): value is { [key: string]: Json } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The self-test's broken read of a signer_set: a signature entry that is not a key and a signature is dropped and the rest counted. */
+function lenientSignerSet(body: Json | undefined): Json | undefined {
+  if (!isObject(body) || !Array.isArray(body["signatures"])) return body;
+  const signatures = body["signatures"].filter((s) => isObject(s) && typeof s["key"] === "string" && typeof s["signature"] === "string");
+  return { ...body, signatures };
+}
+
 function str(body: { [key: string]: Json }, field: string): string | undefined {
   const value = body[field];
   return typeof value === "string" ? value : undefined;
@@ -109,6 +116,7 @@ export type FoldBreak =
   | "relay-release-shape"
   | "signer-set-shape"
   | "signer-set-replay"
+  | "signer-set-lenient"
   | "prompt-shape";
 
 /**
@@ -332,7 +340,7 @@ export class Fold {
     if (error === null) {
       // The self-test's broken fold forgets every document it adopted, so a replay adopts again.
       if (this.breaks.has("signer-set-replay")) this.signerSet?.adopted.clear();
-      this.signerSet?.adopt(body);
+      this.signerSet?.adopt(this.breaks.has("signer-set-lenient") ? lenientSignerSet(body) : body);
     }
     return error;
   }

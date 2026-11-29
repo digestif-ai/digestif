@@ -135,7 +135,7 @@ export class FakeRelay {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     this.now = options.now ?? (() => new Date());
     this.breaks = new Set(options.breaks ?? []);
-    const foldBreaks: FoldBreak[] = ["expiry", "spent", "revocation", "retract-author", "cutoff-shape", "self-device", "device-signature", "host-device-dinner", "release-revocation-shape", "release-recall-shape", "relay-release-shape", "signer-set-shape", "prompt-shape", "admin-revoke", "admin-revoke-admin", "signer-set-replay"];
+    const foldBreaks: FoldBreak[] = ["expiry", "spent", "revocation", "retract-author", "cutoff-shape", "self-device", "device-signature", "host-device-dinner", "release-revocation-shape", "release-recall-shape", "relay-release-shape", "signer-set-shape", "prompt-shape", "admin-revoke", "admin-revoke-admin", "signer-set-replay", "signer-set-lenient"];
     // The fold holds the signer set a relay starts from, the public test signers a relay under test
     // is configured with, so an admin-signed revoke is judged as a real relay judges it; the cutover
     // past every position keeps admitting each dinner by its invite keys alone.
