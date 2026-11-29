@@ -8732,6 +8732,7 @@ let question ?(kind = "question") ?(options = []) ?default ?deadline title :
     deadline;
     adopted = None;
     link = None;
+    credit = None;
   }
 
 (* DIG-219: the Inbox's index reads past its watermark, and still opens an item whose body arrives
@@ -8902,6 +8903,166 @@ let inbox_ages_out () =
   Alcotest.(check string)
     "archived by the member, it carries no reason" "archived"
     (why "settled-long")
+
+(* DIG-807: an adoption record, as the wire carries it. *)
+let adoption ?(about = Some "sha256:idea") ?(credit = Some "sha256:credit")
+    ?quote title : Item.t =
+  {
+    (question title) with
+    kind = "notice";
+    subject = Some "adoption";
+    voice = "agent";
+    about;
+    quote;
+    adopted = Some "as_work";
+    credit;
+  }
+
+let adoption_record_parsed () =
+  let item = adoption ~quote:"Answer with two times." "Ada adopted your idea" in
+  (match Item.of_json (Item.to_json item) with
+  | Ok i ->
+      Alcotest.(check (option string)) "subject" (Some "adoption") i.subject;
+      Alcotest.(check (option string)) "about" (Some "sha256:idea") i.about;
+      Alcotest.(check (option string)) "credit" (Some "sha256:credit") i.credit;
+      Alcotest.(check (option string)) "adopted" (Some "as_work") i.adopted;
+      Alcotest.(check (option string))
+        "quote" (Some "Answer with two times.") i.quote;
+      Alcotest.(check string) "voice" "agent" i.voice;
+      Alcotest.(check bool) "round-trips" true (i = item)
+  | Error e -> Alcotest.fail e);
+  let refused what item =
+    match Item.of_json (Item.to_json item) with
+    | Ok _ -> Alcotest.fail ("accepted " ^ what)
+    | Error _ -> ()
+  in
+  refused "a record with no about" (adoption ~about:None "No about");
+  refused "a record with no credit" (adoption ~credit:None "No credit");
+  (* No link: one on the wire is dropped, never kept. *)
+  (match
+     Item.of_json
+       (`Assoc
+          (match Item.to_json item with
+          | `Assoc f -> f @ [ ("link", `String "ISS-1") ]
+          | j -> [ ("x", j) ]))
+   with
+  | Ok i -> Alcotest.(check (option string)) "no link" None i.link
+  | Error e -> Alcotest.fail e);
+  Alcotest.(check bool)
+    "the deny layer reads the title and the quote" true
+    (contains (Item.words item) "Ada adopted your idea"
+    && contains (Item.words item) "Answer with two times.")
+
+(* DIG-807: a record is in no Inbox read, the New count or the digest's page, and is read by id. *)
+let adoption_record_not_in_inbox () =
+  let log = fresh_log () in
+  let me = "ed25519:me" and roman = "ed25519:roman" in
+  let at = Time_fmt.now () in
+  let now = Unix.gettimeofday () in
+  Store.Items.add log ~id:"rec-in" ~hash:"sha256:rec-in" ~author:roman
+    ~item:(adoption "Received") ~to_:Circle ~created_at:at ~sent_at:at ();
+  Store.Items.add log ~id:"rec-own" ~hash:"sha256:rec-own" ~author:me
+    ~item:{ (adoption "Own") with voice = "node" }
+    ~to_:Circle ~created_at:at ~sent_at:at ~read_at:at ();
+  Store.Items.add log ~id:"plain" ~hash:"sha256:plain" ~author:roman
+    ~item:{ (question "Plain") with kind = "notice" }
+    ~to_:Circle ~created_at:at ~sent_at:at ();
+  let ids rows = List.map (fun (r : Store.Items.row) -> r.id) rows in
+  Alcotest.(check (list string))
+    "the Inbox lists the plain notice alone" [ "plain" ]
+    (ids (Store.Items.page log ~now ~inbox:me ~limit:50 ()));
+  Alcotest.(check (list string))
+    "the digest's New read lists the plain notice alone" [ "plain" ]
+    (ids (Store.Items.page log ~now ~inbox:me ~status:[ "new" ] ~limit:50 ()));
+  Alcotest.(check int)
+    "the New count counts the plain notice alone" 1
+    (Store.Items.inbox_count log ~now ~me ());
+  (match Store.Items.find log ~now "rec-in" with
+  | Some r ->
+      Alcotest.(check (option string))
+        "a record is read by its id, with its credit" (Some "sha256:credit")
+        r.item.credit
+  | None -> Alcotest.fail "the record is not found by id")
+
+let adoption_record_not_archived () =
+  let log = fresh_log () in
+  let roman = "ed25519:roman" and me = "ed25519:me" in
+  let now = Unix.gettimeofday () in
+  let old = Time_fmt.of_unix (now -. (40. *. 86400.)) in
+  Store.Items.add log ~id:"rec" ~hash:"sha256:rec" ~author:roman
+    ~item:(adoption "Old record") ~to_:Circle ~created_at:old ~sent_at:old
+    ~read_at:old ();
+  Store.Items.add log ~id:"old-notice" ~hash:"sha256:old-notice" ~author:roman
+    ~item:{ (question "Old") with kind = "notice" }
+    ~to_:Circle ~created_at:old ~sent_at:old ~read_at:old ();
+  Store.Items.age_out log ~now;
+  let archived () =
+    List.map
+      (fun (r : Store.Items.row) -> r.id)
+      (Store.Items.page log ~now ~inbox:me ~state:[ "archived" ] ~limit:50 ())
+  in
+  Alcotest.(check (list string))
+    "an opened old record is not archived; an old notice is" [ "old-notice" ]
+    (archived ());
+  (match Store.Items.find log ~now "rec" with
+  | Some r ->
+      Alcotest.(check (option string)) "and it has no archived_at" None
+        r.archived_at
+  | None -> Alcotest.fail "missing")
+
+let adoption_record_not_in_thread () =
+  let log = fresh_log () in
+  let me = "ed25519:me" and roman = "ed25519:roman" in
+  let at = Time_fmt.now () in
+  let now = Unix.gettimeofday () in
+  Store.Items.add log ~id:"rec" ~hash:"sha256:rec" ~author:roman
+    ~item:(adoption "Record") ~to_:Circle ~created_at:at ~sent_at:at ();
+  Store.Items.add log ~id:"credit-notice" ~hash:"sha256:cn" ~author:roman
+    ~item:{ (question "Credit") with kind = "notice"; about = Some "sha256:idea" }
+    ~to_:Circle ~created_at:at ~sent_at:at ();
+  Store.Items.archive log "rec" ~at;
+  let ids rows = List.map (fun (r : Store.Items.row) -> r.id) rows in
+  Alcotest.(check (list string))
+    "the thread keyed by the record's about lists the other item alone"
+    [ "credit-notice" ]
+    (ids (Store.Items.thread log ~now ~me "sha256:idea"));
+  Alcotest.(check (list string))
+    "and so does a thread with no member known" [ "credit-notice" ]
+    (ids (Store.Items.thread log ~now "sha256:idea"))
+
+let adoption_record_not_in_unfiltered_page () =
+  let log = fresh_log () in
+  let at = Time_fmt.now () in
+  let now = Unix.gettimeofday () in
+  Store.Items.add log ~id:"rec" ~hash:"sha256:rec" ~author:"ed25519:roman"
+    ~item:(adoption "Record") ~to_:Circle ~created_at:at ~sent_at:at ();
+  Store.Items.add log ~id:"plain" ~hash:"sha256:plain" ~author:"ed25519:roman"
+    ~item:{ (question "Plain") with kind = "notice" }
+    ~to_:Circle ~created_at:at ~sent_at:at ();
+  Alcotest.(check (list string))
+    "no inbox filter and no state returns the plain notice alone" [ "plain" ]
+    (List.map
+       (fun (r : Store.Items.row) -> r.id)
+       (Store.Items.page log ~now ~limit:50 ()))
+
+(* DIG-807: a record a peer sent reaches no list, and GET /items/:id still answers it. *)
+let adoption_record_received () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let hash = peer_item n pia (adoption "Pia adopted your idea") in
+  let titles () = List.map (s "title") (list (snd (call "items"))) in
+  Alcotest.(check bool)
+    "GET /items does not list it" false
+    (List.mem "Pia adopted your idea" (titles ()));
+  match Store.Items.by_hash n.log ~now:(Unix.gettimeofday ()) hash with
+  | Some r ->
+      let st, j = call ("items/" ^ r.id) in
+      Alcotest.(check int) "GET /items/:id answers it" 200 st;
+      Alcotest.(check string) "subject" "adoption" (s "subject" j);
+      Alcotest.(check string) "credit" "sha256:credit" (s "credit" j)
+  | None -> Alcotest.fail "the record was not indexed"
 
 let envelopes_of n kind = List.length (Log.of_kind n.Node.log kind)
 
@@ -16440,6 +16601,18 @@ let () =
             inbox_count_threads;
           Alcotest.test_case "the Inbox ages out what waits on nobody" `Quick
             inbox_ages_out;
+          Alcotest.test_case "adoption record parsed" `Quick
+            adoption_record_parsed;
+          Alcotest.test_case "adoption record not in inbox" `Quick
+            adoption_record_not_in_inbox;
+          Alcotest.test_case "adoption record not archived" `Quick
+            adoption_record_not_archived;
+          Alcotest.test_case "adoption record not in thread" `Quick
+            adoption_record_not_in_thread;
+          Alcotest.test_case "adoption record not in unfiltered page" `Quick
+            adoption_record_not_in_unfiltered_page;
+          Alcotest.test_case "adoption record received" `Quick
+            adoption_record_received;
           Alcotest.test_case "inbox: the index's watermark" `Quick
             inbox_index_mark;
           Alcotest.test_case "a check that cannot finish" `Quick

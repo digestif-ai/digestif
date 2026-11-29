@@ -121,6 +121,7 @@ export enum ItemSubject {
   Share = 'share',
   Work = 'work',
   Credit = 'credit',
+  Adoption = 'adoption',
   Behavior = 'behavior',
   Practice = 'practice',
   Suggestion = 'suggestion',
@@ -753,10 +754,12 @@ export interface Item {
   waiting?: ItemWaiting;
   /** The paragraph of the message it came from holding the words that produced it, when the run that wrote it recorded them and this node holds that message with those words in it. Absent otherwise; the page then links to the message alone (ISS-85463). */
   source?: ItemSource;
-  /** A credit's: how the idea was adopted, as_work for a credit that carries none. Absent on every other subject. */
+  /** A credit's or an adoption record's: how the idea was adopted, as_work for one that carries none. Absent on every other subject. */
   adopted?: CreditAdopted;
   /** Where the idea of a work notice or a credit was filed, or was already filed: a URL, an owner/repo#n or a tracker key. Absent on every other subject and on work that could not be filed. */
   link?: string;
+  /** An adoption record's: the hash of the credit envelope it counts. Absent on every other subject. */
+  credit?: string;
   /** Where on this node the member acts on a node's own item, such as the waiting note's page. */
   path?: string;
   /** The address to type on the node's machine to reach path: the node's own URL, port included, then path. Present with path on the member's own node notice. */

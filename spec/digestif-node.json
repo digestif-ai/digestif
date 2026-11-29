@@ -575,6 +575,10 @@
           "description": "The member's agent adopted an idea from the circle, as work or into how it works (`adopted`): a notice to the idea's author, sent within the agent's guards or a draft its member sends."
         },
         {
+          "name": "adoption",
+          "description": "A signed record that a member adopted an idea (`adopted`, `credit`, `about`, no link), sealed to the source readers still admitted when it is written, never to the circle. A notice no Inbox read, New count or digest carries; read by its id alone."
+        },
+        {
           "name": "behavior",
           "description": "A behavior a member shares: a choice of Install or Not now."
         },
@@ -3091,13 +3095,19 @@
           "name": "adopted",
           "type": "credit_adopted",
           "required": false,
-          "description": "A credit's: how the idea was adopted, as_work for a credit that carries none. Absent on every other subject."
+          "description": "A credit's or an adoption record's: how the idea was adopted, as_work for one that carries none. Absent on every other subject."
         },
         {
           "name": "link",
           "type": "string",
           "required": false,
           "description": "Where the idea of a work notice or a credit was filed, or was already filed: a URL, an owner/repo#n or a tracker key. Absent on every other subject and on work that could not be filed."
+        },
+        {
+          "name": "credit",
+          "type": "string",
+          "required": false,
+          "description": "An adoption record's: the hash of the credit envelope it counts. Absent on every other subject."
         },
         {
           "name": "path",

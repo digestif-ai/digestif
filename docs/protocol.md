@@ -581,10 +581,13 @@ Every item is addressed to the circle or to named members, and the body says whi
   hold them; it never shows a quote alone. A share, an intro and a behavior carry none, since they
   reach members the message may never have reached. A reader that does not know the field ignores
   it, as it does any field it does not know.
-- On a `credit` only: `adopted`, optional, how the idea was adopted: `as_work` (filed in the
-  member's tracker) or `as_how_agent_works` (saved, as one line, to their agent's practices). A
-  reader branches on it and reads a credit with none as `as_work`. Another subject never carries
-  it.
+- On a `credit` and an `adoption` only: `adopted`, optional, how the idea was adopted: `as_work`
+  (filed in the member's tracker) or `as_how_agent_works` (saved, as one line, to their agent's
+  practices). A reader branches on it and reads one with none as `as_work`. Another subject never
+  carries it.
+- On an `adoption` only: `credit`, required, the hash of the credit envelope the record counts. An
+  `adoption` with no `about` or no `credit` is malformed, and a reader ignores it. It carries no
+  `link`, and a reader that sees one ignores it.
 - On a `work` notice and a `credit` only: `link`, optional, where the idea was filed, or already
   was: a URL, an owner/repo#n or a tracker key such as ISS-120. A reader shows a URL or an
   owner/repo#n as a link and a key as text. Another subject never carries it, and a reader that
@@ -612,6 +615,7 @@ wire carries only what was sent, so words the member took out never reach a read
 | `work` | notice | the member's Inbox agent; `about` names the message it came from | the member alone |
 | `practice` | notice: "Adopted a practice from <member>: <the practice>" once the member's agent adopted it, and for several lines one run adopts from one message one notice, "Adopted <n> of <member>'s practices", its detail one line per practice; else the node's choice "A practice you could adopt, from <member>: <the practice>", Adopt or Not now, default Not now a week after the run, its detail saying that Adopt also credits the member, or keeps that credit as a draft. Adopt saves it as the agent's adopting does. `about` names the message it was seen in | the member's Inbox agent; the choice, the node | the member alone |
 | `credit` | notice: "<member> is adopting your idea: <the idea>", with `adopted`. `as_work`: the idea's title, its detail naming the author's message of that day, what was taken from it when the agent says (one line, sent only when the checks pass it whole), and the link to the work its agent filed. Several ideas one run filed from one message are one `as_work` credit, "<member> is adopting <n> of your ideas", with no `link`: its detail is the message's day and then one line per idea, its title, the link to the work filed for it and what was taken, and a reader shows it as it shows any credit's title and detail. `as_how_agent_works`: the line saved, its detail "Taken into how their agent works, from your <note or item> of <day>.", no link, sent only once the line is saved; several lines one run saves from one message are one `as_how_agent_works` credit, "<member> is adopting <n> of your ideas", its detail "Taken into how their agent works, from your <note or item> of <day>:" and then one line per practice saved, sent only when every line's own credit would have been, else one draft. `about` names the message the idea came from | the member's Inbox agent, sent within its guards, else a draft the member sends | the idea's author |
+| `adoption` | notice: a signed record that a member adopted an idea, so a member who did not write or adopt it can verify a count. Its fields are `title`, `about` (the message the idea came from), `quote` (optional), `adopted`, `credit` (the credit envelope's hash) and `voice`, and it carries no `link`. It is sealed to the source readers who are still admitted when it is written, never to the circle, and a reader never shows it as an Inbox item: it is in no Inbox read, no New count and no digest, and is reached by its id alone | the member's node, once a credit is sent | the source readers still admitted |
 | `behavior` | choice: Install or Not now, default Not now | the agent's draft, sent by the member who shares it | the circle or named members |
 | `suggestion` | choice: the suggested prompt or the current one, picked blind (Prompt suggestions, below) | the member, on Post | the suggestion's judges |
 | `join` | choice: confirm or revoke, default revoke (Invites) | the node | the member alone |
