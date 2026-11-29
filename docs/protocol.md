@@ -350,11 +350,16 @@ same bytes reach the same verdict everywhere; a reader takes all of a document o
   (`ed25519:` and the base64url of 32 bytes) and whose `signature` is a string. An entry of any other
   shape makes the list, and the body or document carrying it, malformed. An entry of that shape
   whose signature does not verify counts for nobody and the rest still count.
+- **An ed25519 public key** is a key in that text form whose 32 bytes encode a point on the curve:
+  the little-endian `y`, its top bit the sign of `x`, read modulo p, for which
+  x² = (y² − 1)/(d·y² + 1) has a root. A signature entry's `key` is read by its form alone; every
+  other key below is a public key, and 32 bytes that are no point make the document malformed.
 - **A `digestif-signers-v0`.** `created_at`, when present, is a string. Each entry of `signers` has a
-  non-empty `name`, an ed25519 `key` and, optionally, an `identity` that is an ed25519 key. One entry
+  non-empty `name`, an ed25519 public `key` and, optionally, an `identity` that is an ed25519 public
+  key. One entry
   that is not makes the whole set malformed, in a circle's fold as in a node's update state, which
   does not use `identity` but still refuses a set whose `identity` is malformed.
-- **A `digestif-revocation-v0`.** `key` is an ed25519 key, `revoked_at` a string, and `reason`, when
+- **A `digestif-revocation-v0`.** `key` is an ed25519 public key, `revoked_at` a string, and `reason`, when
   present, a string.
 - **A change of the set** is accepted under the rule of a change ([releases.md](releases.md),
   "Changing the signer set"): the set it replaces is not empty, the same document was never adopted

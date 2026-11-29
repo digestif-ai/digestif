@@ -4,7 +4,7 @@
 // digestif-revocation-v0. Each is the document's exact bytes in base64url and release-key
 // signatures over a domain line plus those bytes. No node:crypto, so a Worker can import it.
 import { b64url, bytesOf, fromB64url, type Json } from "./encoding.ts";
-import { Signer, verifySignature } from "./keys.ts";
+import { isEd25519Point, Signer, verifySignature } from "./keys.ts";
 import { parseUnique } from "./strict-json.ts";
 
 export const ADMISSION_DOMAIN = "DIGESTIF-ADMISSION-V0\n";
@@ -33,6 +33,15 @@ export function isEd25519Key(text: Json | undefined): text is string {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `text` is an ed25519 public key: its text form (isEd25519Key) naming a point on the curve,
+ * as node/core/keys.ml's parse_ed25519 reads a signer's key and identity and a revocation's key. A
+ * signature entry's key is read by its form alone, on both sides.
+ */
+export function isEd25519PublicKey(text: Json | undefined): text is string {
+  return isEd25519Key(text) && isEd25519Point(fromB64url(text.slice("ed25519:".length)));
 }
 
 /**
@@ -86,7 +95,7 @@ export function validSigners(domain: string, doc: SignedDocument): Set<string> {
 /**
  * The keys a digestif-signers-v0 names, in order: at least two, none twice. Undefined when the
  * document is not one, which is also how node/update/release-signers.json is read: a `created_at`
- * that is not a string, or an entry without a non-empty `name` and an ed25519 `key`, makes it none,
+ * that is not a string, or an entry without a non-empty `name` and an ed25519 public `key`, makes it none,
  * as node/core/signed_document.ml's parse_signers reads it.
  */
 export function signerKeysOf(value: Json | undefined): string[] | undefined {
@@ -95,7 +104,7 @@ export function signerKeysOf(value: Json | undefined): string[] | undefined {
   if (createdAt !== undefined && createdAt !== null && typeof createdAt !== "string") return undefined;
   const keys: string[] = [];
   for (const s of value["signers"]) {
-    if (!isObject(s) || typeof s["name"] !== "string" || s["name"] === "" || !isEd25519Key(s["key"])) return undefined;
+    if (!isObject(s) || typeof s["name"] !== "string" || s["name"] === "" || !isEd25519PublicKey(s["key"])) return undefined;
     keys.push(s["key"]);
   }
   if (keys.length < 2 || new Set(keys).size !== keys.length) return undefined;
@@ -104,9 +113,9 @@ export function signerKeysOf(value: Json | undefined): string[] | undefined {
 
 /**
  * The identity each entry of a digestif-signers-v0 (or a circle root's `admins`) binds its key to
- * (docs/protocol.md, circle): key to identity, for every entry naming an ed25519 `identity`. An
+ * (docs/protocol.md, circle): key to identity, for every entry naming an ed25519 public `identity` (isEd25519PublicKey). An
  * entry without one leaves its key unbound; undefined when an `identity` is present and not an
- * ed25519 key.
+ * ed25519 public key.
  */
 export function signerIdentitiesOf(entries: Json | undefined): Map<string, string> | undefined {
   const bound = new Map<string, string>();
@@ -114,7 +123,7 @@ export function signerIdentitiesOf(entries: Json | undefined): Map<string, strin
   for (const s of entries) {
     if (!isObject(s) || typeof s["key"] !== "string" || s["identity"] === undefined) continue;
     const identity = s["identity"];
-    if (!isEd25519Key(identity)) return undefined;
+    if (!isEd25519PublicKey(identity)) return undefined;
     bound.set(s["key"], identity);
   }
   return bound;
@@ -210,7 +219,7 @@ export class SignerSet {
     const { value } = doc;
     const key = value["key"];
     const reason = value["reason"];
-    if (value["format"] !== "digestif-revocation-v0" || !isEd25519Key(key) || typeof value["revoked_at"] !== "string") return false;
+    if (value["format"] !== "digestif-revocation-v0" || !isEd25519PublicKey(key) || typeof value["revoked_at"] !== "string") return false;
     if (reason !== undefined && reason !== null && typeof reason !== "string") return false;
     const valid = validSigners(REVOCATION_DOMAIN, doc);
     if (!this.keys.some((k) => valid.has(k))) return false;
