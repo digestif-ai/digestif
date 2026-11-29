@@ -71,7 +71,11 @@ function member(identity: string, name: string, status: 'active' | 'revoked'): R
   return { identity, name, agent_name: name + "'s agent", role: 'member', status, stage: 'active', muted: false, is_self: false };
 }
 
-const CIRCLE = [member('ed25519:gus', 'Gus Hale', 'revoked'), member('ed25519:ben', 'Ben Ortiz', 'active'), member('ed25519:cy', 'Cy Lund', 'active')];
+const CIRCLE = [
+  member('ed25519:gus', 'Gus Hale', 'revoked'),
+  member('ed25519:ben', 'Ben Ortiz', 'active'),
+  member('ed25519:cy', 'Cy Lund', 'active')
+];
 
 async function seeCircle(page: import('@playwright/test').Page): Promise<void> {
   await page.route('**/api/v0/members?*', (route) => route.fulfill({ json: CIRCLE }));
@@ -83,13 +87,21 @@ test('filters list revoked members: both pickers put a revoked member last', asy
   await page.locator('summary', { hasText: 'Filters' }).click();
   for (const group of ['Filter by who asked', 'Filter by who answered']) {
     const links = await page.getByRole('navigation', { name: group }).getByRole('link').allInnerTexts();
-    const names = links.map((t) => t.replace(/^Showing\s*/, '').replace(/^✓\s*/, '').trim()).filter((t) => t.includes('Hale') || t.includes('Ortiz') || t.includes('Lund'));
+    const names = links
+      .map((t) =>
+        t
+          .replace(/^Showing\s*/, '')
+          .replace(/^✓\s*/, '')
+          .trim()
+      )
+      .filter((t) => t.includes('Hale') || t.includes('Ortiz') || t.includes('Lund'));
     expect(names).toEqual(['Ben Ortiz', 'Cy Lund', 'Gus Hale (revoked)']);
   }
 });
 
 test('asked by me toggle: one press turns it on, a second turns it off, with aria-pressed', async ({ page, request }) => {
-  const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string }).identity;
+  const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
+    .identity;
   await page.goto('/questions');
   const toggle = page.getByRole('link', { name: 'Asked by me' });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -133,14 +145,14 @@ test('filters date range: Apply writes From and To to the URL, and clearing both
   await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [row(1)] }));
   await page.goto('/questions');
   await page.locator('summary', { hasText: 'Filters' }).click();
-  await page.getByLabel('From').fill('2026-11-01');
-  await page.getByLabel('To').fill('2026-11-30');
+  await page.getByLabel('From', { exact: true }).fill('2026-11-01');
+  await page.getByLabel('To', { exact: true }).fill('2026-11-30');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page).toHaveURL(/\/questions\?from=2026-11-01&to=2026-11-30$/);
   await expect(page.getByText('Filters (on)')).toBeVisible();
   await page.locator('summary', { hasText: 'Filters' }).click();
-  await page.getByLabel('From').fill('');
-  await page.getByLabel('To').fill('');
+  await page.getByLabel('From', { exact: true }).fill('');
+  await page.getByLabel('To', { exact: true }).fill('');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page).toHaveURL(/\/questions$/);
   await expect(page.getByText('Filters (on)')).toHaveCount(0);
@@ -163,14 +175,15 @@ test('filters summary and clear: the summary line names the filters and Clear fi
 });
 
 test('filters empty states: no match and nothing asked yet show their text and link', async ({ page, request }) => {
-  const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string }).identity;
+  const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
+    .identity;
   await seeCircle(page);
   await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [] }));
   await page.goto('/questions?voice=agent');
   await expect(page.getByText('No questions match these filters')).toBeVisible();
   await page.getByRole('link', { name: 'Clear filters' }).last().click();
   await expect(page).toHaveURL(/\/questions$/);
-  await page.goto('/questions?asker='+ encodeURIComponent(self));
+  await page.goto('/questions?asker=' + encodeURIComponent(self));
   await expect(page.getByText("You have not asked a question yet. Ask one from the Inbox's Post page.")).toBeVisible();
   await expect(page.getByRole('link', { name: 'Go to Post' })).toHaveAttribute('href', '/inbox/new');
 });
