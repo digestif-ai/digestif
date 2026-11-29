@@ -78,6 +78,10 @@ describe('stages', () => {
     expect(memberRowStage({ status: MemberStatus.Revoked, stage: Stage.Active })).toEqual({ label: 'Revoked', tone: 'bad' });
     expect(memberRowStage({ status: MemberStatus.Active, stage: Stage.Paused }).label).toBe('Paused');
   });
+
+  it('reads Revoked for a member revoked while in review, on the review item as on the list (ISS-188186)', () => {
+    expect(memberRowStage({ status: MemberStatus.Revoked, stage: Stage.Paused })).toEqual({ label: 'Revoked', tone: 'bad' });
+  });
 });
 
 describe('speaker', () => {
