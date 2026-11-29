@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
   import { isApiError, type ApiResponse } from '#lib/api/client.ts';
   import { createRepositoriesClient } from '#lib/api/repositories.ts';
@@ -56,13 +57,13 @@
   const back = href.settings();
 
   // Every change is staged here and sent by Save; Cancel drops them.
-  let choices = $state(new Map<string, OrganizationChoice>());
-  let statuses = $state(new Map<string, RepositoryStatus>());
-  let labels = $state(new Map<string, AuthorLabel>());
+  const choices = new SvelteMap<string, OrganizationChoice>();
+  const statuses = new SvelteMap<string, RepositoryStatus>();
+  const labels = new SvelteMap<string, AuthorLabel>();
   let removed = $state(new Set<string>());
   let added = $state<CommitAuthorForm[]>([]);
   // What the node held for each repository the page has shown, so a change staged back is dropped.
-  let seen = new Map<string, RepositoryStatus>();
+  const seen = new SvelteMap<string, RepositoryStatus>();
 
   // Organizations the member has never confirmed (DES-37153): each shows setup's three choices.
   // Judged on a page holding all of the organization, and kept once judged so a search or another
@@ -188,12 +189,10 @@
 
   function setChoice(id: string, choice: OrganizationChoice): void {
     choices.set(id, choice);
-    choices = new Map(choices);
   }
 
   function setControls(id: string, all: boolean, automatic: boolean): void {
     choices.set(id, choiceOf({ all, automatic }));
-    choices = new Map(choices);
   }
 
   function statusOf(r: Repository): RepositoryStatus {
@@ -203,17 +202,14 @@
 
   function handleAnswer(r: Repository, answer: RepositoryStatus): void {
     statuses.set(r.id, answer);
-    statuses = new Map(statuses);
   }
 
   function handleToggle(r: Repository, checked: boolean): void {
     statuses.set(r.id, toggled(checked));
-    statuses = new Map(statuses);
   }
 
   function handleLabel(id: string, label: AuthorLabel): void {
     labels.set(id, label);
-    labels = new Map(labels);
   }
 
   function handleRemove(id: string): void {
@@ -257,12 +253,12 @@
   async function finish(done: string): Promise<void> {
     await goto(done, { invalidateAll: true });
     if (done === back) return;
-    choices = new Map();
-    statuses = new Map();
-    labels = new Map();
+    choices.clear();
+    statuses.clear();
+    labels.clear();
     removed = new Set();
     added = [];
-    seen = new Map();
+    seen.clear();
     fresh = new Set();
     reloads++;
     q = '';
