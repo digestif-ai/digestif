@@ -15757,8 +15757,22 @@ let adoption_pairs n =
 
 let adoption_on n = Store.Adoption.set n.Node.log true
 
+(* The identities [Demo.seed] admits besides this node's member. A circle note's readers are every
+   identity admitted at or before its epoch, so they read every note a test writes after [demo]. *)
+let adoption_seeded n =
+  let me = adoption_me n in
+  Hashtbl.fold
+    (fun _ (k : Fold.key_state) acc ->
+      if k.role = Bodies.Identity && k.key <> me then k.key :: acc else acc)
+    (Node.fold n).keys []
+
+(* The [to] of a record sealed to the seeded identities and [ids]. *)
+let adoption_to seeded ids =
+  Item.Members (List.sort_uniq compare (seeded @ ids))
+
 let adoption_single_credit () =
   let n = demo () in
+  let seeded = adoption_seeded n in
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
   (* The default is off and is not stored. *)
@@ -15809,8 +15823,8 @@ let adoption_single_credit () =
         "its credit is the signed credit" "credit"
         (Option.get sent.item.subject);
       Alcotest.(check bool)
-        "sealed to Pia" true
-        (r.to_ = Item.Members [ Keys.public pia.p_identity ])
+        "sealed to Pia and the note's other readers" true
+        (r.to_ = adoption_to seeded [ Keys.public pia.p_identity ])
   | l -> Alcotest.failf "one record, not %d" (List.length l));
   (* Turning it off clears the time. *)
   Store.Adoption.set n.log false;
@@ -15900,15 +15914,12 @@ let adoption_grouped_and_single_credit_same_key () =
 
 let adoption_readers_still_admitted () =
   let n = demo () in
+  let seeded = adoption_seeded n in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
   let note = adoption_note n pia in
   let late = join_peer n "Lena Moss" in
   adoption_on n;
-  let ids =
-    List.sort compare
-      [ Keys.public pia.p_identity; Keys.public quinn.p_identity ]
-  in
   let send title =
     let id = adoption_draft n pia ~about:note title "Taken in." in
     Alcotest.(check int) "sent" 201 (adoption_send n id)
@@ -15918,7 +15929,9 @@ let adoption_readers_still_admitted () =
   | [ r ] ->
       Alcotest.(check bool)
         "a member who joined after the note is not in `to`" true
-        (r.to_ = Item.Members ids
+        (r.to_
+         = adoption_to seeded
+             [ Keys.public pia.p_identity; Keys.public quinn.p_identity ]
         && not (List.mem (Keys.public late.p_identity) (Item.to_list r.to_)))
   | l -> Alcotest.failf "one record, not %d" (List.length l));
   (* A removed member is left out of the next. *)
@@ -15934,10 +15947,11 @@ let adoption_readers_still_admitted () =
   in
   Alcotest.(check bool)
     "a removed member is not in `to`" true
-    (two.to_ = Item.Members [ Keys.public pia.p_identity ])
+    (two.to_ = adoption_to seeded [ Keys.public pia.p_identity ])
 
 let adoption_no_card () =
   let n = demo () in
+  let seeded = adoption_seeded n in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
   let note = adoption_note n pia in
@@ -15952,7 +15966,7 @@ let adoption_no_card () =
   | [ r ] ->
       Alcotest.(check bool)
         "a reader with no card is left out" true
-        (r.to_ = Item.Members [ Keys.public pia.p_identity ])
+        (r.to_ = adoption_to seeded [ Keys.public pia.p_identity ])
   | l -> Alcotest.failf "one record, not %d" (List.length l)
 
 let adoption_restart_writes_owed_once () =
