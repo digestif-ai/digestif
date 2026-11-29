@@ -44,18 +44,9 @@ let read_opt p =
   | s -> Some (String.trim s)
   | exception Sys_error _ -> None
 
-(* Write [contents] to [p] through a file beside it renamed over it, so a reader (launchd starting
-   the job) sees the old bytes or the new ones and never part of either. *)
-let write_atomic ~perm p contents =
-  let tmp = p ^ ".tmp" in
-  (try Sys.remove tmp with Sys_error _ -> ());
-  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
-    perm tmp (fun oc -> output_string oc contents);
-  Unix.chmod tmp perm;
-  Unix.rename tmp p
-
 (* Put this binary's launcher at the fixed path unless the one there was built from the same
-   source. The digest is written after the bytes, so a write cut short is redone next time. *)
+   source. The digest is written after the bytes, each synced before the next (Fs.write_atomic), so
+   a write cut short, by a crash or a power loss, is redone next time. *)
 let ensure ?(macos = Keystore.is_macos ()) ?(bytes = Launcher_data.bytes)
     ?(source = Launcher_data.source) dir =
   if (not macos) || bytes = "" then Ok Not_used
@@ -63,9 +54,9 @@ let ensure ?(macos = Keystore.is_macos ()) ?(bytes = Launcher_data.bytes)
     Ok Unchanged
   else
     try
-      Node.mkdir_p (dir_in dir);
-      write_atomic ~perm:0o755 (path dir) bytes;
-      write_atomic ~perm:0o644 (source_path dir) (source ^ "\n");
+      Fs.mkdir_p (dir_in dir);
+      Fs.write_atomic ~perm:0o755 (path dir) bytes;
+      Fs.write_atomic ~perm:0o644 (source_path dir) (source ^ "\n");
       Ok Installed
     with
     | Sys_error e ->

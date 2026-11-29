@@ -327,34 +327,6 @@ let of_string bytes =
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-(* [fd] synced to disk; a file system that cannot sync a directory is not an error. *)
-let fsync_fd fd = try Unix.fsync fd with Unix.Unix_error _ -> ()
-
-let fsync_dir dir =
-  match Unix.openfile dir [ Unix.O_RDONLY ] 0 with
-  | fd -> Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> fsync_fd fd)
-  | exception Unix.Unix_error _ -> ()
-
-(* [contents] at [path], or the old bytes: written beside it, synced, renamed over it, and the
-   rename synced, so neither a crash nor a power loss leaves a torn or empty file. *)
-let write_atomic path contents =
-  let tmp = path ^ ".tmp" in
-  let fd =
-    Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
-  in
-  Fun.protect
-    ~finally:(fun () -> Unix.close fd)
-    (fun () ->
-      let b = Bytes.unsafe_of_string contents in
-      let rec go off =
-        if off < Bytes.length b then
-          go (off + Unix.write fd b off (Bytes.length b - off))
-      in
-      go 0;
-      fsync_fd fd);
-  Unix.rename tmp path;
-  fsync_dir (Filename.dirname path)
-
 (* The state at [path], or the build's own state when the file does not exist yet. A file that
    exists and does not parse is an error, never silently replaced by the build's trust root. With
    [reconcile] (the default), a stored signer set that a build not seen before extends reaches the
@@ -377,15 +349,9 @@ let load ?(build = Trust_root.signers ()) ?(reconcile = true) path =
     | Error e -> Error (path ^ ": " ^ e)
   else Ok (initial ())
 
-let rec mkdir_p dir =
-  if not (Sys.file_exists dir) then begin
-    mkdir_p (Filename.dirname dir);
-    Unix.mkdir dir 0o700
-  end
-
 let save path t =
-  mkdir_p (Filename.dirname path);
-  write_atomic path (to_string t)
+  Fs.mkdir_p (Filename.dirname path);
+  Fs.write_atomic path (to_string t)
 
 (* The lock every read-modify-write of a state file holds: a mutex for the threads of this process
    (the service's loop and its web UI), and an fcntl lock on <path>.lock for other processes (the
@@ -408,7 +374,7 @@ let with_lock path f =
           Mutex.unlock mutex)
         (fun () ->
           Atomic.set owner (Some (me, 1));
-          mkdir_p (Filename.dirname path);
+          Fs.mkdir_p (Filename.dirname path);
           let fd =
             Unix.openfile (path ^ ".lock") [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
           in

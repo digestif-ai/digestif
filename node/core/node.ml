@@ -37,17 +37,11 @@ let canonical_dir d =
    service it installs runs without it. DIG-264 *)
 let is_standard dir = canonical_dir dir = canonical_dir (standard_dir ())
 
-let rec mkdir_p d =
-  if not (Sys.file_exists d) then begin
-    mkdir_p (Filename.dirname d);
-    try Unix.mkdir d 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
-  end
-
 (* Where a node's log lives in its data directory. *)
 let log_path dir = Filename.concat dir "log.sqlite3"
 
 let open_ ?keystore dir =
-  mkdir_p dir;
+  Fs.mkdir_p dir;
   let keystore =
     match keystore with Some k -> k | None -> Keystore.default ~scope:dir
   in
