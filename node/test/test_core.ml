@@ -91,6 +91,44 @@ let b64 () =
     "non-canonical refused" true
     (Result.is_error (B64url.decode "Zh"))
 
+(* Which 32 bytes are an Ed25519 public key: the vectors conformance/test/signed-document.test.ts
+   checks the relay's isEd25519Point against, so both readers of a signers document reach one
+   verdict. ISS-188895 *)
+
+let ed25519_points () =
+  List.iter
+    (fun (what, hex, want) ->
+      Alcotest.(check bool) what want (Crypto.is_ed25519_public (unhex hex)))
+    [
+      ( "y = 1, the neutral point",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        true );
+      ( "y = 2",
+        "0200000000000000000000000000000000000000000000000000000000000000",
+        false );
+      ( "y = 7",
+        "0700000000000000000000000000000000000000000000000000000000000000",
+        false );
+      ( "y = 1, x = 0 with its sign bit set",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        true );
+      ( "y = p + 1, read modulo p",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        true );
+      ( "y = p - 1",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        true );
+      ( "y = 2 with its sign bit set",
+        "0200000000000000000000000000000000000000000000000000000000000080",
+        false );
+      ( "RFC 8032 test 1's public key",
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        true );
+      ( "every bit set",
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        true );
+    ]
+
 (* Ed25519, RFC 8032 section 7.1 test 1 *)
 
 let ed25519 () =
@@ -3037,6 +3075,7 @@ let () =
       ( "crypto",
         [
           Alcotest.test_case "ed25519" `Quick ed25519;
+          Alcotest.test_case "ed25519 points" `Quick ed25519_points;
           Alcotest.test_case "bip39" `Quick bip39;
         ] );
       ( "envelope",
