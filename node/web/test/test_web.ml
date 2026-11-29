@@ -9315,11 +9315,16 @@ let note_reply_is_a_candidate_answer () =
   Alcotest.(check int)
     "the closer's list is unchanged" 2
     (List.length (Api.Questions.open_answered (Api.ctx_of n)));
-  (* It is a candidate only: a close cannot name it. *)
+  (* DIG-857: it is not an answer, but the asker's agent may name it in a close. *)
   let qid = (List.hd qs).id in
   Alcotest.(check bool)
-    "a close cannot name it" true
-    (Result.is_error (Api.Questions.close (Api.ctx_of n) qid ~answer:reply))
+    "a close naming the note itself is refused" true
+    (Result.is_error
+       (Api.Questions.close (Api.ctx_of n) qid ~answer:note_hash));
+  ok (Api.Questions.close (Api.ctx_of n) qid ~answer:reply);
+  Alcotest.(check bool)
+    "the question is closed" true
+    (Option.get (Api.Inbox.find (Api.ctx_of n) qid)).closed_flag
 
 (* DIG-791: `question list --recent` lists the member's own questions of the window, oldest first,
    open or closed, with or without replies; it leaves out an older question and another member's. *)

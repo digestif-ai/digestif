@@ -4318,7 +4318,10 @@ module Inbox = struct
           when not
                  (List.exists
                     (fun (x : I.answer) -> x.a_hash = a)
-                    (answers c r)) ->
+                    (answers c r)
+                 || List.exists
+                      (fun (_, (m : msg)) -> m.hash = a)
+                      (note_replies c r)) ->
             invalid ~field:"answer" "unknown_answer"
               "That is not one of its answers."
         | _ -> (
@@ -6606,7 +6609,10 @@ module Questions = struct
             (List.exists
                (fun (a : I.answer) ->
                  a.a_hash = answer && a.a_author <> r.author)
-               (Inbox.answers c r))
+               (Inbox.answers c r)
+            || List.exists
+                 (fun (_, (m : msg)) -> m.hash = answer)
+                 (Inbox.note_replies c r))
         then Error "that is not one of its answers"
         else
           let res =
