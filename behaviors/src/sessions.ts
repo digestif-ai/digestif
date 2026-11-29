@@ -579,8 +579,8 @@ const topHoldsRecords = (dir: string, j: Judging): Promise<boolean> =>
 async function decodeProjectDir(root: string, name: string, j: Judging): Promise<Decoded> {
   // Decoding against the real file system never lists the system temp folder either, whatever temp
   // roots the caller chose: it can hold millions of entries (DIG-413).
-  // A root other than "/" is the caller's (tests), and lists the system temp roots only when the caller named them.
-  const noGo = root === "/" || j.systemPinned ? [...j.tempRoots, ...j.systemRoots] : j.tempRoots;
+  // Whatever the root: a caller whose fixtures sit under the system temp folder opts out with `systemTempRoots: []`.
+  const noGo = [...j.tempRoots, ...j.systemRoots];
   let excused: JudgingCapped | undefined;
   const go = async (dir: string, rest: string): Promise<string[]> => {
     checkBudget(j);
@@ -621,10 +621,17 @@ async function decodeProjectDir(root: string, name: string, j: Judging): Promise
     return found;
   };
   // A name is the whole path encoded, so under a root other than "/" it may begin with the root's own
-  // encoding, which the decode starts after; a name that does not is read from the root as it stands.
+  // encoding. Both readings are tried, with and without that prefix removed, since the encoding loses
+  // which dash was a '/'; the paths that exist come back from either.
   const own = root === "/" ? "-" : encodedPath(root) + "-";
-  const lead = name.startsWith(own) ? own : "-";
-  const paths = name.length > 1 && name.startsWith(lead) ? await go(root, name.slice(lead.length)) : [];
+  const leads = [...new Set(name.startsWith(own) ? [own, "-"] : ["-"])];
+  const paths: string[] = [];
+  if (name.length > 1) {
+    for (const lead of leads) {
+      if (!name.startsWith(lead)) continue;
+      for (const p of await go(root, name.slice(lead.length))) if (!paths.includes(p)) paths.push(p);
+    }
+  }
   return excused === undefined ? { paths } : { paths, capped: excused };
 }
 
@@ -777,8 +784,6 @@ interface Judging {
   home: string;
   /** The system temp roots decoding against the real root never lists, whatever `tempRoots` the caller chose. */
   systemRoots: string[];
-  /** Whether the caller named the system temp roots, so a decode root other than "/" never lists them either. */
-  systemPinned: boolean;
   /** Where a project's name is decoded from, and the top of the walk up from its path; the real root "/" except in tests. */
   root: string;
   /** The project directory being judged, named by a reading that overruns. */
@@ -1231,7 +1236,6 @@ async function sessionFilesAt(
     clock,
     home,
     systemRoots,
-    systemPinned: options.systemTempRoots !== undefined,
     root,
     project: sub,
     onListing: options.onListing,
@@ -1315,7 +1319,8 @@ export interface SessionsOptions {
   /**
    * Where a project's name is decoded from, and the top of the walk up from its path; defaults to "/",
    * which stays fail closed (the system temp folders are never listed). For tests, whose folders sit
-   * under a sandbox that hides the real root's children.
+   * under a sandbox that hides the real root's children. Under another root a name may begin with the
+   * root's own encoding or be relative to it; both readings are tried.
    */
   root?: string;
   /** The system temp roots decoding never lists; defaults to systemTempRoots(). For tests, with `root`. */

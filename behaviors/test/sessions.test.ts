@@ -447,7 +447,7 @@ test("a temp folder that is the home directory or encloses it is no temp root fo
   }
 });
 
-test("decoding against the real root never lists the system temp folder, whatever temp roots were chosen (DIG-413)", async () => {
+test("decoding never lists the system temp folder (from TMPDIR by default), whatever temp roots were chosen (DIG-413)", async () => {
   const { base, done } = realRoot("sysprune");
   const old = process.env.TMPDIR;
   try {
@@ -458,12 +458,13 @@ test("decoding against the real root never lists the system temp folder, whateve
     const { projects, dir } = projectFor(h, join(t, "proj"));
     process.env.TMPDIR = t;
     // The caller's own roots are none, yet the project under the system temp folder is not decoded, so not judged and read.
-    const sessions = await sessionsSince(projects, 0, Infinity, { home: h, root: base, systemTempRoots: [t], tempRoots: [], log: () => undefined });
+    // The system temp roots are left to their default, derived from TMPDIR, as in the product.
+    const sessions = await sessionsSince(projects, 0, Infinity, { home: h, root: base, tempRoots: [], log: () => undefined });
     assert.equal(sessions.length, 1);
     assert.equal(existsSync(join(dir, FINANCIAL_MARK)), false);
     // Away from the system temp folder the same layout decodes and its ledger is seen.
     process.env.TMPDIR = join(base, "elsewhere");
-    const away = { home: h, root: base, systemTempRoots: [join(base, "elsewhere")], tempRoots: [], log: () => undefined };
+    const away = { home: h, root: base, tempRoots: [], log: () => undefined };
     assert.equal((await sessionsSince(projects, 0, Infinity, away)).length, 0);
     assert.equal(existsSync(join(dir, FINANCIAL_MARK)), true);
   } finally {
