@@ -17,7 +17,7 @@
     empty: string;
     label: string;
     /** A link under the empty text (DIG-802): Clear filters, or the way to ask a first question. */
-    action?: Snippet;
+    action?: Snippet | undefined;
   }
 
   let { rows, self, empty, label, action }: Props = $props();

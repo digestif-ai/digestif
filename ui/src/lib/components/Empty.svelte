@@ -4,7 +4,7 @@
   interface Props {
     text: string;
     /** What the member can do about it: a link, shown under the text. */
-    children?: Snippet;
+    children?: Snippet | undefined;
   }
 
   let { text, children }: Props = $props();
