@@ -886,7 +886,7 @@
             },
             "422": {
               "type": "[relay_error]",
-              "description": "malformed, or a sealed value the relay cannot open."
+              "description": "malformed, too_large (a body over the envelope limit), or a sealed value the relay cannot open."
             }
           }
         }
