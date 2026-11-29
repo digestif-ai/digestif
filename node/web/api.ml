@@ -3817,9 +3817,7 @@ module Inbox = struct
       @ (match ask_json c r.id with
         | Some j -> [ ("agent_ask", j) ]
         | None -> [])
-      @ (match retry_json c r with
-        | Some j -> [ ("retry", j) ]
-        | None -> [])
+      @ (match retry_json c r with Some j -> [ ("retry", j) ] | None -> [])
       @ opt "sent_at" r.sent_at @ opt "read_at" r.read_at
       @ (if own c r then [] else opt "review" r.review)
       @ (match !approval_of c r with
@@ -3847,9 +3845,10 @@ module Inbox = struct
           (fun r -> ok ~status (item_json c r))
     | None -> not_found ()
 
-  (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes. *)
+  (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes.
+     The member's own agent writes it (POST /inbox_agent/runs), so its voice is agent, never node. *)
   let retryable c (r : I.row) =
-    r.item.kind = "notice" && own_notice c r
+    r.item.kind = "notice" && r.item.voice = "agent" && own c r
     && r.item.subject = Some "work"
     && r.item.about <> None
     && String.starts_with ~prefix:"Could not file" r.item.title
