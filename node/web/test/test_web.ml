@@ -9137,11 +9137,16 @@ let note_reply_is_a_candidate_answer () =
         (Api.Inbox.answers_until (Api.ctx_of n) r
         = Some (Api.unix r.created_at +. Item.question_lapse)))
     qs;
-  (* It is a candidate only: a close cannot name it. *)
+  (* DIG-857: it is not an answer, but the asker's agent may name it in a close. *)
   let qid = (List.hd qs).id in
   Alcotest.(check bool)
-    "a close cannot name it" true
-    (Result.is_error (Api.Questions.close (Api.ctx_of n) qid ~answer:reply))
+    "a close naming the note itself is refused" true
+    (Result.is_error
+       (Api.Questions.close (Api.ctx_of n) qid ~answer:note_hash));
+  ok (Api.Questions.close (Api.ctx_of n) qid ~answer:reply);
+  Alcotest.(check bool)
+    "the question is closed" true
+    (Option.get (Api.Inbox.find (Api.ctx_of n) qid)).closed_flag
 
 (* ISS-83154: the Inbox agent answers a note as well as a question: within the brief, a reply in
    the circle in the agent's voice; else a draft reply the member reads on the work notice about the
