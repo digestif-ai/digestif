@@ -1,3 +1,5 @@
+import { questionParams, type QuestionView } from './questions.ts';
+
 /** Every page address in one place, so list rows and breadcrumbs agree. */
 const seg = (s: string): string => encodeURIComponent(s);
 
@@ -34,8 +36,11 @@ export const href = {
     return '/ideas' + (q === '' ? '' : '?' + q);
   },
   idea: (key: string): string => '/ideas/' + seg(key),
-  /** The questions list (DIG-800); [filter] is the place the filters of the next story go. */
-  questions: (_filter: Record<string, never> = {}): string => '/questions',
+  /** The questions list (DIG-800), through the filters of [view] (DIG-802). */
+  questions: (view: Partial<QuestionView> = {}): string => {
+    const q = questionParams(view).toString();
+    return '/questions' + (q === '' ? '' : '?' + q);
+  },
   question: (id: string): string => '/questions/' + seg(id),
   members: (): string => '/members',
   /** The invite email an admin writes; every admin signs it before it is sent (DES-85466). */
