@@ -445,6 +445,13 @@
       "rule": null
     },
     {
+      "name": "a card beside more digits",
+      "text": "card 4111 1111 1111 1111 12",
+      "entries": [],
+      "allowed": [],
+      "rule": "detector: Payment card numbers"
+    },
+    {
       "name": "iban",
       "text": "IBAN GB82 WEST 1234 5698 7654 32",
       "entries": [],
@@ -464,6 +471,13 @@
       "entries": [],
       "allowed": [],
       "rule": null
+    },
+    {
+      "name": "an iban and a word in capitals",
+      "text": "paid BE68 5390 0754 7034 SEPA",
+      "entries": [],
+      "allowed": [],
+      "rule": "detector: Bank account numbers"
     },
     {
       "name": "routing and account",
@@ -499,6 +513,13 @@
       "entries": [],
       "allowed": [],
       "rule": null
+    },
+    {
+      "name": "a number before the routing number",
+      "text": "ticket 123456789 routing 021000021 account 12345678",
+      "entries": [],
+      "allowed": [],
+      "rule": "detector: Bank account numbers"
     },
     {
       "name": "bitcoin",
