@@ -15706,7 +15706,7 @@ let adoption_send n id =
 
 (* The records this node wrote: (title, quote, credit), by title. *)
 let adoption_own n =
-  Store.Items.select n.log ~now:(Unix.gettimeofday ())
+  Store.Items.select n.Node.log ~now:(Unix.gettimeofday ())
     "WHERE subject = 'adoption' AND author = ?2"
     [ Log.s (adoption_me n) ]
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
