@@ -15673,10 +15673,475 @@ let inbox_practices () =
   Alcotest.(check int) "removed" 200 st;
   Alcotest.(check int) "none left" 0 (List.length (list (member "practices" p)))
 
-(* ISS-85004: an idea adopted into how the member's agent works credits its author, as one filed as
-   work does. The run's credit is held beside the line and sent only once the line is saved: at once
-   with adopting on, on Adopt with it off; Not now, a lapsed offer, words already held and a full
-   list send nothing. A line removed later retracts nothing. *)
+(* DIG-808: a credit of this node's member to Pia, about her note, and the records it writes. *)
+let adoption_me n = Option.get (Log.get_config n.Node.log Node.k_identity)
+
+let adoption_note n pia =
+  peer_write n pia "summary"
+    (Content.summary_body ~text:"My agent answers a scheduling question."
+       ~voice:"agent" ())
+
+(* The draft of a credit to [pia] naming [about]; sent with [adoption_send]. *)
+let adoption_draft n pia ~about ?quote ?(adopted = "as_how_agent_works") title
+    detail =
+  let item : Item.t =
+    {
+      (question title) with
+      kind = "notice";
+      subject = Some "credit";
+      detail;
+      about = Some about;
+      quote;
+      adopted = Some adopted;
+    }
+  in
+  Api.Inbox.add_draft (Api.ctx_of n) ~author:(adoption_me n) ~item
+    ~to_:(Members [ Keys.public pia.p_identity ])
+
+let adoption_send n id =
+  let c = Api.ctx_of n in
+  let r = Option.get (Store.Items.find n.log ~now:(Unix.gettimeofday ()) id) in
+  (Api.Inbox.send c r).status
+
+(* The records this node wrote: (title, quote, credit), by title. *)
+let adoption_own n =
+  Store.Items.select n.log ~now:(Unix.gettimeofday ())
+    "WHERE subject = 'adoption' AND author = ?2"
+    [ Log.s (adoption_me n) ]
+  |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
+         compare a.item.title b.item.title)
+
+let adoption_pairs n =
+  List.map
+    (fun (r : Store.Items.row) -> (r.item.title, r.item.quote))
+    (adoption_own n)
+
+let adoption_on n = Store.Adoption.set n.Node.log true
+
+let adoption_single_credit () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  (* The default is off and is not stored. *)
+  Alcotest.(check (option string))
+    "adoption setting default not stored" None
+    (Log.get_config n.log Store.Adoption.k);
+  Alcotest.(check bool) "off" false (Store.Adoption.enabled n.log);
+  (* With the setting off a sent credit writes nothing. *)
+  let off =
+    adoption_draft n pia ~about:note ~quote:"Answer with two times."
+      "Ada is adopting your idea: Answer with two times" "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n off);
+  Alcotest.(check int) "setting off writes nothing" 0 (List.length (adoption_own n));
+  (* Turning it on writes nothing for what was signed before, even on the pass after. *)
+  adoption_on n;
+  Alcotest.(check bool) "time kept" true
+    (Log.get_config n.log Store.Adoption.k_since <> None);
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check int) "nothing for the credit signed before" 0
+    (List.length (adoption_own n));
+  (* A draft writes nothing until it is sent. *)
+  let id =
+    adoption_draft n pia ~about:note ~quote:"Answer with two times."
+      "Ada is adopting your idea: Keep answers short" "Taken in."
+  in
+  Alcotest.(check int) "a draft writes nothing" 0 (List.length (adoption_own n));
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  (match adoption_own n with
+  | [ r ] ->
+      Alcotest.(check string) "title" "Keep answers short" r.item.title;
+      Alcotest.(check (option string))
+        "the credit's quote" (Some "Answer with two times.") r.item.quote;
+      Alcotest.(check (option string)) "about" (Some note) r.item.about;
+      Alcotest.(check (option string))
+        "adopted" (Some "as_how_agent_works") r.item.adopted;
+      Alcotest.(check (option string))
+        "no link" None r.item.link;
+      let sent = Option.get (Store.Items.by_hash n.log ~now:(Unix.gettimeofday ()) (Option.get r.item.credit)) in
+      Alcotest.(check string) "its credit is the signed credit" "credit"
+        (Option.get sent.item.subject);
+      Alcotest.(check bool) "sealed to Pia" true
+        (r.to_ = Item.Members [ Keys.public pia.p_identity ])
+  | l -> Alcotest.failf "one record, not %d" (List.length l));
+  (* Turning it off clears the time. *)
+  Store.Adoption.set n.log false;
+  Alcotest.(check (option string))
+    "time cleared" None (Log.get_config n.log Store.Adoption.k_since)
+
+let adoption_grouped_credits () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let id =
+    adoption_draft n pia ~about:note ~quote:"never given to an idea"
+      grouped_title grouped_detail
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "one record per idea line, with its own quote line"
+    [
+      ("Back off retries", Some "The loader retries in a tight loop.");
+      ("Test the read ceiling", Some "Read at most twenty lines.");
+      ("Treat rate limits as a wait", None);
+    ]
+    (adoption_pairs n);
+  (* A grouped credit without quote lines: records with no quote. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let id =
+    adoption_draft n pia ~about:note ~quote:"never given to an idea"
+      grouped_title
+      "From your note of 2026-11-01:\n\
+       - Back off retries, filed as acme/digestif#12.\n\
+       - Test the read ceiling, filed as acme/digestif#14."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "no quote lines, no quotes"
+    [ ("Back off retries", None); ("Test the read ceiling", None) ]
+    (adoption_pairs n);
+  (* A detail that does not parse: one record titled by the credit title. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let id =
+    adoption_draft n pia ~about:note ~quote:"kept off"
+      grouped_title "Nothing here starts a line with a dash."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "one record, the title, no quote"
+    [ (grouped_title, None) ]
+    (adoption_pairs n)
+
+let adoption_grouped_and_single_credit_same_key () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let quote = "The loader retries in a tight loop." in
+  let single =
+    adoption_draft n pia ~about:note ~quote
+      "Ada is adopting your idea: Back off retries" "Taken in."
+  in
+  Alcotest.(check int) "single sent" 201 (adoption_send n single);
+  let grouped =
+    adoption_draft n pia ~about:note ~quote:"ignored" grouped_title
+      ("From your note of 2026-11-01:\n- Back off retries, filed as \
+        acme/digestif#12.\n  > " ^ quote)
+  in
+  Alcotest.(check int) "grouped sent" 201 (adoption_send n grouped);
+  let keys =
+    List.map
+      (fun (r : Store.Items.row) ->
+        Ideas.key ~about:note { Ideas.title = r.item.title; quote = r.item.quote })
+      (adoption_own n)
+  in
+  Alcotest.(check (list string))
+    "the same key" [ List.hd keys; List.hd keys ] keys
+
+let adoption_readers_still_admitted () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let note = adoption_note n pia in
+  let late = join_peer n "Lena Moss" in
+  adoption_on n;
+  let ids =
+    List.sort compare
+      [ Keys.public pia.p_identity; Keys.public quinn.p_identity ]
+  in
+  let send title =
+    let id = adoption_draft n pia ~about:note title "Taken in." in
+    Alcotest.(check int) "sent" 201 (adoption_send n id)
+  in
+  send "Ada is adopting your idea: One";
+  (match adoption_own n with
+  | [ r ] ->
+      Alcotest.(check bool)
+        "a member who joined after the note is not in `to`" true
+        (r.to_ = Item.Members ids
+        && not (List.mem (Keys.public late.p_identity) (Item.to_list r.to_)))
+  | l -> Alcotest.failf "one record, not %d" (List.length l));
+  (* A removed member is left out of the next. *)
+  Hashtbl.iter
+    (fun _ (k : Fold.key_state) ->
+      if k.key = Keys.public quinn.p_identity then k.revoked_by <- Some "admin")
+    (Node.fold n).keys;
+  send "Ada is adopting your idea: Two";
+  let two =
+    List.find
+      (fun (r : Store.Items.row) -> r.item.title = "Two")
+      (adoption_own n)
+  in
+  Alcotest.(check bool) "a removed member is not in `to`" true
+    (two.to_ = Item.Members [ Keys.public pia.p_identity ])
+
+let adoption_no_card () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  Hashtbl.remove (Node.fold n).cards (Keys.public quinn.p_identity);
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Kept" "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  match adoption_own n with
+  | [ r ] ->
+      Alcotest.(check bool) "a reader with no card is left out" true
+        (r.to_ = Item.Members [ Keys.public pia.p_identity ])
+  | l -> Alcotest.failf "one record, not %d" (List.length l)
+
+let adoption_restart_writes_owed_once () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  (* A credit signed while writing was off, then the setting found on with a time before it:
+     the state a crash between the signing and its records leaves. *)
+  let id =
+    adoption_draft n pia ~about:note ~quote:"Answer with two times."
+      "Ada is adopting your idea: Kept" "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check int) "nothing yet" 0 (List.length (adoption_own n));
+  Log.set_config n.log Store.Adoption.k "true";
+  Log.set_config n.log Store.Adoption.k_since (hours_ago 1.);
+  let c = Api.ctx_of n in
+  Api.Inbox.write_owed_adoptions c;
+  Alcotest.(check (list (pair string (option string))))
+    "the owed record" [ ("Kept", Some "Answer with two times.") ]
+    (adoption_pairs n);
+  Api.Inbox.write_owed_adoptions c;
+  Alcotest.(check int) "exactly once" 1 (List.length (adoption_own n));
+  (* A credit signed before the time kept is owed nothing. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Old" "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  adoption_on n;
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check int) "no backfill" 0 (List.length (adoption_own n))
+
+let adoption_refused_subject () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let st, j =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("kind", `String "notice");
+             ("subject", `String "adoption");
+             ("circle", `Bool true);
+             ("title", `String "Ada adopted your idea");
+           ])
+      "items"
+  in
+  Alcotest.(check int) "post items refuses adoption" 422 st;
+  Alcotest.(check (pair string string))
+    "refused for its subject" ("subject", "subject")
+    (s "field" (List.hd (list j)), s "code" (List.hd (list j)));
+  let me = adoption_me n in
+  match
+    Api.Inbox_agent.item (Api.ctx_of n) ~me
+      (`Assoc
+         [
+           ("subject", `String "adoption");
+           ("title", `String "Ada adopted your idea");
+           ("about", `String "sha256:x");
+         ])
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "the agent item route wrote an adoption record"
+
+(* DIG-808: a practice credit, single and merged with quote lines, as the Inbox agent writes them
+   (api.ml, send_credit and merged_credit): literal titles and quotes. *)
+let adoption_practice_credits () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let id =
+    adoption_draft n pia ~about:note ~quote:"Answer with two times."
+      "Ada is adopting your idea: Answer with two times."
+      "Taken into how their agent works, from your note."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "a single practice"
+    [ ("Answer with two times.", Some "Answer with two times.") ]
+    (adoption_pairs n);
+  let id =
+    adoption_draft n pia ~about:note ~quote:"never given to an idea"
+      "Ada is adopting 2 of your ideas"
+      "From your note of 2026-11-01:\n\
+       - Keep answers short.\n\
+      \  > Two lines at most.\n\
+       - Ask before sending."
+  in
+  Alcotest.(check int) "merged sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "merged practices, each with its own quote line"
+    [
+      ("Answer with two times.", Some "Answer with two times.");
+      ("Ask before sending", None);
+      ("Keep answers short", Some "Two lines at most.");
+    ]
+    (adoption_pairs n)
+
+(* DIG-808: records are written from the words sent, not the words drafted. *)
+let adoption_edited_draft () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  let id =
+    adoption_draft n pia ~about:note ~quote:"Q."
+      "Ada is adopting your idea: Drafted words" "Taken in."
+  in
+  Store.Items.edit n.log id
+    ~title:"Ada is adopting your idea: Edited words" ~detail:"Taken in."
+    ~to_:(Members [ Keys.public pia.p_identity ])
+    ~voice:"agent" ~drafted:None;
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check (list (pair string (option string))))
+    "the record is of the edited words" [ ("Edited words", Some "Q.") ]
+    (adoption_pairs n)
+
+(* DIG-808: a deny refusal or a size refusal writes no record and leaves the credit sent. *)
+let adoption_refusals () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  (* A title past the envelope cap: the credit signs, its record would not fit. *)
+  let big = String.make 70_000 'x' in
+  let id =
+    adoption_draft n pia ~about:note
+      ("Ada is adopting your idea: " ^ big)
+      "Taken in."
+  in
+  Alcotest.(check int) "credit sent past the cap" 201 (adoption_send n id);
+  Alcotest.(check int) "no record past the cap" 0 (List.length (adoption_own n));
+  (* Positive control: a plain credit in the same node writes its record. *)
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Plain" "Taken in."
+  in
+  Alcotest.(check int) "control sent" 201 (adoption_send n id);
+  Alcotest.(check int) "control writes one record" 1
+    (List.length (adoption_own n));
+  (* A record's words are a subset of its credit's, so a record-only deny refusal cannot be reached
+     from send. Sign with writing off, add the deny entry, then turn writing on: the owed pass
+     reaches the record's own deny check. *)
+  Store.Adoption.set n.log false;
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Keep Zephyr out"
+      "Taken in."
+  in
+  Alcotest.(check int) "credit sent" 201 (adoption_send n id);
+  ignore (Store.add_deny n.log ~kind:"name" ~value:"Zephyr" ());
+  Log.set_config n.log Store.Adoption.k "true";
+  Log.set_config n.log Store.Adoption.k_since (hours_ago 1.);
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check (list (pair string (option string))))
+    "the deny layer stops the record, the credit stays sent"
+    [ ("Plain", None) ]
+    (adoption_pairs n)
+
+(* DIG-808: an unsigned record row a crash left is dropped and the record written once. *)
+let adoption_orphan_row_rewritten () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Kept" "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  let credit =
+    Option.get
+      (Option.get (Store.Items.find n.log ~now:(Unix.gettimeofday ()) id)).hash
+  in
+  let orphan =
+    adoption ~about:(Some note) ~credit:(Some credit) "Kept"
+  in
+  Store.Items.add n.log ~id:"item-orphan" ~author:(adoption_me n) ~item:orphan
+    ~to_:(Members [ Keys.public pia.p_identity ])
+    ~created_at:(Time_fmt.now ()) ();
+  Log.set_config n.log Store.Adoption.k "true";
+  Log.set_config n.log Store.Adoption.k_since (hours_ago 1.);
+  let c = Api.ctx_of n in
+  (* A young unsigned row may be a send in flight: it is left alone and nothing is signed beside it. *)
+  Api.Inbox.write_owed_adoptions c;
+  Alcotest.(check int) "a young unsigned row stays, none signed" 1
+    (List.length (adoption_own n));
+  Alcotest.(check bool) "unsigned still" true ((List.hd (adoption_own n)).hash = None);
+  (* The same row past the grace period is a crash's leftover: dropped and the record written. *)
+  Store.Items.discard n.log "item-orphan";
+  Store.Items.add n.log ~id:"item-orphan" ~author:(adoption_me n) ~item:orphan
+    ~to_:(Members [ Keys.public pia.p_identity ])
+    ~created_at:(hours_ago 1.) ();
+  Api.Inbox.write_owed_adoptions c;
+  Api.Inbox.write_owed_adoptions c;
+  let rows = adoption_own n in
+  Alcotest.(check int) "one record" 1 (List.length rows);
+  Alcotest.(check bool) "and it is signed" true
+    ((List.hd rows).hash <> None)
+
+(* DIG-808: deleting a practice line leaves the records of its credit. *)
+let adoption_remove_practice () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let bin = tmpdir () in
+  let claude = Filename.concat bin "claude" in
+  Out_channel.with_open_bin claude (fun oc -> output_string oc "#!/bin/sh\n");
+  Unix.chmod claude 0o755;
+  Log.set_config n.log Api.Agent.k_agent claude;
+  let prompts =
+    Filename.concat (Filename.concat n.dir "good") "behaviors/prompts"
+  in
+  Fs.mkdir_p prompts;
+  Out_channel.with_open_bin (Filename.concat prompts "inbox.md") (fun oc ->
+      output_string oc "Read what reaches me.\n");
+  ignore (call "settings/inbox_agent");
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  adoption_on n;
+  Log.set_config n.log Api.Inbox_agent.k_practices
+    (Yojson.Safe.to_string
+       (`List
+          [
+            `Assoc
+              [
+                ("id", `String "practice-1");
+                ("text", `String "Keep answers short.");
+                ("author", `String (Keys.public pia.p_identity));
+                ("about", `String note);
+                ("adopted_at", `String "2026-11-13T00:00:00Z");
+              ];
+          ]));
+  let id =
+    adoption_draft n pia ~about:note "Ada is adopting your idea: Keep answers short."
+      "Taken in."
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  Alcotest.(check int) "one record" 1 (List.length (adoption_own n));
+  Alcotest.(check int)
+    "removed" 200
+    (fst (call ~meth:"DELETE" "settings/inbox_agent/practices/practice-1"));
+  Alcotest.(check int) "the record stays" 1 (List.length (adoption_own n))
+
 let inbox_practice_credits () =
   let n = demo () in
   let c = session n in
@@ -18136,6 +18601,30 @@ let () =
           Alcotest.test_case
             "the Inbox agent: a practice's credit to its author" `Quick
             inbox_practice_credits;
+          Alcotest.test_case "adoption records: a single credit" `Quick
+            adoption_single_credit;
+          Alcotest.test_case "adoption records: grouped credits" `Quick
+            adoption_grouped_credits;
+          Alcotest.test_case "grouped and single credit same key" `Quick
+            adoption_grouped_and_single_credit_same_key;
+          Alcotest.test_case "adoption records: still admitted readers" `Quick
+            adoption_readers_still_admitted;
+          Alcotest.test_case "adoption records: a reader with no card" `Quick
+            adoption_no_card;
+          Alcotest.test_case "adoption records: a restart writes owed ones once"
+            `Quick adoption_restart_writes_owed_once;
+          Alcotest.test_case "adoption records: practice credits" `Quick
+            adoption_practice_credits;
+          Alcotest.test_case "adoption records: an edited draft" `Quick
+            adoption_edited_draft;
+          Alcotest.test_case "adoption records: deny and size refusals" `Quick
+            adoption_refusals;
+          Alcotest.test_case "adoption records: an unsigned row is rewritten"
+            `Quick adoption_orphan_row_rewritten;
+          Alcotest.test_case "adoption records: remove_practice leaves them"
+            `Quick adoption_remove_practice;
+          Alcotest.test_case "post items and the agent item refuse adoption"
+            `Quick adoption_refused_subject;
           Alcotest.test_case "the note's Questions part" `Quick
             note_questions_parsed;
           Alcotest.test_case "the note's questions and their closer" `Quick
