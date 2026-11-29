@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { memberChecks, runChecks, removesNothing } from "../src/checks.ts";
-import { resolveContext, type NodeGet } from "../src/context.ts";
+import { MEMBERS_PAGE, resolveContext, type NodeGet } from "../src/context.ts";
 
 /** A node's reader over fixed bodies; a number is that HTTP status. */
 const node =
@@ -66,4 +66,33 @@ test("memberChecks never cuts a circle name on the deny list, as the node signs 
   const r = await runChecks("Worked on: Hermes shipped it. Initech asked.\n", { ...checks, pii: removesNothing, rules: removesNothing });
   assert.equal(r.status, "passed");
   assert.equal(r.status === "passed" ? r.text : "", "Worked on: Hermes shipped it.");
+});
+
+/** A node serving `members` in pages of MEMBERS_PAGE after a cursor, as node/web/api.ml member_page does. */
+const pagedNode = (members: { identity: string; name: string; agent_name: string }[], asked: Record<string, string>[]): NodeGet => {
+  const fixed = node(served);
+  return (path, params = {}) => {
+    if (path !== "members") return fixed(path, params);
+    asked.push(params);
+    const from = params["cursor"] === undefined ? 0 : members.findIndex((m) => m.identity === params["cursor"]) + 1;
+    return Promise.resolve(members.slice(from, from + Number(params["limit"] ?? 100)));
+  };
+};
+
+test("the circle's names come from every page of GET /members, not the first alone", async () => {
+  const members = Array.from({ length: MEMBERS_PAGE + 5 }, (_, i) => ({ identity: `id${i}`, name: `Name${i}`, agent_name: `Agent${i}` }));
+  const asked: Record<string, string>[] = [];
+  const c = await resolveContext(pagedNode(members, asked));
+  assert.ok(c.allow.includes(`Name${MEMBERS_PAGE + 4}`) && c.allow.includes(`Agent${MEMBERS_PAGE + 4}`));
+  assert.equal(c.allow.length, 2 * members.length);
+  assert.deepEqual(asked, [{ limit: String(MEMBERS_PAGE) }, { limit: String(MEMBERS_PAGE), cursor: `id${MEMBERS_PAGE - 1}` }]);
+});
+
+test("a members page that repeats a member, or a full page with no identity at its end, is a failed read", async () => {
+  const full = Array.from({ length: MEMBERS_PAGE }, (_, i) => ({ identity: `id${i}`, name: `N${i}`, agent_name: "" }));
+  const ignoresCursor: NodeGet = (path, params) => (path === "members" ? Promise.resolve(full) : node(served)(path, params));
+  await assert.rejects(resolveContext(ignoresCursor), /members: the page after id199 repeats id0/);
+  const noId = [...full.slice(0, -1), { name: "X" }];
+  const anonymous: NodeGet = (path, params) => (path === "members" ? Promise.resolve(noId) : node(served)(path, params));
+  await assert.rejects(resolveContext(anonymous), /a full page ends on a row with no identity/);
 });
