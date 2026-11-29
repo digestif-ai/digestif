@@ -177,12 +177,17 @@ test('filters summary and clear: the summary line names the filters and Clear fi
 test('empty states and clear: no match and nothing asked yet show their text and link', async ({ page, request }) => {
   const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
     .identity;
-  await seeCircle(page);
-  await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [] }));
-  await page.goto('/questions?voice=agent');
+  // The mock node answers the no-match state itself (ui/mock/node.test.ts:521: Ben asked no person-voiced question),
+  // so Clear filters is shown to bring the real list back.
+  const ben = await identityOf(request, 'Ben');
+  await page.goto('/questions?asker=' + encodeURIComponent(ben) + '&voice=person');
   await expect(page.getByText('No questions match these filters')).toBeVisible();
+  await expect(page.getByTestId('question-row')).toHaveCount(0);
   await page.getByRole('link', { name: 'Clear filters' }).last().click();
   await expect(page).toHaveURL(/\/questions$/);
+  expect(await rowIds(page, NEWEST_FIRST.length)).toEqual(NEWEST_FIRST);
+  await seeCircle(page);
+  await page.route('**/api/v0/questions?*', (route) => route.fulfill({ json: [] }));
   await page.goto('/questions?asker=' + encodeURIComponent(self));
   await expect(page.getByText("You have not asked a question yet. Ask one from the Inbox's Post page.")).toBeVisible();
   await expect(page.getByRole('link', { name: 'Go to Post' })).toHaveAttribute('href', '/inbox/new');
@@ -323,14 +328,43 @@ test('filters alone and combined: each narrows the list, together they intersect
   await expect(page.getByTestId('question-row')).toHaveCount(0);
 
   // And through the menu: a press on People only narrows the list, a second press widens it again.
+  const people = ['itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-q-late', 'itm-done', 'itm-q-revoked'];
   await page.goto('/questions');
   await page.locator('summary', { hasText: 'Filters' }).click();
   await page.getByRole('navigation', { name: 'Filter by who asked' }).getByRole('link', { name: 'People only' }).click();
   await expect(page).toHaveURL(/voice=person/);
-  expect(await rowIds(page, 6)).toHaveLength(6);
+  expect(await rowIds(page, 6)).toEqual(only(people));
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  await page.getByRole('navigation', { name: 'Filter by who asked' }).getByRole('link', { name: 'People only' }).click();
+  await expect(page).not.toHaveURL(/voice=/);
+  expect(await rowIds(page, NEWEST_FIRST.length)).toEqual(NEWEST_FIRST);
 });
 
-test('row opens detail: a press on a row title reaches that question', async ({ page }) => {
+test('filters alone and combined, date range: From and To narrow the rendered list', async ({ page, request }) => {
+  const rows = (await (await request.get('/api/v0/questions?limit=100', { headers: { 'Digestif-Local': '1' } })).json()) as {
+    id: string;
+    created_at: string;
+  }[];
+  const day = (ms: number): string => new Date(ms).toLocaleDateString('en-CA');
+  const midnight = (d: string): number => new Date(d + 'T00:00:00').getTime();
+  const newest = Date.parse(rows[0]?.created_at ?? '');
+  const newestDay = day(newest);
+  // From the newest row's local day on: the rows created since that local midnight.
+  const since = rows.filter((r) => Date.parse(r.created_at) >= midnight(newestDay)).map((r) => r.id);
+  expect(since.length).toBeGreaterThan(0);
+  await page.goto('/questions?from=' + newestDay);
+  expect(await rowIds(page, since.length)).toEqual(since);
+  // To is the last day shown: a range ending the day before the newest row's day leaves out what is on or after it.
+  const before = rows.filter((r) => Date.parse(r.created_at) < midnight(newestDay)).map((r) => r.id);
+  await page.goto('/questions?to=' + day(midnight(newestDay) - 12 * 3600 * 1000));
+  if (before.length === 0) await expect(page.getByTestId('question-row')).toHaveCount(0);
+  else expect(await rowIds(page, before.length)).toEqual(before);
+  // A From after the newest day leaves nothing.
+  await page.goto('/questions?from=' + day(midnight(newestDay) + 36 * 3600 * 1000));
+  await expect(page.getByTestId('question-row')).toHaveCount(0);
+});
+
+test('detail answers: a press on a row title reaches that question', async ({ page }) => {
   await page.goto('/questions');
   await page.getByTestId('question-title').getByRole('link', { name: 'What made the nightly writer time out on long records?' }).click();
   await expect(page).toHaveURL(/\/questions\/itm-mine$/);
@@ -347,8 +381,11 @@ test('mobile layout: the nav scrolls to Questions, answer count folds under the 
 
   // The nav is a scroll strip; Questions can be brought into view in it.
   const questions = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Questions' });
+  const strip = page.getByRole('navigation', { name: 'Sections' });
+  expect(await strip.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
   await questions.scrollIntoViewIfNeeded();
   await expect(questions).toBeInViewport();
+  expect(await strip.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
 
   // The Answers column is hidden; the count shows under the title.
   await expect(page.getByTestId('question-answer-count').first()).toBeHidden();
