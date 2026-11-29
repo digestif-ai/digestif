@@ -12,17 +12,17 @@
     item: Item;
     self: string | undefined;
     /** The answer the item's close names, marked "· unblocked it". */
-    unblocked?: ItemAnswer;
+    unblocked?: ItemAnswer | undefined;
     /** Naming mode: the asker picks the answer that unblocked them. */
     naming?: boolean;
     /** Names an answer as the one that unblocked the asker; with `naming`, shows "This unblocked it". */
-    name?: (answerHash: string) => void;
+    name?: ((answerHash: string) => void) | undefined;
     /** The hash of the answer being named, while it is sent. */
-    closing?: string;
+    closing?: string | undefined;
     /** Whether a request is in flight, which disables the buttons. */
     busy?: boolean;
     /** Leaves naming mode; with `naming`, shows Cancel. */
-    onCancel?: () => void;
+    onCancel?: (() => void) | undefined;
   }
 
   let { item, self, unblocked, naming = false, name, closing, busy = false, onCancel }: Props = $props();
