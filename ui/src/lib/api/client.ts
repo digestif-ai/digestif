@@ -158,7 +158,7 @@ export interface Client {
    */
   questions(filter?: QuestionFilter, page?: PageQuery): Promise<ApiResponse<QuestionSummary[]>>;
   /** Ideas members have adopted, 25 a page after [page].cursor (DIG-815); [filter] narrows by author and adopter and picks the sort. */
-  ideas(filter?: IdeaFilter, page?: { cursor?: string | undefined }): Promise<ApiResponse<IdeaRow[]>>;
+  ideas(filter?: IdeaFilter, page?: { limit?: number | undefined; cursor?: string | undefined }): Promise<ApiResponse<IdeaRow[]>>;
   /** One Inbox thread by its key (lib/threads.ts, itemThreadKey): every item the member has under it, oldest first (DIG-225). */
   itemThread(key: string): Promise<ApiResponse<ItemSummary[]>>;
   /** New item: saved as a Draft, or sent at once with `send`. */
@@ -300,7 +300,7 @@ export function createClient(fetchFn: Fetch = fetch): Client {
       if (filter?.author !== undefined) params.set('author', filter.author);
       if (filter?.adopter !== undefined) params.set('adopter', filter.adopter);
       const q = params.toString();
-      return get(withPage(path('ideas') + (q === '' ? '' : '?' + q), { limit: IDEAS_PAGE, cursor: page?.cursor }));
+      return get(withPage(path('ideas') + (q === '' ? '' : '?' + q), { limit: page?.limit ?? IDEAS_PAGE, cursor: page?.cursor }));
     },
     questions: (filter, page) => {
       const params = new URLSearchParams();

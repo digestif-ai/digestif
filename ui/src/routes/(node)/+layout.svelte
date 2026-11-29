@@ -52,6 +52,7 @@
     { label: 'Inbox', href: href.inbox(), count: status?.inbox ?? 0 },
     { label: 'Feed', href: href.feed(), count: status?.notes_awaiting_approval ?? 0 },
     { label: 'Questions', href: href.questions(), count: 0 },
+    { label: 'Ideas', href: href.ideas(), count: 0 },
     { label: 'Members', href: href.members(), count: 0 },
     { label: 'Settings', href: href.settings(), count: 0 }
   ]);
