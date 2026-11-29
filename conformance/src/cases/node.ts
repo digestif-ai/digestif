@@ -379,6 +379,30 @@ export const nodeCases: Case<NodeContext>[] = [
     },
   },
   {
+    id: "node.signer-set.malformed-adopts-nothing",
+    covers: LINES.signerSetMalformed,
+    title:
+      "Served by a relay that accepted them, promotions every key signed that are malformed (a signature entry that is not a key and a signature, an entry without a name) seat nobody: the admin they name revokes nobody",
+    async run(context) {
+      const { world, a, hostile } = await context.ownCircle();
+      const [first, second, third, member] = await world.members(["malformed first admin", "malformed second admin", "malformed unseated admin", "malformed member"], [a, hostile]);
+      const [firstKey, secondKey] = await world.bindAdmins([first!, second!], [a, hostile]);
+      const thirdKey = Signer.random();
+      const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
+      const base = Date.now();
+      const at = (step: number) => new Date(base + step * 1000);
+      const epoch = await world.epoch(a);
+      const bodies = world.malformedAdminSets([...sitting, [third!, thirdKey]], [firstKey!, secondKey!, thirdKey], at(1));
+      for (const [i, body] of bodies.entries()) {
+        await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", body, epoch, at(1 + i)));
+      }
+      await world.publish([hostile], third!.device, await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device], a, at(5)));
+      const state = await context.node.sync(world.host.device.signer, [a, hostile]);
+      check(key(state, member!.identity.key)?.revoked === false, "the member the unseated admin revoked is not revoked");
+      check(key(state, member!.device.key)?.revoked === false, "nor their device");
+    },
+  },
+  {
     id: "node.keep.admins-only",
     covers: LINES.keep,
     title:
