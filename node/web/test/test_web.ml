@@ -18360,6 +18360,12 @@ let questions_filter_422 () =
       ("since=yesterday", "since");
       ("until=2025-03-10T00:00:00", "until");
       ("until=not-a-time", "until");
+      ( "since=" ^ enc "2025-03-10T00:00:00Z" ^ "&since="
+        ^ enc "2025-03-11T00:00:00Z",
+        "since" );
+      ( "until=" ^ enc "2025-03-10T00:00:00Z" ^ "&until="
+        ^ enc "2025-03-11T00:00:00Z",
+        "until" );
       ("since=2025-03-11T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
       ("since=2025-03-10T00:00:00Z&until=2025-03-10T00:00:00Z", "since");
       ( "since=" ^ enc "2025-03-10T05:00:00+05:00" ^ "&until="
