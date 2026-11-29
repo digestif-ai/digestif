@@ -28,7 +28,7 @@ function row(n: number): Record<string, unknown> {
   };
 }
 
-test('nav order: Inbox, Feed, Questions, Ideas, Members, Settings, and Questions has no badge', async ({ page }) => {
+test('nav position: Inbox, Feed, Questions, Ideas, Members, Settings, and Questions has no badge', async ({ page }) => {
   await page.goto('/questions');
   const links = page.getByRole('navigation', { name: 'Sections' }).getByRole('link');
   await expect(links.nth(2)).toHaveAttribute('aria-current', 'page');
@@ -99,7 +99,7 @@ test('filters list revoked members: both pickers put a revoked member last', asy
   }
 });
 
-test('asked by me toggle: one press turns it on, a second turns it off, with aria-pressed', async ({ page, request }) => {
+test('asked by me: one press turns it on, a second turns it off, with aria-pressed', async ({ page, request }) => {
   const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
     .identity;
   await page.goto('/questions');
@@ -174,7 +174,7 @@ test('filters summary and clear: the summary line names the filters and Clear fi
   await expect(page.getByText('Filters (on)')).toHaveCount(0);
 });
 
-test('filters empty states: no match and nothing asked yet show their text and link', async ({ page, request }) => {
+test('empty states and clear: no match and nothing asked yet show their text and link', async ({ page, request }) => {
   const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
     .identity;
   await seeCircle(page);
@@ -214,7 +214,7 @@ test('question detail header: title, detail, asker, voice, recipients, time and 
   await expect(page.getByTestId('question-status')).toHaveText('Answered');
 });
 
-test('question detail answers: oldest first, voice and time, unblocked it on the named answer only', async ({ page }) => {
+test('detail answers: oldest first, voice and time, unblocked it on the named answer only', async ({ page }) => {
   await page.goto('/questions/itm-mine');
   const answers = page.getByTestId('item-answer');
   await expect(answers).toHaveCount(2);
@@ -261,6 +261,117 @@ test('question detail not found: an unknown id reaches the error page', async ({
 test('question detail no answers: reads No answers yet', async ({ page }) => {
   await page.goto('/questions/itm-q-clock');
   await expect(page.getByText('No answers yet')).toBeVisible();
+});
+
+// The mock node's seeded questions, newest first (ui/mock/node.test.ts, GET /questions newestFirst).
+const NEWEST_FIRST = [
+  'itm-question',
+  'itm-asked',
+  'itm-q-named',
+  'itm-q-own-named',
+  'itm-q-closed-bare',
+  'itm-mine',
+  'itm-q-late',
+  'itm-q-clock',
+  'itm-done',
+  'itm-q-revoked'
+];
+
+/** The ids of the rows on screen, in order, read from each row's title link. */
+async function rowIds(page: import('@playwright/test').Page, count: number): Promise<string[]> {
+  const titles = page.getByTestId('question-title').getByRole('link');
+  await expect(titles).toHaveCount(count);
+  return titles.evaluateAll((as) => as.map((a) => (a.getAttribute('href') ?? '').split('/').pop() ?? ''));
+}
+
+/** A member's identity as GET /members names it, by first name. */
+async function identityOf(request: import('@playwright/test').APIRequestContext, first: string): Promise<string> {
+  const members = (await (await request.get('/api/v0/members', { headers: { 'Digestif-Local': '1' } })).json()) as {
+    identity: string;
+    name: string;
+  }[];
+  const found = members.find((m) => m.name.startsWith(first));
+  if (found === undefined) throw new Error('mock member missing: ' + first);
+  return found.identity;
+}
+
+test('newest first: the list is every readable question, newest at the top', async ({ page }) => {
+  await page.goto('/questions');
+  expect(await rowIds(page, NEWEST_FIRST.length)).toEqual(NEWEST_FIRST);
+});
+
+test('filters alone and combined: each narrows the list, together they intersect', async ({ page, request }) => {
+  const ben = await identityOf(request, 'Ben');
+  const cy = await identityOf(request, 'Cy');
+  const dee = await identityOf(request, 'Dee');
+  const enc = encodeURIComponent;
+  const only = (want: string[]): string[] => NEWEST_FIRST.filter((id) => want.includes(id));
+
+  await page.goto('/questions?voice=agent');
+  expect(await rowIds(page, 4)).toEqual(only(['itm-question', 'itm-asked', 'itm-mine', 'itm-q-clock']));
+  await page.goto('/questions?voice=person');
+  expect(await rowIds(page, 6)).toEqual(only(['itm-q-named', 'itm-q-own-named', 'itm-q-closed-bare', 'itm-q-late', 'itm-done', 'itm-q-revoked']));
+  await page.goto('/questions?asker=' + enc(ben));
+  expect(await rowIds(page, 1)).toEqual(['itm-question']);
+  await page.goto('/questions?answerer=' + enc(dee));
+  expect(await rowIds(page, 3)).toEqual(only(['itm-question', 'itm-q-closed-bare', 'itm-q-late']));
+
+  // Together: asker is OR among its values, and AND with voice.
+  await page.goto('/questions?asker=' + enc(ben) + '&asker=' + enc(cy) + '&voice=agent');
+  expect(await rowIds(page, 1)).toEqual(['itm-question']);
+  await page.goto('/questions?asker=' + enc(ben) + '&voice=person');
+  await expect(page.getByTestId('question-row')).toHaveCount(0);
+
+  // And through the menu: a press on People only narrows the list, a second press widens it again.
+  await page.goto('/questions');
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  await page.getByRole('navigation', { name: 'Filter by who asked' }).getByRole('link', { name: 'People only' }).click();
+  await expect(page).toHaveURL(/voice=person/);
+  expect(await rowIds(page, 6)).toHaveLength(6);
+});
+
+test('row opens detail: a press on a row title reaches that question', async ({ page }) => {
+  await page.goto('/questions');
+  await page.getByTestId('question-title').getByRole('link', { name: 'What made the nightly writer time out on long records?' }).click();
+  await expect(page).toHaveURL(/\/questions\/itm-mine$/);
+  await expect(page.getByTestId('item-answer')).toHaveCount(2);
+  await expect(page.getByTestId('item-answer').nth(0)).toContainText('· unblocked it');
+});
+
+test('mobile layout: the nav scrolls to Questions, answer count folds under the title, no sideways page, 44 px menu controls', async ({
+  page
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'the phone layout is read on the Pixel 7 project');
+  await page.goto('/questions');
+  await expect(page.getByTestId('question-row')).toHaveCount(NEWEST_FIRST.length);
+
+  // The nav is a scroll strip; Questions can be brought into view in it.
+  const questions = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Questions' });
+  await questions.scrollIntoViewIfNeeded();
+  await expect(questions).toBeInViewport();
+
+  // The Answers column is hidden; the count shows under the title.
+  await expect(page.getByTestId('question-answer-count').first()).toBeHidden();
+  await expect(page.getByTestId('question-answers-line').first()).toBeVisible();
+  await expect(page.getByTestId('question-answers-line').first()).toContainText(/answers?/);
+
+  // No page scrolls sideways, with the Filters menu open or closed.
+  const sideways = (): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  expect(await sideways()).toBe(false);
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  expect(await sideways()).toBe(false);
+
+  // The Filters button, its links and the date inputs are 44 px tall at least.
+  const heights = async (locator: import('@playwright/test').Locator): Promise<number[]> =>
+    locator.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  for (const h of await heights(page.locator('summary', { hasText: 'Filters' }))) expect(h).toBeGreaterThanOrEqual(44);
+  for (const group of ['Filter by who asked', 'Filter by who answered']) {
+    const hs = await heights(page.getByRole('navigation', { name: group }).getByRole('link'));
+    expect(hs.length).toBeGreaterThan(0);
+    for (const h of hs) expect(h).toBeGreaterThanOrEqual(44);
+  }
+  for (const h of await heights(page.getByLabel('From', { exact: true }))) expect(h).toBeGreaterThanOrEqual(44);
+  for (const h of await heights(page.getByLabel('To', { exact: true }))) expect(h).toBeGreaterThanOrEqual(44);
 });
 
 test('questions list empty: no questions shows the empty text', async ({ page }) => {
