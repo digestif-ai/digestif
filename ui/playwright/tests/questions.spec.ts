@@ -26,12 +26,12 @@ function row(n: number): Record<string, unknown> {
   };
 }
 
-test('nav order: Inbox, Feed, Questions, Members, Settings, and Questions has no badge', async ({ page }) => {
+test('nav order: Inbox, Feed, Questions, Ideas, Members, Settings, and Questions has no badge', async ({ page }) => {
   await page.goto('/questions');
   const links = page.getByRole('navigation', { name: 'Sections' }).getByRole('link');
   await expect(links.nth(2)).toHaveAttribute('aria-current', 'page');
   const names = (await links.allInnerTexts()).map((t) => t.replace(/\s+\d+$/, '').trim());
-  expect(names).toEqual(['Inbox', 'Feed', 'Questions', 'Members', 'Settings']);
+  expect(names).toEqual(['Inbox', 'Feed', 'Questions', 'Ideas', 'Members', 'Settings']);
   await expect(links.nth(2)).toHaveText(/^\s*Questions\s*$/);
 });
 
