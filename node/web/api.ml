@@ -3994,9 +3994,16 @@ module Inbox = struct
     in
     (* A date-time with an offset (Z or +hh:mm), read as an instant. *)
     let instant name =
-      match List.assoc_opt name query with
-      | None | Some "" -> Ok None
-      | Some v -> (
+      let values =
+        List.filter_map
+          (fun (k, v) -> if k = name && v <> "" then Some v else None)
+          query
+      in
+      match values with
+      | [] -> Ok None
+      | _ :: _ :: _ ->
+          Error (invalid ~field:name name ("Give " ^ name ^ " only once."))
+      | [ v ] -> (
           match Ptime.of_rfc3339 ~sub:true v with
           | Ok (t, _, n) when n = String.length v -> Ok (Some (Ptime.to_float_s t))
           | _ ->

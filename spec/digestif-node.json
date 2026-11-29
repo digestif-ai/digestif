@@ -5879,7 +5879,7 @@
               "name": "voice",
               "type": "[voice]",
               "required": false,
-              "description": "Given more than once, the questions written in any of the voices named: person or agent. A question that names no voice is the agent's. Any other voice answers 422."
+              "description": "Given more than once, the questions written in any of the voices named: person or agent. A question that names no voice is the agent's. Any other voice answers 422, and so does node: the voice type lists it, but no question is written in it, and this route does not accept it."
             },
             {
               "name": "answerer",
@@ -5891,13 +5891,13 @@
               "name": "since",
               "type": "date-time-iso8601",
               "required": false,
-              "description": "Only questions created at or after this instant, a date-time with an offset. The node compares it in the protocol's Z form with milliseconds against created_at, so a question within one second of the bound can fall on either side."
+              "description": "Only questions created at or after this instant, a date-time with an offset. The node compares it in the protocol's Z form with milliseconds against created_at, so a question within one second of the bound can fall on either side. Given more than once, it answers 422."
             },
             {
               "name": "until",
               "type": "date-time-iso8601",
               "required": false,
-              "description": "Only questions created before this instant, a date-time with an offset; the range is half-open. Read as since is, and it must be later than since."
+              "description": "Only questions created before this instant, a date-time with an offset; the range is half-open. Read as since is, and it must be later than since. Given more than once, it answers 422."
             },
             {
               "name": "limit",
@@ -5920,7 +5920,7 @@
             },
             "422": {
               "type": "[node_error]",
-              "description": "A limit out of range, a cursor the node does not hold, an asker or answerer the node does not know, an unknown voice, a since or until that is not a date-time with an offset, or a since that is not before until. The error names the field. Different filters combine with AND, the values of one with OR."
+              "description": "A limit out of range, a cursor the node does not hold, an asker or answerer the node does not know, an unknown voice (node included), a since or until that is not a date-time with an offset or is given more than once, or a since that is not before until. The error names the field. Different filters combine with AND, the values of one with OR."
             }
           }
         }
