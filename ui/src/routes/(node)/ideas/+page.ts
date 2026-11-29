@@ -13,7 +13,8 @@ export const load: PageLoad = async ({ fetch, url }) => {
   const client = createClient(fetch);
   const view = ideaView(url.searchParams);
   const [member, members, answered] = await Promise.all([
-    selfOf(client),
+    // A failed read of self only loses the Me choice.
+    selfOf(client).catch(() => undefined),
     // A failed read of Members only loses the pickers' names: the list still works.
     allMembers(client).catch(() => []),
     client.ideas(ideaFilter(view), pageQuery(undefined, IDEAS_PAGE))

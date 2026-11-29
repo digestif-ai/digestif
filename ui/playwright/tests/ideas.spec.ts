@@ -148,19 +148,22 @@ test('ideas filters on label: Filters reads (on) only while something is set', a
 
 test('ideas filter choices: Anyone, Me, every member, then an author who is no member', async ({ page }) => {
   await page.goto('/ideas');
+  // Gus Vane's idea is the 29th newest, past the first page; by most adopted it is on the first page, so he is a loaded author.
+  await pick(page, 'Sort ideas', 'Most adopted');
   await page.locator('summary', { hasText: 'Filters' }).click();
   for (const group of ['Filter by author', 'Filter by adopter']) {
-    const names = (await page.getByRole('navigation', { name: group }).getByRole('link').allInnerTexts()).map((t) => t.replace(/^✓?\s*(Showing\s+)?/, '').trim());
-    expect(names.slice(0, 2)).toEqual(['Anyone', 'Me']);
-    expect(names).toContain('Ben Ortiz');
-    // Me is not repeated by the member row of the viewer, and the departed author comes after every member.
-    expect(names).not.toContain('Ada Park');
-    expect(names[names.length - 1]).toBe('Gus Vane');
+    const names = (await page.getByRole('navigation', { name: group }).getByRole('link').allInnerTexts()).map((t) =>
+      t.replace(/^✓?\s*(Showing\s+)?/, '').trim()
+    );
+    // Me is not repeated by the viewer's own member row, and the departed author comes after every member.
+    expect(names).toEqual(['Anyone', 'Me', 'Ben Ortiz', 'Cy Lund', 'Dee Rao', 'Fay Kim', 'Gus Vane']);
   }
 });
 
 test('ideas filters empty and clear: no match shows the text and Clear filters returns to the default list', async ({ page }) => {
   await page.goto('/ideas');
+  // Gus's only adopter is Ben, so Gus's ideas adopted by Me match nothing. By most adopted his row is loaded, so he is a choice.
+  await pick(page, 'Sort ideas', 'Most adopted');
   await pick(page, 'Filter by author', 'Gus Vane');
   await pick(page, 'Filter by adopter', 'Me');
   await expect(page.getByText('No ideas match these filters')).toBeVisible();

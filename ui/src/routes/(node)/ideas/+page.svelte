@@ -34,7 +34,11 @@
     ideaPeople(
       data.members,
       data.self,
-      ideas.rows.map((r) => r.author)
+      // The authors of the loaded rows, then any person the address names who is not among them, so the chosen one is always shown.
+      [
+        ...ideas.rows.map((r) => r.author),
+        ...[view.author, view.adopter].filter((id): id is string => id !== undefined).map((id) => ({ identity: id, name: id }))
+      ]
     )
   );
   const clear = href.ideas();
