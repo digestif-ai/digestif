@@ -171,7 +171,10 @@ PII check's model's to read.
 
 `runChecks(version, { allow, deny, pii, rules })` in `src/checks.ts` (docs/behaviors.md, The
 checks) runs both checks over a version in turn until each has run over the current text and removed nothing (a
-removal by either resets both, and a check that passed the current text is not run again):
+removal by either resets both, and a check that passed the current text is not run again).
+Every run builds its options with `memberChecks(harness, context)` over what `resolveContext`
+(`src/context.ts`) read: the circle's member and agent names, the deny list, Rules and Learnings,
+both models on the member's harness with tools off:
 
 - **The PII check** is code first: `findDetected` (every detector above, secrets included) and
   `findDenied` (`src/deny.ts`, the member's deny list from `GET /api/v0/rules/deny`, matched as
@@ -240,7 +243,9 @@ claude -p --tools "" --strict-mcp-config --no-session-persistence --output-forma
   failure. The writer, both model checks and the Learnings update report it as `out_of_budget`.
 - **Brief and rules:** when `DIGESTIF_NODE` (the node's local address) and `DIGESTIF_SESSION` (the
   UI session cookie value) are both set, read from the node's `GET /api/v0/brief` and
-  `GET /api/v0/rules` (`text` of each; `DIGESTIF_NODE` must be a loopback address); otherwise from `--brief` and `--rules` files, or empty. The conservative rules
+  `GET /api/v0/rules` (`text` of each; `DIGESTIF_NODE` must be a loopback address), else empty; a
+  `--brief` or `--rules` file takes the place of that one alone, as config.json's do for every hook
+  (`src/context.ts`). The conservative rules
   of design.md (no customer, employer-confidential project, colleague or third party named, no code
   or log quoted) always apply; the member's rules add to them.
 - **Sign-out:** a non-zero exit whose output says the harness is not logged in (`Not logged in ·

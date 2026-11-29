@@ -10,7 +10,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { NIGHTLY_WAITING, writeProgress } from "../src/hook.ts";
 import { MAX_ATTEMPTS, nightly } from "../src/nightly.ts";
 import type { Source } from "../src/sources.ts";
-import { fetchContext } from "../src/writer.ts";
+import { fetchContext } from "../src/context.ts";
 import { blocked, type Blocked } from "./blocked.ts";
 import { noLoopback } from "./loopback.ts";
 import { assertGone } from "./processes.ts";
@@ -74,6 +74,7 @@ test("a handoff drives one run: the record, the handoff's binary and headers, an
     res.setHeader("content-type", "application/json");
     if (req.url === "/api/v0/note_prompt") return void res.end("{}");
     if (req.url?.startsWith("/api/v0/suggestions") === true) return void res.end("[]");
+    if (req.url === "/api/v0/members") return void res.end(JSON.stringify([{ identity: "a", name: "Ada", agent_name: "Athena" }]));
     res.end(JSON.stringify({ text: req.url === "/api/v0/brief" ? "API-BRIEF" : "API-RULES" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -86,7 +87,7 @@ test("a handoff drives one run: the record, the handoff's binary and headers, an
     child.stdin.end(JSON.stringify(handoff({ api: { url, headers } })));
     const code = await new Promise<number | null>((r) => child.on("close", r));
     assert.equal(code, 0, err);
-    assert.equal(seen.length, 7, "brief, rules, Learnings and the deny list, the note prompt, then the approval setting and the pull requests owed");
+    assert.equal(seen.length, 8, "brief, rules, Learnings, the deny list and the members, the note prompt, then the approval setting and the pull requests owed");
     for (const h of seen) {
       assert.equal(h["cookie"], "hook_session=abc");
       assert.equal(h["digestif-local"], "1");
@@ -142,7 +143,7 @@ test("config.json's agent picks the harness's flags: a member who chose Codex ha
 });
 
 test("fetchContext takes the handoff's url and headers, keeps the loopback check, and null is empty", async () => {
-  assert.deepEqual(await fetchContext(null), { brief: "", rules: "", learnings: "", deny: [] });
+  assert.deepEqual(await fetchContext(null), { brief: "", rules: "", learnings: "", deny: [], names: [] });
   await assert.rejects(fetchContext({ url: "https://relay.example.org", headers: { Cookie: "x" } }), /loopback/);
 });
 
