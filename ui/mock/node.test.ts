@@ -429,8 +429,8 @@ describe('mock node', () => {
       only(['itm-q-revoked'], 'asker=' + enc(gus));
       only(['itm-q-revoked'], 'asker=' + enc(gus) + '&voice=person&answerer=' + enc(memberId(node, 'Ben')));
       // The range is half open: since in, until out.
-      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-q-named')));
-      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-q-named')) + '&voice=agent');
+      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-question')));
+      only(['itm-asked'], 'since=' + enc(at(node, 'itm-asked')) + '&until=' + enc(at(node, 'itm-question')) + '&voice=agent');
       expect(ids(node, 'until=' + enc(at(node, 'itm-question')))).not.toContain('itm-question');
       expect(ids(node, 'since=' + enc(at(node, 'itm-question')))).toEqual(['itm-question']);
       // An offset reads as an instant.

@@ -886,10 +886,12 @@ function seedItems(circle: ItemsCircle, now: Date): Item[] {
       // A question with no answer for a week closes by itself.
       closed: true,
       created_at: ago(9 * 24),
+      sent_at: ago(9 * 24),
       read_at: ago(9 * 24)
     },
-    // The questions below are for GET /questions (DIG-798). Each one the member did not write is archived,
-    // so the Inbox and its count stay as they were.
+    // The questions below are for GET /questions (DIG-798). Each one the member did not write is archived.
+    // All of them are Read, so the Inbox count stays the same; the member's own answered ones (own-named,
+    // closed-bare, late) do show as rows in the Inbox list and in search.
     {
       // Named: asked of the member alone, with no answer yet.
       ...base,
