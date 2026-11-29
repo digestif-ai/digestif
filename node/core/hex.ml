@@ -14,3 +14,6 @@ let decode s =
         (String.init (n / 2) (fun i ->
              Char.chr (int_of_string ("0x" ^ String.sub s (i * 2) 2))))
     with _ -> Error "hex: invalid character"
+
+let   iss186672_probe  x=
+      x+1
