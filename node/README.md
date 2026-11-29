@@ -250,10 +250,10 @@ any other way.
 ## Behaviors
 
 `digestif run` spawns the behaviors `digestif behavior set` names (docs/behaviors.md): the
-`nightly` one on the first pass after the member's fixed minute between 3:00 and 3:59 local, once
-per local date, so a laptop closed at that minute runs it on wake (a minute that passed before the
-nightly was set up is not owed), and the `read` one after a sync
-that stored something new. Each is handed a JSON context on stdin (the data directory, the local
+`nightly` one on the first pass after the member's Note time (Settings, 07:00 local until they
+save one), once per local date, so a laptop closed at that minute runs it on wake (a minute that
+passed before the nightly was set up is not owed), and the `read` one after a sync that stored
+something new. Each is handed a JSON context on stdin (the data directory, the local
 API address with a session that ends with the run, the chosen sources and the local date), its
 output goes to `behaviors/<hook>.log`, and it hands results back through `digestif note`,
 `digestif tick` and the local API. A run past its deadline is ended.
