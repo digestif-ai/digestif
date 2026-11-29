@@ -992,6 +992,7 @@ let pause () =
        -. (real +. (2.5 *. day)))
     < 5.);
   (* Pause sends Paused at once, and the waiting note stays waiting. *)
+  Store.Settings.set_note_time log "18:45";
   let before = envelopes () in
   let st, page = call n c ~meth:"POST" "paused" in
   Alcotest.(check int) "Pause" 201 st;
@@ -1000,9 +1001,7 @@ let pause () =
   Alcotest.(check string)
     "the next note waits on the waiting one" waiting.n_id
     (s "id" (member "waiting_note" page));
-  Alcotest.(check bool)
-    "the note time" true
-    (String.length (s "note_time" page) = 5);
+  Alcotest.(check string) "the member's Note time" "18:45" (s "note_time" page);
   Alcotest.(check int) "one status note" (before + 1) (envelopes ());
   let me =
     List.find

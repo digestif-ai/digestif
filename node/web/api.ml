@@ -2700,7 +2700,7 @@ module Pause = struct
     `Assoc [ ("id", str n.n_id); ("written_at", str n.written_at) ]
 
   (* The member's Note time, HH:MM local, for the next-note sentence. *)
-  let note_time c = Printf.sprintf "%02d:%02d" 3 (Store.note_minute (log c))
+  let note_time c = Store.Settings.note_time (log c)
 
   (* node_status: pause_warning, the banner three days before a pause. *)
   let status_fields c : (string * Yojson.Safe.t) list =

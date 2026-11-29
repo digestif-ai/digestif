@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { AwakeClock, holdAwake, SLEEP_GAP_MS } from "../src/awake.ts";
-import { agentOf, ALWAYS_ON_RULES, buildSystemPrompt, CODEX_CATALOG_NO_TOOLS, CODEX_FILING_FEATURES, CODEX_TOOL_FEATURES, codexArgs, codexCatalog, FILING_TOOLS, codexResult, DEFAULT_RULES, fetchContext, harnessArgs, isOutOfBudget, isSignedOut, resetInstant, resultEvent, sessionCookieName, usageLimitDetail, usageLimitOf, writeNote, type UsageReset } from "../src/writer.ts";
+import { fetchContext } from "../src/context.ts";
+import { agentOf, ALWAYS_ON_RULES, buildSystemPrompt, CODEX_CATALOG_NO_TOOLS, CODEX_FILING_FEATURES, CODEX_TOOL_FEATURES, codexArgs, codexCatalog, FILING_TOOLS, codexResult, DEFAULT_RULES, harnessArgs, isOutOfBudget, isSignedOut, resetInstant, resultEvent, sessionCookieName, usageLimitDetail, usageLimitOf, writeNote, type UsageReset } from "../src/writer.ts";
 import { noLoopback } from "./loopback.ts";
 import { assertGone } from "./processes.ts";
 
@@ -292,7 +293,7 @@ test("DIGESTIF_WRITER_TASK=brief drafts from the brief prompt, with the card and
   assert.equal(cli(input, [], { FAKE_FIXTURE: fixture("note.txt"), DIGESTIF_WRITER_TASK: "poem" }).status, 2);
 });
 
-test("with a node and a session, the brief and rules are read from the node's local API", { skip: noLoopback }, async () => {
+test("with a node and a session, the brief and rules are read from the node's local API, a file taking the place of its field", { skip: noLoopback }, async () => {
   const seen: { url?: string; cookie?: string; local?: string }[] = [];
   const server = createServer((req, res) => {
     seen.push({ url: req.url ?? "", cookie: req.headers.cookie ?? "", local: String(req.headers["digestif-local"]) });
@@ -302,18 +303,27 @@ test("with a node and a session, the brief and rules are read from the node's lo
       res.end("[]");
     } else if (req.url === "/api/v0/rules/deny") {
       res.end(JSON.stringify([{ id: "d1", kind: "domain", value: "acme.example", created_at: "2026-10-29T00:00:00Z", trips: 0 }, { kind: "bogus" }]));
+    } else if (req.url?.split("?")[0] === "/api/v0/members") {
+      res.end(JSON.stringify([{ identity: "a", name: "Ada", agent_name: "Athena" }, { identity: "b", name: "Ed", agent_name: "" }]));
     } else res.end(JSON.stringify({ text: req.url === "/api/v0/brief" ? "API-BRIEF" : "API-RULES" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   try {
     const addr = server.address() as { port: number };
     const node = `http://127.0.0.1:${addr.port}`;
-    // Learnings the node does not serve yet read as empty; the deny list keeps only its entries.
-    assert.deepEqual(await fetchContext({ node, session: "s1" }), { brief: "API-BRIEF", rules: "API-RULES", learnings: "", deny: [{ kind: "domain", value: "acme.example" }] });
+    // Learnings the node does not serve yet read as empty; the deny list keeps only its entries; the
+    // circle's names are every member's and agent's.
+    assert.deepEqual(await fetchContext({ node, session: "s1" }), {
+      brief: "API-BRIEF",
+      rules: "API-RULES",
+      learnings: "",
+      deny: [{ kind: "domain", value: "acme.example" }],
+      names: ["Ada", "Athena", "Ed"],
+    });
     assert.deepEqual(seen[0], { url: "/api/v0/brief", cookie: `digestif_session_${addr.port}=s1`, local: "1" });
     assert.equal(seen[1]?.url, "/api/v0/rules");
     await assert.rejects(fetchContext({ node: "https://relay.example.org", session: "s1" }), /loopback/);
-    assert.equal(seen.length, 4, "the cookie goes to no other host");
+    assert.equal(seen.length, 5, "the cookie goes to no other host");
     writeFileSync(join(dir, "brief.txt"), "FILE-BRIEF");
     const r = await new Promise<number | null>((resolve) => {
       const c = spawn(process.execPath, [bin, "--harness", harness, "--brief", join(dir, "brief.txt")], {
@@ -325,7 +335,8 @@ test("with a node and a session, the brief and rules are read from the node's lo
     });
     assert.equal(r, 0);
     const system = calls()[0]!.argv.join("\n");
-    assert.ok(system.includes("API-BRIEF") && !system.includes("FILE-BRIEF"));
+    // --brief takes the place of the node's brief alone: the node's rules still reach the writer.
+    assert.ok(system.includes("FILE-BRIEF") && !system.includes("API-BRIEF") && system.includes("API-RULES"));
   } finally {
     server.close();
   }
@@ -335,10 +346,11 @@ test("a context read that fails rejects, Learnings included, and never reads as 
   let failing = "/api/v0/learnings";
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    if (req.url === failing) {
+    if (req.url?.split("?")[0] === failing) {
       res.statusCode = 500;
       res.end("{}");
     } else if (req.url === "/api/v0/rules/deny") res.end("[]");
+    else if (req.url?.split("?")[0] === "/api/v0/members") res.end("[]");
     else res.end(JSON.stringify({ text: "T" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -349,6 +361,8 @@ test("a context read that fails rejects, Learnings included, and never reads as 
     await assert.rejects(fetchContext({ node, session: "s1" }), /rules: HTTP 500/);
     failing = "/api/v0/rules/deny";
     await assert.rejects(fetchContext({ node, session: "s1" }), /rules\/deny: HTTP 500/);
+    failing = "/api/v0/members";
+    await assert.rejects(fetchContext({ node, session: "s1" }), /members: HTTP 500/);
   } finally {
     server.close();
   }

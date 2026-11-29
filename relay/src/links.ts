@@ -5,6 +5,7 @@
 import { jcs, type Json } from "../../conformance/src/encoding.ts";
 import { checkAnswer, openLink } from "../../node/mail/webcrypto/mail.mjs";
 import { appendSigned, checkSize, parseSigned } from "./append.ts";
+import { readRequest } from "./body.ts";
 import { loadEnvelope, loadKey } from "./db.ts";
 import type { Relay } from "./env.ts";
 import { Refusal } from "./errors.ts";
@@ -111,9 +112,24 @@ async function mailKeysOf(relay: Relay, key: string): Promise<string[]> {
   return results.map((r) => r.key);
 }
 
+/**
+ * The most of a confirm form read: it is `s=<secret>` and nothing else, read before the link id or
+ * the secret is checked (src/body.ts).
+ */
+export const MAX_LINK_FORM_BYTES = 4096;
+
+class FormTooLarge extends Error {}
+
 /** POST: check the pre-signed decision, append it, mark the item's links used, and say so. */
 export async function confirmLink(relay: Relay, request: Request, _url: URL, id: string): Promise<Response> {
-  const form = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()));
+  let body;
+  try {
+    body = await readRequest(request, MAX_LINK_FORM_BYTES, (max) => new FormTooLarge(`the form is over ${max} bytes`));
+  } catch (error) {
+    if (error instanceof FormTooLarge) return refusedPage(error.message);
+    throw error;
+  }
+  const form = new URLSearchParams(new TextDecoder().decode(body));
   const opened = await open(relay, id, form.get("s"));
   if (opened instanceof Response) return opened;
   try {

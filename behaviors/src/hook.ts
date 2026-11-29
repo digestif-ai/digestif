@@ -15,7 +15,8 @@ import type { SourceProgress } from "./extract.ts";
 import { countFailureSync, failedDetail, hookStateDir, logLineSync, MAX_ATTEMPTS, nightly, nodeQuestions, reportProblemSync, type NightlyOptions } from "./nightly.ts";
 import { recordFields, type Source, type SourceKind } from "./sources.ts";
 import { fetchNotePrompt, openPullRequest, owedPullRequests, recordPullRequest } from "./prompts.ts";
-import { AGENT_KINDS, fetchAutoApprove, fetchContext, killHarnesses, type AgentKind, type ApiAccess, type HarnessOptions, type WriterOptions } from "./writer.ts";
+import { resolveContext } from "./context.ts";
+import { AGENT_KINDS, fetchAutoApprove, killHarnesses, type AgentKind, type ApiAccess, type HarnessOptions, type WriterOptions } from "./writer.ts";
 
 /**
  * The nightly's exit while its agent's usage limit holds the date (DIG-371): not over, and no try of
@@ -303,11 +304,7 @@ export async function runHook(stdin: string, env: NodeJS.ProcessEnv = process.en
   holdAwake();
 
   try {
-    const writer: WriterOptions = {
-      ...harnessOf(config),
-      ...(config.brief === undefined ? {} : { brief: await readFile(config.brief, "utf8") }),
-      ...(config.rules === undefined ? {} : { rules: await readFile(config.rules, "utf8") }),
-    };
+    const writer: WriterOptions = harnessOf(config);
     const options: NightlyOptions = {
       stateDir,
       selection: { sources: h.sources },
@@ -328,9 +325,8 @@ export async function runHook(stdin: string, env: NodeJS.ProcessEnv = process.en
         step = p.file === undefined ? `read (${p.source})` : `read (${p.source}, ${p.file})`;
       }),
       node: h.digestif,
-      allow: config.allow ?? [],
       writer,
-      context: () => fetchContext(h.api),
+      context: () => resolveContext(h.api, config),
       autoApprove: () => fetchAutoApprove(h.api),
       notePrompt: () => fetchNotePrompt(h.api),
       questions: nodeQuestions(h.digestif),
@@ -358,13 +354,13 @@ async function runCheckHook(h: Handoff, config: HookConfig): Promise<number> {
   process.once("SIGTERM", () => endNow(143));
   holdAwake();
   try {
-    const context = await fetchContext(h.api);
+    const context = await resolveContext(h.api, config);
     const failed = await checkEdits({
       edits: h.edits,
       node: h.digestif,
-      allow: config.allow ?? [],
+      allow: context.allow,
       deny: context.deny,
-      rules: config.rules === undefined ? context.rules : await readFile(config.rules, "utf8"),
+      rules: context.rules,
       learnings: context.learnings,
       writer: harnessOf(config),
       autoApprove: () => fetchAutoApprove(h.api),

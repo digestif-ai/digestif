@@ -2411,18 +2411,6 @@ let nightly_run_refusal log =
     Some ("running", "A note is being written now.")
   else None
 
-(* The member's fixed minute of the 3 AM note time, chosen once: the first time anything asks for
-   it (Behaviors.minute, and the Paused page's next-note sentence). *)
-let k_minute = "nightly_minute"
-
-let note_minute (log : Log.t) =
-  match Option.bind (Log.get_config log k_minute) int_of_string_opt with
-  | Some m when m >= 0 && m < 60 -> m
-  | _ ->
-      let m = Char.code (Crypto.random 1).[0] mod 60 in
-      Log.set_config log k_minute (string_of_int m);
-      m
-
 (* ISS-38785: when and why the member paused, and the last Unpause (DES-37265, Pause).
 
    Pause moves the stage from Active to Paused, by the member's press or because a note waited 30

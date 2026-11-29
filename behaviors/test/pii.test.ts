@@ -8,7 +8,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { abaValid, base58checkPayload, bech32Valid, bip39Valid, cpfValid, ibanValid, luhn, nhsValid, verhoeffValid } from "../src/checksums.ts";
-import { bankAccount, cryptoWallet, email, recoveryPhrase, governmentId, maskAllowed, paymentCard, phone, screenPii, streetAddress, type Detector } from "../src/pii.ts";
+import {
+  apiKey,
+  bankAccount,
+  connectionString,
+  cryptoWallet,
+  email,
+  findDetected,
+  governmentId,
+  highEntropy,
+  maskAllowed,
+  paymentCard,
+  phone,
+  privateKey,
+  recoveryPhrase,
+  screenPii,
+  streetAddress,
+  type Detector,
+} from "../src/pii.ts";
 
 function trips(d: Detector, cases: Record<string, string | undefined>) {
   for (const [text, expected] of Object.entries(cases)) {
@@ -101,6 +118,9 @@ test("payment card numbers: Luhn-valid trips, Luhn-invalid does not", () => {
     "mastercard 2223 0000 4841 0011 and 2123 0000 4841 0017": undefined,
     "a 20-digit run 41111111111111111111": undefined,
   });
+  // Every window of whole groups: the card inside a longer run of groups, and only the card.
+  const text = "card 4111 1111 1111 1111 12";
+  assert.deepEqual(paymentCard.find(text).map((f) => text.slice(f.start, f.end)), ["4111 1111 1111 1111"]);
 });
 
 test("bank account numbers: IBAN with checksum, US routing and account pairs", () => {
@@ -120,6 +140,10 @@ test("bank account numbers: IBAN with checksum, US routing and account pairs", (
     "routing 123456781, account 9876543210": undefined,
     "account 9876543210 then routing 123456780": undefined,
   });
+  // The longest prefix that ends a group, and the routing number after another number.
+  const found = (text: string) => bankAccount.find(text).map((f) => text.slice(f.start, f.end));
+  assert.deepEqual(found("paid BE68 5390 0754 7034 SEPA"), ["BE68 5390 0754 7034"]);
+  assert.deepEqual(found("ticket 123456789 routing 021000021 account 12345678"), ["021000021 account 12345678"]);
 });
 
 test("crypto wallet addresses and keys: each format's checksum, and Ethereum's shape", () => {
@@ -206,6 +230,42 @@ test("the circle's member and agent names are allowed; the member's own details 
   }
   assert.equal(maskAllowed("nothing", []), "nothing");
   assert.equal(maskAllowed("a (paren) name", ["(paren)"]), "a         name");
+});
+
+// The node's deny cases (node/mail/test/deny_cases.json), which node/web/deny.ml and the phone's
+// node/mail/webcrypto/deny.mjs also run: each detector both sides share trips on the cases the
+// node refuses by that detector's rule, and on none the node passes. A case the node refuses by
+// another rule says nothing about this one, since the node names only the first rule that trips.
+const shared: Record<string, Detector> = {
+  "detector: Payment card numbers": paymentCard,
+  "detector: Bank account numbers": bankAccount,
+  "detector: Crypto wallets": cryptoWallet,
+  "detector: Recovery phrases": recoveryPhrase,
+  "detector: Key and token shapes": apiKey,
+  "detector: Private keys": privateKey,
+  "detector: Connection strings": connectionString,
+  "detector: High-entropy strings": highEntropy,
+};
+
+// Cases the node passes and a detector here refuses: stricter than the node, never looser. The
+// node reads bytes, so the second byte of a UTF-8 "ê" (0xAA, a Latin-1 letter to ocaml-re) is a
+// word character before AKIA; here only ASCII letters are.
+const stricterThanTheNode = new Set(["aws glued to a Latin-1 letter has no word boundary"]);
+
+test("the node's deny cases: every shared detector refuses what the node refuses by its rule", () => {
+  const corpus = join(import.meta.dirname, "..", "..", "node", "mail", "test", "deny_cases.json");
+  const { cases } = JSON.parse(readFileSync(corpus, "utf8")) as { cases: { name: string; text: string; entries: unknown[]; rule: string | null }[] };
+  const detectorCases = cases.filter((c) => c.entries.length === 0);
+  assert.ok(detectorCases.length > 40);
+  for (const rule of Object.keys(shared)) assert.ok(detectorCases.some((c) => c.rule === rule), `the corpus holds a case of ${rule}`);
+  for (const c of detectorCases) {
+    for (const [rule, d] of Object.entries(shared)) {
+      if (c.rule === rule) {
+        assert.notEqual(d.test(c.text), undefined, `${c.name}: ${d.name} trips`);
+        assert.ok(findDetected(c.text).some((f) => f.type === d.type), `${c.name}: the code step removes the ${d.type}`);
+      } else if (c.rule === null && !stricterThanTheNode.has(c.name)) assert.equal(d.test(c.text), undefined, `${c.name}: ${d.name} passes it`);
+    }
+  }
 });
 
 test("the screen command: a JSON verdict, exit 0 or 3, and the allow list", async () => {

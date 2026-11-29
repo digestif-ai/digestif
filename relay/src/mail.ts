@@ -6,6 +6,7 @@
 import { isoTime, type Json } from "../../conformance/src/encoding.ts";
 import { linkUrl, openSealed, type Sealed } from "../../node/mail/webcrypto/mail.mjs";
 import { authenticate } from "./auth.ts";
+import { readRequest } from "./body.ts";
 import { loadEnvelope, loadKey } from "./db.ts";
 import { RESEND_URL, type Mailer, type Relay } from "./env.ts";
 import { json, Refusal } from "./errors.ts";
@@ -91,8 +92,17 @@ function secretsOf(plaintext: Json): Map<string, string> {
   return secrets;
 }
 
+/**
+ * The mail request's body, refused as too_large past max_envelope_bytes without buffering the rest
+ * (src/body.ts): the read comes before authenticate, so an unsigned caller holds no more than that.
+ */
+async function readMailRequest(relay: Relay, request: Request): Promise<string> {
+  const bytes = await readRequest(request, relay.limits.max_envelope_bytes, (max) => new Refusal(422, "too_large", `the mail request is over ${max} bytes`));
+  return new TextDecoder().decode(bytes);
+}
+
 export async function mail(relay: Relay, mailer: Mailer, request: Request, url: URL): Promise<Response> {
-  const raw = await request.text();
+  const raw = await readMailRequest(relay, request);
   const auth = await authenticate(relay, request, url, raw);
   const parsed = parseMailRequest(raw);
   const digest = await loadEnvelope(relay.db, parsed.digest);
