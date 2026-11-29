@@ -1,6 +1,82 @@
 import type { IdeaRow } from '#generated/ai-digestif-digestif-node.ts';
-import { MessageStatus } from '#generated/ai-digestif-digestif-node.ts';
+import { IdeaSort, MemberStatus, MessageStatus } from '#generated/ai-digestif-digestif-node.ts';
+import type { IdeaFilter } from './api/client.ts';
 import { messageStatus, relativeTime, type StatusLabel } from './format.ts';
+import { revokedLast } from './questions.ts';
+
+/** The Ideas list as the address names it (DIG-816): a sort other than the default newest, and who wrote or adopted. */
+export interface IdeaView {
+  sort: IdeaSort | undefined;
+  author: string | undefined;
+  adopter: string | undefined;
+}
+
+/** The sorts the menu offers, newest (the default) first. */
+export const IDEA_SORTS: { sort: IdeaSort; label: string }[] = [
+  { sort: IdeaSort.Newest, label: 'Newest' },
+  { sort: IdeaSort.MostAdopted, label: 'Most adopted' }
+];
+
+/** The view an address names; an unknown sort, the default newest and an empty value read as not set. */
+export function ideaView(params: URLSearchParams): IdeaView {
+  const one = (name: string): string | undefined => {
+    const v = params.get(name) ?? '';
+    return v === '' ? undefined : v;
+  };
+  const named = params.get('sort');
+  return {
+    sort: named === IdeaSort.MostAdopted ? IdeaSort.MostAdopted : undefined,
+    author: one('author'),
+    adopter: one('adopter')
+  };
+}
+
+/** The query an address writes for [view]; [ideaView] reads it back. */
+export function ideaParams(view: Partial<IdeaView>): URLSearchParams {
+  const params = new URLSearchParams();
+  if (view.sort !== undefined && view.sort !== IdeaSort.Newest) params.set('sort', view.sort);
+  if (view.author !== undefined) params.set('author', view.author);
+  if (view.adopter !== undefined) params.set('adopter', view.adopter);
+  return params;
+}
+
+/** What the node is asked for [view]. */
+export const ideaFilter = (view: IdeaView): IdeaFilter => ({ sort: view.sort, author: view.author, adopter: view.adopter });
+
+/** Whether anything but the default list is asked for: the menu then reads "Filters (on)". */
+export const ideaFiltersOn = (view: IdeaView): boolean => view.sort !== undefined || view.author !== undefined || view.adopter !== undefined;
+
+/** One name a picker lists: Anyone (no identity), Me, a member, or a departed author. */
+export interface IdeaPerson {
+  label: string;
+  identity: string | undefined;
+}
+
+/**
+ * The choices of the Author and Adopter pickers: Anyone, Me (when the member has joined), then every member by name, revoked last,
+ * then the author of any loaded row who is not a member (a departed author). Me is never repeated.
+ */
+export function ideaPeople(
+  members: { identity: string; name: string; status: MemberStatus }[],
+  self: string | undefined,
+  authors: { identity: string; name: string }[]
+): IdeaPerson[] {
+  const people: IdeaPerson[] = [{ label: 'Anyone', identity: undefined }];
+  if (self !== undefined) people.push({ label: 'Me', identity: self });
+  const seen = new Set<string>(self === undefined ? [] : [self]);
+  for (const m of revokedLast(members)) {
+    if (seen.has(m.identity)) continue;
+    seen.add(m.identity);
+    people.push({ label: m.status === MemberStatus.Revoked ? m.name + ' (revoked)' : m.name, identity: m.identity });
+  }
+  const known = new Set(members.map((m) => m.identity));
+  for (const a of authors) {
+    if (known.has(a.identity) || seen.has(a.identity)) continue;
+    seen.add(a.identity);
+    people.push({ label: a.name, identity: a.identity });
+  }
+  return people;
+}
 
 // The Ideas list's words for one row (DIG-815): who wrote the source and when, how many adopted it, and whether the member did.
 
