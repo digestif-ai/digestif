@@ -334,8 +334,16 @@ describe('a notice that needs the member (DIG-355)', () => {
   });
   describe('Try again on a Could not file notice (DIG-826)', () => {
     const at = '2026-11-10T10:00:00.000Z';
-    const unfiled = (over: Partial<Item> = {}): Item =>
-      notice({ voice: Voice.Agent, subject: ItemSubject.Work, about: 'sha256:9', title: 'Could not file Ben’s idea: tidy', path: undefined, ...over });
+    const unfiled = (over: Partial<Item> = {}): Item => {
+      const { path: _path, ...rest } = notice({
+        voice: Voice.Agent,
+        subject: ItemSubject.Work,
+        about: 'sha256:9',
+        title: 'Could not file Ben’s idea: tidy',
+        ...over
+      });
+      return rest;
+    };
     const reply = (text: string, status = ItemRetryStatus.Answered) => ({ text, created_at: at, status });
     it('shows Try again before any press', () => {
       expect(noticeActions(unfiled(), here).retry).toEqual({ label: 'Try again', waiting: false });
