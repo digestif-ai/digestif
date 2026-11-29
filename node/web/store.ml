@@ -3779,13 +3779,45 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      cursor row's created_at and id. Parameters, after [now]: the member twice, the cursor's two when
      [paged], the limit. The order is the ui_items_created index's, read backwards, so no sort step
      is needed (tested by EXPLAIN QUERY PLAN in test_web.ml). *)
-  let questions_query ~paged =
+  let questions_sql ~paged ~conditions =
     shown ^ "SELECT " ^ columns
     ^ ", status FROM r WHERE kind = 'question' AND sent_at IS NOT NULL AND \
        local = 0 AND voice IS NOT 'node' AND (author = ? OR to_circle = 1 OR \
        EXISTS (SELECT 1 FROM json_each(to_members) m WHERE m.value = ?))"
+    ^ String.concat "" (List.map (fun c -> " AND " ^ c) conditions)
     ^ (if paged then " AND (created_at, id) < (?, ?)" else "")
     ^ " ORDER BY created_at DESC, id DESC LIMIT ?"
+
+  let questions_query ~paged = questions_sql ~paged ~conditions:[]
+
+  (* DIG-796: the filters of [questions] as SQL conditions with their parameters, in the order they
+     are written after the reader conditions. Different filters combine with AND, the values of one
+     with OR. [askers] match the item's author (an agent writes under its member's identity),
+     [voices] read a NULL voice as the agent's, as [page] does (DIG-128), [answerers] match an
+     answer with counts = 1 by that identity (the rule of answer_count: late answers and ones not in
+     the Z form match), and [since] and [until] are protocol Z texts compared with created_at,
+     half-open: created_at >= since and created_at < until. *)
+  let question_filters ?askers ?voices ?answerers ?since ?until () =
+    let in_list column l =
+      column ^ " IN (" ^ String.concat ", " (List.map (fun _ -> "?") l) ^ ")"
+    in
+    List.filter_map Fun.id
+      [
+        Option.map
+          (fun l -> (in_list "author" l, List.map Log.s l))
+          askers;
+        Option.map
+          (fun l -> (in_list "COALESCE(voice, 'agent')" l, List.map Log.s l))
+          voices;
+        Option.map
+          (fun l ->
+            ( "EXISTS (SELECT 1 FROM ui_item_answers a WHERE a.item = r.hash \
+               AND a.counts = 1 AND " ^ in_list "a.author" l ^ ")",
+              List.map Log.s l ))
+          answerers;
+        Option.map (fun t -> ("created_at >= ?", [ Log.s t ])) since;
+        Option.map (fun t -> ("created_at < ?", [ Log.s t ])) until;
+      ]
 
   (* DIG-795: one page of every question the member [me] can read, newest first by its own
      created_at and then id, starting after the cursor row [after] (its created_at and id) when it
@@ -3794,15 +3826,18 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      member's own ones the Inbox hides are in. [closed] is the [shut] of [shown], so the clock
      closes it too. Retracted items are out, as everywhere. It reads only; the answers are
      Api.Inbox.answers. *)
-  let questions (log : Log.t) ~now ~me ?after ~limit () =
+  let questions (log : Log.t) ~now ~me ?askers ?voices ?answerers ?since ?until
+      ?after ~limit () =
     let cursor =
       match after with
       | None -> []
       | Some (created_at, id) -> [ Log.s created_at; Log.s id ]
     in
+    let filters = question_filters ?askers ?voices ?answerers ?since ?until () in
     Log.rows log
-      (questions_query ~paged:(after <> None))
+      (questions_sql ~paged:(after <> None) ~conditions:(List.map fst filters))
       ((Sqlite3.Data.FLOAT now :: [ Log.s me; Log.s me ])
+      @ List.concat_map snd filters
       @ cursor
       @ [ Log.i limit ])
     |> List.filter_map row_of
