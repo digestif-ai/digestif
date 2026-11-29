@@ -23,7 +23,7 @@
   const self = $derived(data.self);
   const unblocked = $derived(closedOn(item));
   const from = $derived(itemFromParts(item, self));
-  const status = $derived(questionStatus({ closed: item.closed, unblocked_by: unblocked?.author }));
+  const status = $derived(questionStatus({ closed: item.closed, ...(unblocked ? { unblocked_by: unblocked.author } : {}) }));
 
   const client = createClient();
 

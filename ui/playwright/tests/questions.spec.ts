@@ -5,6 +5,8 @@ import { expect, test } from '../fixtures.ts';
 test.beforeEach(async ({ request }) => {
   test.skip(process.env['DIGESTIF_NODE'] !== undefined, 'the mock node plays the questions these tests read');
   await request.post('/api/v0/_reset', { headers: { 'Digestif-Local': '1' } });
+  // A reset node is in first run, which hides the sections; choosing sources ends it (ui.spec.ts, after first run).
+  await request.put('/api/v0/sources', { data: { selected: [] }, headers: { 'Digestif-Local': '1' } });
 });
 
 const asker = { identity: 'ed25519:ben', name: 'Ben Ortiz', agent_name: 'Juno' };
@@ -55,7 +57,7 @@ test('questions list error: a node error on More shows the banner and keeps the 
   // The first page reads through the load, which fails the page; the error banner is for More's read.
   await page.route('**/api/v0/questions?*', (route) =>
     route.request().url().includes('cursor=')
-      ? route.fulfill({ status: 500, json: { errors: [{ code: 'internal', message: 'The node failed.' }] } })
+      ? route.fulfill({ status: 500, json: [{ code: 'internal', message: 'The node failed.' }] })
       : route.fulfill({ json: Array.from({ length: 26 }, (_, i) => row(i)) })
   );
   await page.goto('/questions');
@@ -240,7 +242,7 @@ test('question detail marks read: opening a new question reads it', async ({ pag
 
 test('question detail not found: an unknown id reaches the error page', async ({ page }) => {
   await page.goto('/questions/itm-nope');
-  await expect(page.getByText('Not found')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
 
 test('question detail no answers: reads No answers yet', async ({ page }) => {
