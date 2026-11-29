@@ -13,69 +13,22 @@ type transport =
   body:string option ->
   (Relay_client.response, string) result
 
-(* A value in curl's config syntax: double-quoted, with backslash escapes. *)
-let config_quote s =
-  let b = Buffer.create (String.length s + 2) in
-  Buffer.add_char b '"';
-  String.iter
-    (function
-      | '"' -> Buffer.add_string b "\\\""
-      | '\\' -> Buffer.add_string b "\\\\"
-      | '\n' -> Buffer.add_string b "\\n"
-      | '\r' -> Buffer.add_string b "\\r"
-      | '\t' -> Buffer.add_string b "\\t"
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.add_char b '"';
-  Buffer.contents b
+(* The headers every request carries: the token as its bearer. *)
+let auth ~token = [ ("Authorization", "Bearer " ^ token) ]
 
 (* The config curl reads on stdin: the url, the method, the token's header and a body. Exposed so a
    test can prove the token is in it and in no argv. *)
 let curl_config ~meth ~path ~token ~body =
-  String.concat ""
-    (List.map
-       (fun (k, v) -> k ^ " = " ^ config_quote v ^ "\n")
-       ([
-          ("url", api_base ^ path);
-          ("request", meth);
-          ("header", "Authorization: Bearer " ^ token);
-          ("header", "Content-Type: application/json");
-        ]
-       @ match body with Some b -> [ ("data-binary", b) ] | None -> []))
-
-let curl_argv =
-  [|
-    "curl";
-    "-sS";
-    "--proto";
-    "=https";
-    "--proto-redir";
-    "=https";
-    "--max-time";
-    "60";
-    "-w";
-    "\n%{http_code}";
-    "-K";
-    "-";
-  |]
+  Curl.config ~meth ~url:(api_base ^ path)
+    ~headers:(auth ~token @ [ ("Content-Type", "application/json") ])
+    (match body with Some b -> Curl.Body b | None -> Curl.No_body)
 
 let curl : transport =
  fun ~meth ~path ~token ~body ->
-  match Proc.run ~stdin:(curl_config ~meth ~path ~token ~body) curl_argv with
-  | Error e -> Error e
-  | Ok { code = 0; stdout; _ } -> (
-      match String.rindex_opt stdout '\n' with
-      | None -> Error "curl: no status"
-      | Some i -> (
-          match
-            int_of_string_opt
-              (String.sub stdout (i + 1) (String.length stdout - i - 1))
-          with
-          | Some status ->
-              Ok { Relay_client.status; body = String.sub stdout 0 i }
-          | None -> Error "curl: no status"))
-  | Ok { code; stderr; _ } ->
-      Error (Printf.sprintf "curl exited %d: %s" code (String.trim stderr))
+  Curl.request ~meth
+    ~headers:(auth ~token @ [ ("Content-Type", "application/json") ])
+    ~payload:(match body with Some b -> Curl.Body b | None -> Curl.No_body)
+    (api_base ^ path)
 
 type error =
   | Unauthorized of int * string
@@ -305,7 +258,7 @@ let request (t : transport) ~token ~meth ~path ?body () =
   | Ok r -> envelope r
 
 (* A multipart/form-data part: the file at [file] sent as field [name] with [content_type]. *)
-type part = { name : string; file : string; content_type : string }
+type part = Curl.part = { name : string; file : string; content_type : string }
 
 (* A multipart request ([meth] POST or PUT), the token and every part in curl's config on stdin, as
    for [transport]. *)
@@ -316,44 +269,11 @@ type form_transport =
   parts:part list ->
   (Relay_client.response, string) result
 
-let form_config ~meth ~path ~token ~parts =
-  String.concat ""
-    (List.map
-       (fun (k, v) -> k ^ " = " ^ config_quote v ^ "\n")
-       ([
-          ("url", api_base ^ path);
-          ("request", meth);
-          ("header", "Authorization: Bearer " ^ token);
-        ]
-       @ List.map
-           (fun p ->
-             ("form", p.name ^ "=@" ^ p.file ^ ";type=" ^ p.content_type))
-           parts))
-
+(* An upload carries the whole Worker or a bucket of assets: five minutes, not one. *)
 let form_curl : form_transport =
  fun ~meth ~path ~token ~parts ->
-  (* An upload carries the whole Worker or a bucket of assets: five minutes, not one. *)
-  let argv =
-    Array.mapi
-      (fun i a ->
-        if i > 0 && curl_argv.(i - 1) = "--max-time" then "300" else a)
-      curl_argv
-  in
-  match Proc.run ~stdin:(form_config ~meth ~path ~token ~parts) argv with
-  | Error e -> Error e
-  | Ok { code = 0; stdout; _ } -> (
-      match String.rindex_opt stdout '\n' with
-      | None -> Error "curl: no status"
-      | Some i -> (
-          match
-            int_of_string_opt
-              (String.sub stdout (i + 1) (String.length stdout - i - 1))
-          with
-          | Some status ->
-              Ok { Relay_client.status; body = String.sub stdout 0 i }
-          | None -> Error "curl: no status"))
-  | Ok { code; stderr; _ } ->
-      Error (Printf.sprintf "curl exited %d: %s" code (String.trim stderr))
+  Curl.request ~max_time:300 ~meth ~headers:(auth ~token)
+    ~payload:(Curl.Form parts) (api_base ^ path)
 
 let form ?(meth = "POST") (t : form_transport) ~token ~path parts =
   match t ~meth ~path ~token ~parts with
