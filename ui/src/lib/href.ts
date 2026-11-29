@@ -24,6 +24,9 @@ export const href = {
   /** Every item of one Inbox thread, oldest first (ISS-85464). */
   itemThread: (key: string): string => '/inbox/threads/' + seg(key),
   newItem: (): string => '/inbox/new',
+  /** The questions list (DIG-800); [filter] is the place the filters of the next story go. */
+  questions: (_filter: Record<string, never> = {}): string => '/questions',
+  question: (id: string): string => '/questions/' + seg(id),
   members: (): string => '/members',
   /** The invite email an admin writes; every admin signs it before it is sent (DES-85466). */
   invite: (): string => '/members/invite',
