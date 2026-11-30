@@ -60,6 +60,7 @@ import type {
   SuggestionSummary,
   Voice
 } from '#generated/ai-digestif-digestif-node.ts';
+import type { IdeaDetail } from '#lib/ideas.ts';
 import { withPage, type PageQuery } from '#lib/paging.ts';
 
 /** Every call answers data or errors, never throws on an HTTP status. */
@@ -159,6 +160,8 @@ export interface Client {
   questions(filter?: QuestionFilter, page?: PageQuery): Promise<ApiResponse<QuestionSummary[]>>;
   /** Ideas members have adopted, 25 a page after [page].cursor (DIG-815); [filter] narrows by author and adopter and picks the sort. */
   ideas(filter?: IdeaFilter, page?: { limit?: number | undefined; cursor?: string | undefined }): Promise<ApiResponse<IdeaRow[]>>;
+  /** One idea by its key, with its source, who adopted it and how, the viewer's own agent record and the related ideas (DIG-812). A 404 is the one answer for an idea the member cannot see. */
+  idea(key: string): Promise<ApiResponse<IdeaDetail>>;
   /** One Inbox thread by its key (lib/threads.ts, itemThreadKey): every item the member has under it, oldest first (DIG-225). */
   itemThread(key: string): Promise<ApiResponse<ItemSummary[]>>;
   /** New item: saved as a Draft, or sent at once with `send`. */
@@ -302,6 +305,7 @@ export function createClient(fetchFn: Fetch = fetch): Client {
       const q = params.toString();
       return get(withPage(path('ideas') + (q === '' ? '' : '?' + q), { limit: page?.limit ?? IDEAS_PAGE, cursor: page?.cursor }));
     },
+    idea: (key) => get(path('ideas', key)),
     questions: (filter, page) => {
       const params = new URLSearchParams();
       for (const v of filter?.asker ?? []) params.append('asker', v);

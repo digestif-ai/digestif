@@ -179,6 +179,132 @@ test('ideas filters empty and clear: no match shows the text and Clear filters r
   await expect(page.getByTestId('idea-row')).toHaveCount(25);
 });
 
+// The idea page (DIG-817), one column. The node's answer is played by GET /ideas/:key as the mock node's ideaDetail builds it
+// (ui/mock/ideas.ts) and as the node's Idea_list.get writes it (node/web/api.ml): the generated client does not carry the shape yet.
+const IDEA_KEY = 'IDEADETAIL0000001';
+
+/** An idea as GET /ideas/:key answers it for a third reader: one adopter who filed it on their tracker, a related idea. */
+function detail(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    key: IDEA_KEY,
+    title: 'Pin the toolchain in CI',
+    author,
+    about: 'sha256:' + 'a'.repeat(64),
+    appeared_at: '2026-11-06T09:00:00.000Z',
+    you_adopted: false,
+    source_retracted: false,
+    quote: 'Pin the toolchain in CI',
+    source: { before: 'We agreed on it: ', quote: 'Pin the toolchain in CI', after: '. Nobody objected.' },
+    adoptions: [
+      {
+        member: { identity: 'ed25519:cy', name: 'Cy Lund', agent_name: 'Rex' },
+        how: 'as_work',
+        at: '2026-11-06T10:00:00.000Z',
+        credit_item_id: 'itm-credit-1'
+      }
+    ],
+    related: ['IDEARELATED00000001'],
+    ...over
+  };
+}
+
+/** Answers the idea [body] under its key, and the related idea's title for the page's second read. */
+async function playIdea(page: Page, body: Record<string, unknown>): Promise<void> {
+  await page.route('**/api/v0/ideas/*', (route) => {
+    const key = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    return key === body['key']
+      ? route.fulfill({ json: body })
+      : route.fulfill({ json: detail({ key, title: 'A related idea', related: [] }) });
+  });
+}
+
+test('idea page as author', async ({ page }) => {
+  await playIdea(
+    page,
+    detail({
+      adoptions: [
+        {
+          member: { identity: 'ed25519:cy', name: 'Cy Lund', agent_name: 'Rex' },
+          how: 'as_work',
+          link: 'https://tracker.example.test/issues/7',
+          at: '2026-11-06T10:00:00.000Z',
+          credit_item_id: 'itm-credit-1'
+        }
+      ]
+    })
+  );
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByRole('heading', { name: 'Pin the toolchain in CI' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the note' })).toBeVisible();
+  await expect(page.getByTestId('idea-quote')).toHaveText('Pin the toolchain in CI');
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
+  await expect(page.getByTestId('idea-how')).toHaveText('Filed on their tracker');
+  await expect(page.getByTestId('idea-link')).toHaveAttribute('href', 'https://tracker.example.test/issues/7');
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'A related idea' })).toHaveAttribute('href', '/ideas/IDEARELATED00000001');
+});
+
+test('idea page as adopter', async ({ page }) => {
+  const mine = { how: 'as_how_agent_works', at: '2026-11-06T10:30:00.000Z', credit_item_id: 'itm-credit-2' };
+  await playIdea(page, detail({ you_adopted: true, your_agent: mine }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
+  await expect(page.getByTestId('idea-quote')).toBeVisible();
+  await expect(page.getByTestId('idea-link')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toBeVisible();
+  await expect(page.getByTestId('idea-your-how')).toHaveText('Took it into how their agent works');
+  await expect(page.getByRole('link', { name: 'A related idea' })).toBeVisible();
+});
+
+test('idea page as third reader', async ({ page }) => {
+  await playIdea(page, detail());
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByRole('heading', { name: 'Pin the toolchain in CI' })).toBeVisible();
+  await expect(page.getByTestId('idea-quote')).toBeVisible();
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
+  await expect(page.getByTestId('idea-link')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'A related idea' })).toBeVisible();
+});
+
+test('idea page note not held', async ({ page }) => {
+  await playIdea(page, detail({ source: undefined }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByRole('heading', { name: 'Pin the toolchain in CI' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the note' })).toHaveCount(0);
+});
+
+test('idea page open credit', async ({ page }) => {
+  await playIdea(page, detail());
+  await page.goto('/ideas/' + IDEA_KEY);
+  const credit = page.getByRole('link', { name: 'Open the credit' });
+  await expect(credit).toHaveAttribute('href', '/inbox/itm-credit-1');
+  await credit.click();
+  await expect(page).toHaveURL(/\/inbox\/itm-credit-1$/);
+});
+
+test('idea page retracted source', async ({ page }) => {
+  await playIdea(page, detail({ title: '', quote: undefined, source: undefined, source_retracted: true }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.locator('[data-tone="neutral"]')).toHaveText('Retracted');
+  await expect(page.getByTestId('idea-retracted')).toBeVisible();
+  await expect(page.getByTestId('idea-quote')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Open the note' })).toHaveCount(0);
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
+});
+
+test('idea page not found', async ({ page }) => {
+  await page.goto('/ideas/NOSUCHIDEAKEY');
+  await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+});
+
+test('idea page no adoption', async ({ page }) => {
+  await playIdea(page, detail({ adoptions: [], related: [] }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (0)');
+  await expect(page.getByText('No one has adopted this idea yet.')).toBeVisible();
+});
+
 test('ideas list empty: no ideas shows the empty text', async ({ page }) => {
   await page.route('**/api/v0/ideas?*', (route) => route.fulfill({ json: [] }));
   await page.goto('/ideas');

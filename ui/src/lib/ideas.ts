@@ -1,4 +1,4 @@
-import type { IdeaRow } from '#generated/ai-digestif-digestif-node.ts';
+import type { IdeaRow, MemberRef } from '#generated/ai-digestif-digestif-node.ts';
 import { IdeaSort, MemberStatus, MessageStatus } from '#generated/ai-digestif-digestif-node.ts';
 import type { IdeaFilter } from './api/client.ts';
 import { messageStatus, relativeTime, type StatusLabel } from './format.ts';
@@ -90,6 +90,56 @@ export const ideaCount = (n: number): string => String(n) + ' adopted';
 
 /** "You adopted" on a row the member adopted; nothing otherwise. */
 export const ideaYouAdopted = (row: Pick<IdeaRow, 'you_adopted'>): string | undefined => (row.you_adopted ? 'You adopted' : undefined);
+
+// One idea as GET /ideas/:key answers it (DIG-812; node/web/api.ml Idea_list.get). The generated client does not carry it yet.
+
+/** The paragraph of the source that holds the idea's quote: the text before it, the quote, the text after it (node/web/source.ml). */
+export interface IdeaSource {
+  before: string;
+  quote: string;
+  after: string;
+}
+
+/** What one adoption record says: how, when, and the credit the viewer can open. The link is the idea's author's alone. */
+export interface IdeaRecord {
+  how: string;
+  link?: string;
+  at: string;
+  credit_item_id?: string;
+}
+
+/** One member's adoption of the idea. */
+export interface IdeaAdoption extends IdeaRecord {
+  member: MemberRef;
+}
+
+/** The idea with its source, who adopted it, the viewer's own agent record and the other ideas of the same source (their keys). */
+export interface IdeaDetail extends Omit<IdeaRow, 'adoptions' | 'cursor'> {
+  quote?: string;
+  source?: IdeaSource;
+  adoptions: IdeaAdoption[];
+  your_agent?: IdeaRecord;
+  related: string[];
+}
+
+/** The "how" words of an adoption: as work it was filed on the adopter's tracker, as how the agent works it was taken into the agent. */
+export function ideaHow(how: string): string {
+  if (how === 'as_work') return 'Filed on their tracker';
+  if (how === 'as_how_agent_works') return 'Took it into how their agent works';
+  return how;
+}
+
+/** The "Adopted by (n)" heading. */
+export const ideaAdoptedBy = (n: number): string => 'Adopted by (' + String(n) + ')';
+
+/** What the page says when no adoption counted. */
+export const IDEA_NO_ADOPTION = 'No one has adopted this idea yet.';
+
+/**
+ * Whether the note can be opened: the node sent the source paragraph and the source was not retracted. The node sends no held flag
+ * (a 200 means the note is held), so this also hides the link on a held note whose quote was not found in its text.
+ */
+export const ideaNoteHeld = (d: Pick<IdeaDetail, 'source' | 'source_retracted'>): boolean => !d.source_retracted && d.source !== undefined;
 
 /** The badge of a row whose source was retracted, in the words a retracted message has; nothing otherwise. */
 export const ideaRetracted = (row: Pick<IdeaRow, 'source_retracted'>): StatusLabel | undefined =>

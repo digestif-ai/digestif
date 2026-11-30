@@ -50,7 +50,7 @@ import { MockApprovals } from './approvals.ts';
 import { MockItems } from './items.ts';
 import { feedThreads } from '#lib/threads.ts';
 import { MockRepositories } from './repositories.ts';
-import { listIdeas, seedIdeas, type MockIdea } from './ideas.ts';
+import { ideaDetail, listIdeas, seedIdeas, type MockIdea } from './ideas.ts';
 
 export interface MockResponse {
   status: number;
@@ -409,6 +409,18 @@ export class MockNode {
         'ideas',
         (_p, _b, q) =>
           listIdeas(this.ideas, q, new Set([...s.members.map((m) => m.identity), ...this.ideas.map((x) => x.author.identity)]), s.self)
+      ],
+      [
+        'GET',
+        'ideas/:',
+        ([key]) =>
+          ideaDetail(this.ideas, key ?? '', s.self, (identity) => {
+            const m = memberOf(identity);
+            // The node always names the adopter (api.ml member_ref): a member, a departed author, or the bare identity.
+            return m === undefined
+              ? (this.ideas.find((x) => x.author.identity === identity)?.author ?? { identity, name: identity, agent_name: '' })
+              : { identity: m.identity, name: m.name, agent_name: m.agent_name };
+          })
       ],
       [
         'GET',

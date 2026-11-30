@@ -1,6 +1,7 @@
 // The mock node's ideas (DIG-904): the fixtures and GET /ideas, as the node's Idea_list answers it
 // (node/web/api.ml Idea_list, node/web/ideas.ml). Made-up members only.
 import { IdeaSort, type IdeaRow, type Member, type MemberRef, type NodeError } from '#generated/ai-digestif-digestif-node.ts';
+import type { IdeaDetail, IdeaRecord } from '#lib/ideas.ts';
 import type { MockResponse } from './node.ts';
 
 /** An idea as the mock keeps it: the row's fields, and who adopted it (the row shows only how many and whether the viewer did). */
@@ -12,6 +13,8 @@ export interface MockIdea {
   appeared_at: string;
   adopters: string[];
   source_retracted: boolean;
+  /** Whether this node holds the source's text: when not, the detail has no paragraph and the note cannot be opened. */
+  source_held: boolean;
 }
 
 const err = (code: string, message: string): MockResponse => ({
@@ -51,9 +54,13 @@ export function seedIdeas(now: Date, members: Member[], self: string): MockIdea[
       about: 'sha256:' + (0x900 + i).toString(16).padStart(64, '0'),
       appeared_at: new Date(now.getTime() - (i + 1) * HOUR).toISOString(),
       adopters,
-      source_retracted: false
+      source_retracted: false,
+      source_held: true
     });
   }
+  // The second and third come from one note, both adopted, so each lists the other as related; the fourth's note is one this node does not hold.
+  ideas[2]!.about = ideas[1]!.about;
+  ideas[3]!.source_held = false;
   // One the viewer adopted, from someone else, and one from a member who is gone, its source retracted.
   const other = ideas.find((x) => x.author.identity !== self && !x.adopters.includes(self) && x.adopters.length > 0);
   if (other !== undefined) other.adopters.push(self);
@@ -62,6 +69,48 @@ export function seedIdeas(now: Date, members: Member[], self: string): MockIdea[
   last.source_retracted = true;
   last.adopters = [live[1]!.identity];
   return ideas;
+}
+
+const HALF_HOUR = 1_800_000;
+
+/**
+ * GET /ideas/:key, as the node answers it (node/web/api.ml Idea_list.get, DIG-812): the row's fields, the quote and its paragraph, who
+ * adopted it how and when, the viewer's own record when they adopted it, and the keys of the other ideas of the same source. The
+ * link is the idea's author's alone. A retracted source has no title, quote or paragraph; one that is not held has no paragraph.
+ * An unknown key is the one 404. [memberRef] names an adopter.
+ */
+export function ideaDetail(ideas: MockIdea[], key: string, me: string, memberRef: (identity: string) => MemberRef): MockResponse {
+  const x = ideas.find((i) => i.key === key);
+  // A key with no counted adoption is unknown to the node (node/web/ideas.ml detail), so it is the same 404.
+  if (x === undefined || x.adopters.length === 0) return { status: 404, body: [{ code: 'not_found', message: 'Not found.' } satisfies NodeError] };
+  const record = (n: number): IdeaRecord => {
+    const how = n % 2 === 0 ? 'as_work' : 'as_how_agent_works';
+    return {
+      how,
+      ...(how === 'as_work' && x.author.identity === me ? { link: 'https://tracker.example.test/issues/' + (100 + n) } : {}),
+      at: new Date(Date.parse(x.appeared_at) + (n + 1) * HALF_HOUR).toISOString(),
+      credit_item_id: 'itm-credit-' + x.key + '-' + n
+    };
+  };
+  const mine = x.adopters.indexOf(me);
+  const shown = !x.source_retracted;
+  const detail: IdeaDetail = {
+    key: x.key,
+    title: shown ? x.title : '',
+    author: x.author,
+    about: x.about,
+    appeared_at: x.appeared_at,
+    you_adopted: mine >= 0,
+    source_retracted: x.source_retracted,
+    ...(shown ? { quote: x.title } : {}),
+    ...(shown && x.source_held
+      ? { source: { before: 'In the retro we agreed on it: ', quote: x.title, after: '. Nobody objected.' } }
+      : {}),
+    adoptions: x.adopters.map((id, n) => ({ member: memberRef(id), ...record(n) })),
+    ...(mine >= 0 ? { your_agent: record(mine) } : {}),
+    related: ideas.filter((i) => i.about === x.about && i.key !== x.key && i.adopters.length > 0).map((i) => i.key)
+  };
+  return { status: 200, body: detail };
 }
 
 type Position = [string, string] | [number, string, string];
