@@ -15,7 +15,7 @@ test("a phone pairs, reads its node's join choice and picks on it", async ({ pag
   await page.goto('/app');
   await expect(page.getByRole('heading', { name: 'Pair this phone' })).toBeVisible();
   const code = (await page.getByTestId('pairing-code').textContent()) ?? '';
-  expect(code).toMatch(/^p1\.[A-Za-z0-9_-]{86}\.[A-Za-z0-9_-]{4}$/);
+  expect(code).toMatch(/^p2\.[A-Za-z0-9_-]{1707}\.[A-Za-z0-9_-]{4}$/);
 
   expect((await request.post('/v0/_pair', { data: { code } })).status()).toBe(201);
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible(PHONE_READ);
