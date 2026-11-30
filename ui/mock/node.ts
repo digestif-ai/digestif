@@ -416,8 +416,9 @@ export class MockNode {
         ([key]) =>
           ideaDetail(this.ideas, key ?? '', s.self, (identity) => {
             const m = memberOf(identity);
+            // The node always names the adopter (api.ml member_ref): a member, a departed author, or the bare identity.
             return m === undefined
-              ? this.ideas.find((x) => x.author.identity === identity)?.author
+              ? (this.ideas.find((x) => x.author.identity === identity)?.author ?? { identity, name: identity, agent_name: '' })
               : { identity: m.identity, name: m.name, agent_name: m.agent_name };
           })
       ],

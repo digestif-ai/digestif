@@ -479,7 +479,9 @@ describe('mock node', () => {
       expect(c.your_agent).toBeUndefined();
 
       // Related: the other ideas of the same note, each naming the other; none for an idea alone on its note.
-      const [first, second] = [node.ideas[0]!, node.ideas[1]!];
+      const [first, second] = [node.ideas[1]!, node.ideas[2]!];
+      expect(first.adopters.length).toBeGreaterThan(0);
+      expect(second.adopters.length).toBeGreaterThan(0);
       expect(detail(node, first.key).related).toEqual([second.key]);
       expect(detail(node, second.key).related).toEqual([first.key]);
       expect(a.related).toEqual([]);
@@ -493,13 +495,14 @@ describe('mock node', () => {
       const u = detail(node, unheld.key);
       expect([u.source, u.title, u.quote]).toEqual([undefined, unheld.title, unheld.title]);
 
-      // No counted adoption: an idea with no adopters answers an empty list.
-      expect(detail(node, node.ideas.find((x) => x.adopters.length === 0)!.key).adoptions).toEqual([]);
-
-      // An unknown key is the same 404 as the node's.
+      // An unknown key, and a key with no counted adoption, are the same 404 as the node's, and an uncounted idea is never related.
       const missing = node.handle('GET', '/api/v0/ideas/NOSUCHKEY');
       expect(missing.status).toBe(404);
       expect((missing.body as NodeError[])[0]?.code).toBe('not_found');
+      const none = node.ideas.find((x) => x.adopters.length === 0)!;
+      expect(node.handle('GET', '/api/v0/ideas/' + none.key)).toEqual(missing);
+      none.about = first.about;
+      expect(detail(node, first.key).related).toEqual([second.key]);
     });
   });
 

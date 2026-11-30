@@ -58,8 +58,8 @@ export function seedIdeas(now: Date, members: Member[], self: string): MockIdea[
       source_held: true
     });
   }
-  // The first two come from one note, so each lists the other as related; the fourth's note is one this node does not hold.
-  ideas[1]!.about = ideas[0]!.about;
+  // The second and third come from one note, both adopted, so each lists the other as related; the fourth's note is one this node does not hold.
+  ideas[2]!.about = ideas[1]!.about;
   ideas[3]!.source_held = false;
   // One the viewer adopted, from someone else, and one from a member who is gone, its source retracted.
   const other = ideas.find((x) => x.author.identity !== self && !x.adopters.includes(self) && x.adopters.length > 0);
@@ -79,9 +79,10 @@ const HALF_HOUR = 1_800_000;
  * link is the idea's author's alone. A retracted source has no title, quote or paragraph; one that is not held has no paragraph.
  * An unknown key is the one 404. [memberRef] names an adopter.
  */
-export function ideaDetail(ideas: MockIdea[], key: string, me: string, memberRef: (identity: string) => MemberRef | undefined): MockResponse {
+export function ideaDetail(ideas: MockIdea[], key: string, me: string, memberRef: (identity: string) => MemberRef): MockResponse {
   const x = ideas.find((i) => i.key === key);
-  if (x === undefined) return { status: 404, body: [{ code: 'not_found', message: 'Not found.' } satisfies NodeError] };
+  // A key with no counted adoption is unknown to the node (node/web/ideas.ml detail), so it is the same 404.
+  if (x === undefined || x.adopters.length === 0) return { status: 404, body: [{ code: 'not_found', message: 'Not found.' } satisfies NodeError] };
   const record = (n: number): IdeaRecord => {
     const how = n % 2 === 0 ? 'as_work' : 'as_how_agent_works';
     return {
@@ -105,17 +106,14 @@ export function ideaDetail(ideas: MockIdea[], key: string, me: string, memberRef
     ...(shown && x.source_held
       ? { source: { before: 'In the retro we agreed on it: ', quote: x.title, after: '. Nobody objected.' } }
       : {}),
-    adoptions: x.adopters.flatMap((id, n) => {
-      const member = memberRef(id);
-      return member === undefined ? [] : [{ member, ...record(n) }];
-    }),
+    adoptions: x.adopters.map((id, n) => ({ member: memberRef(id), ...record(n) })),
     ...(mine >= 0 ? { your_agent: record(mine) } : {}),
-    related: ideas.filter((i) => i.about === x.about && i.key !== x.key).map((i) => i.key)
+    related: ideas.filter((i) => i.about === x.about && i.key !== x.key && i.adopters.length > 0).map((i) => i.key)
   };
   return { status: 200, body: detail };
 }
 
-type Position =[string, string] | [number, string, string];
+type Position = [string, string] | [number, string, string];
 
 /** The opaque cursor: hex of the sort's tag and the last row's sort tuple, as the node builds it (node/web/ideas.ml cursor_of). */
 const cursorOf = (sort: IdeaSort, x: MockIdea): string =>

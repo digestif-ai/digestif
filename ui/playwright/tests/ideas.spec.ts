@@ -295,7 +295,7 @@ test('idea page retracted source', async ({ page }) => {
 
 test('idea page not found', async ({ page }) => {
   await page.goto('/ideas/NOSUCHIDEAKEY');
-  await expect(page.getByRole('heading', { name: 'Not found'})).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
 
 test('idea page no adoption', async ({ page }) => {

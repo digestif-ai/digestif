@@ -135,7 +135,10 @@ export const ideaAdoptedBy = (n: number): string => 'Adopted by (' + String(n) +
 /** What the page says when no adoption counted. */
 export const IDEA_NO_ADOPTION = 'No one has adopted this idea yet.';
 
-/** Whether the note is held: its text was found, which a retracted source and a note this node does not hold never give. */
+/**
+ * Whether the note can be opened: the node sent the source paragraph and the source was not retracted. The node sends no held flag
+ * (a 200 means the note is held), so this also hides the link on a held note whose quote was not found in its text.
+ */
 export const ideaNoteHeld = (d: Pick<IdeaDetail, 'source' | 'source_retracted'>): boolean => !d.source_retracted && d.source !== undefined;
 
 /** The badge of a row whose source was retracted, in the words a retracted message has; nothing otherwise. */
