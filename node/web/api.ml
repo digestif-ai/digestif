@@ -2835,8 +2835,9 @@ module Pause = struct
             | Some ask, Ok enc -> (
                 match
                   sign c ~kind:"decision"
-                    (Digestif_mail.Ask.pick_body ~keys:[ enc.public ] ~item:ask
-                       ~option:unpause)
+                    (Digestif_mail.Ask.pick_body
+                       ~keys:[ Digestif_mail.Seal.published_of_key enc ]
+                       ~item:ask ~option:unpause)
                 with
                 | Ok d -> Some (Asks.Decision d)
                 | Error e ->
@@ -3112,15 +3113,21 @@ module Inbox = struct
           List.find_opt (fun (x : I.close) -> x.c_hash = h) closes)
         close_counts I.decide_close
 
-  (* The raw X25519 keys a named body is sealed to: those of [readers], deduplicated; the first
-     identity with no published card when one has none. *)
+  (* The recipients a named body is sealed to: [readers], deduplicated, each by the keys its newest
+     card publishes, so a reader whose card names a hybrid key gets an X-Wing entry and any other an
+     X25519 one (Seal.seal_published); the first identity with no published card when one has
+     none. *)
   let keys_for c readers =
     List.fold_right
       (fun id acc ->
         let* acc = acc in
         match
           Option.bind (card c id) (fun (k : Bodies.card) ->
-              Content.raw_x25519 k.encryption_key)
+              Option.map
+                (fun x25519 ->
+                  Digestif_mail.Seal.published ~x25519
+                    ?hybrid:k.card_hybrid_key ())
+                (Content.raw_x25519 k.encryption_key))
         with
         | Some k -> Ok (k :: acc)
         | None -> Error id)
@@ -4683,7 +4690,10 @@ module Inbox = struct
           Ok id)
         else
           match
-            sign c ~kind:"item" (Item.item_body ~to_ ~keys:[ enc.public ] item)
+            sign c ~kind:"item"
+              (Item.item_body ~to_
+                 ~keys:[ Digestif_mail.Seal.published_of_key enc ]
+                 item)
           with
           | Error e -> Error e
           | Ok hash ->
@@ -4788,8 +4798,13 @@ module Inbox = struct
           match r.hash with
           | None -> None
           | Some _ -> (
+              (* A pick an answer link pre-signs is sealed to X25519 keys (Link.presign_pick). *)
               match keys_for c [ me; r.author ] with
-              | Ok k -> Some k
+              | Ok k ->
+                  Some
+                    (List.map
+                       (fun (p : Digestif_mail.Seal.published) -> p.x25519_public)
+                       k)
               | Error _ -> (
                   (* An own item, the node's included: the member's own key alone. *)
                   match encryption c with

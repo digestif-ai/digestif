@@ -5,6 +5,9 @@ open Digestif_web
 
 let ok = function Ok v -> v | Error e -> Alcotest.fail e
 
+(* Raw X25519 keys as recipients that publish no hybrid key (Seal.seal_published). *)
+let pubs = List.map (fun x25519 -> Digestif_mail.Seal.published ~x25519 ())
+
 let contains hay needle =
   let n = String.length needle and h = String.length hay in
   let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
@@ -8714,7 +8717,7 @@ let peer_item_body p ~to_ item =
   match to_ with
   | `Circle -> Item.item_body ~to_:Circle ~keys:[] item
   | `Members (ids, keys) ->
-      Item.item_body ~to_:(Members ids) ~keys:(p.p_enc.public :: keys) item
+      Item.item_body ~to_:(Members ids) ~keys:(pubs (p.p_enc.public :: keys)) item
 
 let peer_item n p ?created_at ?(to_ = `Circle) (item : Item.t) =
   peer_write n p ?created_at "item" (peer_item_body p ~to_ item)
@@ -9965,7 +9968,7 @@ let inbox_no_reply_to_self () =
   let before = envelopes_of n "item_answer" in
   (* 1. An own notice to the member alone. *)
   let h1 =
-    own_item (notice "A practice notice") ~named:[ me ] ~keys:[ raw_key my_key ]
+    own_item (notice "A practice notice") ~named:[ me ] ~keys:(pubs [ raw_key my_key ])
   in
   let st, r = reply h1 in
   Alcotest.(check int) "1: refused" 422 st;
@@ -9973,7 +9976,7 @@ let inbox_no_reply_to_self () =
   Alcotest.(check int) "1: nothing signed" before (envelopes_of n "item_answer");
   (* 2. An own choice to the member alone. *)
   let h2 =
-    own_item (yes_no "Which one?") ~named:[ me ] ~keys:[ raw_key my_key ]
+    own_item (yes_no "Which one?") ~named:[ me ] ~keys:(pubs [ raw_key my_key ])
   in
   let st, r = reply h2 in
   Alcotest.(check int) "2: refused" 422 st;
@@ -9990,7 +9993,7 @@ let inbox_no_reply_to_self () =
   (* 4. An own notice to Pia. *)
   let h4 =
     own_item (notice "For Pia") ~named:[ pia_id ]
-      ~keys:[ raw_key my_key; pia.p_enc.public ]
+      ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
   in
   let st, _ = reply h4 in
   Alcotest.(check int) "4: taken" 201 st;
@@ -10002,7 +10005,7 @@ let inbox_no_reply_to_self () =
     own_item
       { (notice "Work for me") with subject = Some "work" }
       ~named:[ me ]
-      ~keys:[ raw_key my_key ]
+      ~keys:(pubs [ raw_key my_key ])
   in
   let st, r = reply h5 in
   Alcotest.(check int) "5: refused" 422 st;
@@ -10021,7 +10024,7 @@ let inbox_no_reply_to_self () =
   (* 7. An own notice to the member and Pia takes a reply. *)
   let h7 =
     own_item (notice "For us two") ~named:[ me; pia_id ]
-      ~keys:[ raw_key my_key; pia.p_enc.public ]
+      ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
   in
   let st, _ = reply h7 in
   Alcotest.(check int) "7: taken" 201 st;
@@ -10033,7 +10036,7 @@ let inbox_no_reply_to_self () =
     (ok
        (Node.write n ~kind:"item_answer"
           (Item.answer_body ~item:h1 ~to_:(Members [ me ])
-             ~keys:[ raw_key my_key ]
+             ~keys:(pubs [ raw_key my_key ])
              ~text:"An old note." ~voice:"person")));
   let _, r = call ("items/" ^ h1) in
   Alcotest.(check int)
@@ -10064,7 +10067,7 @@ let inbox_closed_question_takes_no_answer () =
       ok
         (Node.write n ~kind:"item"
            (Item.item_body ~to_:(Members [ pia_id ])
-              ~keys:[ raw_key my_key; pia.p_enc.public ]
+              ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
               item))
     in
     h
@@ -10097,7 +10100,7 @@ let inbox_closed_question_takes_no_answer () =
   ignore
     (peer_write n pia "item_close"
        (Item.close_body ~item:hb ~to_:(Members [ me ])
-          ~keys:[ raw_key my_key; pia.p_enc.public ]
+          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
           ~closed:true ~voice:"person" ()));
   Alcotest.(check bool) "1b: it is closed" true (is_closed hb);
   let st, r = reply hb in
@@ -10115,7 +10118,7 @@ let inbox_closed_question_takes_no_answer () =
   let h3 = to_pia (yes_no "Red or blue?") in
   ignore
     (peer_write n pia "decision"
-       (Item.pick_body ~item:h3 ~keys:[ raw_key my_key ] ~option:"yes"));
+       (Item.pick_body ~item:h3 ~keys:(pubs [ raw_key my_key ]) ~option:"yes"));
   Alcotest.(check bool) "3: the pick closed it" true (is_closed h3);
   let st, _ = reply h3 in
   Alcotest.(check int) "3: taken" 201 st;
@@ -10126,7 +10129,7 @@ let inbox_closed_question_takes_no_answer () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:h1 ~to_:(Members [ pia_id ])
-          ~keys:[ raw_key my_key; pia.p_enc.public ]
+          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
           ~text:"Thursday works." ~voice:"person"));
   let _, r = call ("items/" ^ h1) in
   Alcotest.(check int)
@@ -11459,7 +11462,7 @@ let inbox_follow_up_before_its_admission () =
   ignore
     (peer_write n quinn2 "decision"
        (Item.pick_body ~item:h
-          ~keys:[ (ok (Node.encryption_key n)).public; pia.p_enc.public ]
+          ~keys:(pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
           ~option:"yes"));
   ignore (call "items");
   Alcotest.(check (list (option bool)))
@@ -11495,7 +11498,7 @@ let item_and_approval_before_their_admission () =
            ("to", `List [ `String me; `String pia_id ]);
            ( "sealed",
              Item.seal
-               ~keys:[ my_raw; pia.p_enc.public ]
+               ~keys:(pubs [ my_raw; pia.p_enc.public ])
                (Approval.request_to_json
                   {
                     kind = Invite;
@@ -11514,7 +11517,7 @@ let item_and_approval_before_their_admission () =
            ("approval", `String id);
            ( "sealed",
              Item.seal
-               ~keys:[ my_raw; pia.p_enc.public ]
+               ~keys:(pubs [ my_raw; pia.p_enc.public ])
                (Approval.reply_to_json Decline) );
          ])
   in
@@ -11689,7 +11692,7 @@ let inbox_follow_up_rule_version_recomputes () =
     ignore
       (peer_write n quinn "decision"
          (Item.pick_body ~item:h
-            ~keys:[ (ok (Node.encryption_key n)).public ]
+            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
             ~option:o))
   in
   pick "a";
@@ -11780,7 +11783,7 @@ let inbox_follow_up_decided_again () =
   ignore
     (peer_write n lee2 "decision"
        (Item.pick_body ~item:choice
-          ~keys:[ (ok (Node.encryption_key n)).public ]
+          ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
           ~option:"yes"));
   answer lee2 asked;
   ignore
@@ -12873,7 +12876,7 @@ let follow_up_agreement () =
     let keys = if cs.circle then [] else named_keys in
     Hashtbl.replace close_hashes (cs.name, i)
       (peer_write n p ~created_at:x.cl_at "item_close"
-         (Item.close_body ~item ~to_ ~keys ~closed:x.cl_closed ~voice:x.cl_voice
+         (Item.close_body ~item ~to_ ~keys:(pubs keys) ~closed:x.cl_closed ~voice:x.cl_voice
             ()))
   in
   (* Of two picks by one reader at one signed time, the one listed later is written with the
@@ -12899,11 +12902,12 @@ let follow_up_agreement () =
     let body () =
       if f.fu_kind = "answer" then
         ( "item_answer",
-          Item.answer_body ~item ~to_ ~keys ~text:"Thursday." ~voice:"person" )
+          Item.answer_body ~item ~to_ ~keys:(pubs keys) ~text:"Thursday."
+            ~voice:"person" )
       else
         ( "decision",
           Item.pick_body ~item
-            ~keys:[ (ok (Node.encryption_key n)).public; pia.p_enc.public ]
+            ~keys:(pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
             ~option:f.option )
     in
     let wanted = tie_wanted cs i f in
@@ -13320,7 +13324,7 @@ let inbox_late_answer_is_not_new_activity () =
     ignore
       (peer_write n pia ~created_at:(hours_ago hours) "item_answer"
          (Item.answer_body ~item:h ~to_:(Members [ me ])
-            ~keys:[ raw_key my_key; pia.p_enc.public ]
+            ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
             ~text:"Still curious." ~voice:"person"));
     h
   in
@@ -13892,7 +13896,7 @@ let member_review () =
                 ] );
             ( "sealed",
               Item.seal
-                ~keys:[ ada_raw; pia.p_enc.public ]
+                ~keys:(pubs [ ada_raw; pia.p_enc.public ])
                 (Member_review.to_json forged) );
           ]));
   Alcotest.(check bool)
@@ -14264,7 +14268,7 @@ let approvals () =
               ("approval", `String id);
               ( "sealed",
                 Item.seal
-                  ~keys:([ my_raw; pia.p_enc.public ] @ also)
+                  ~keys:(pubs ([ my_raw; pia.p_enc.public ] @ also))
                   (Approval.reply_to_json reply) );
             ]))
   in
@@ -14442,7 +14446,7 @@ let approvals () =
            ("to", `List [ `String me; `String pia_id ]);
            ( "sealed",
              Item.seal
-               ~keys:[ my_raw; pia.p_enc.public ]
+               ~keys:(pubs [ my_raw; pia.p_enc.public ])
                (Approval.request_to_json
                   {
                     kind = Invite;
@@ -14509,7 +14513,7 @@ let approvals () =
             ("approval", `String pid);
             ( "sealed",
               Item.seal
-                ~keys:[ my_raw; pia.p_enc.public; bo.p_enc.public ]
+                ~keys:(pubs [ my_raw; pia.p_enc.public; bo.p_enc.public ])
                 (Approval.reply_to_json
                    (Signature
                       {
@@ -14682,7 +14686,7 @@ let item_read_leaves_approval_effects () =
                 ("approval", `String id);
                 ( "sealed",
                   Item.seal
-                    ~keys:[ my_raw; pia.p_enc.public ]
+                    ~keys:(pubs [ my_raw; pia.p_enc.public ])
                     (Approval.reply_to_json
                        (Signature
                           {
@@ -14773,7 +14777,7 @@ let inbox_replies_waiting_and_the_clock () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:notice ~to_:(Members [ me ])
-          ~keys:[ raw_key my_key; pia.p_enc.public ]
+          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
           ~text:"Ping me if it breaks." ~voice:"person"));
   let _, r = call ("items/" ^ notice) in
   Alcotest.(check (pair string bool))
@@ -14808,7 +14812,7 @@ let inbox_replies_waiting_and_the_clock () =
       (peer_write n p "item_answer"
          (Item.answer_body ~item:q_hash
             ~to_:(Members [ pia_id; ben_id ])
-            ~keys:[ raw_key my_key; pia.p_enc.public; ben.p_enc.public ]
+            ~keys:(pubs [ raw_key my_key; pia.p_enc.public; ben.p_enc.public ])
             ~text ~voice:"person"))
   in
   answer pia "Mine has room.";
@@ -14869,7 +14873,7 @@ let inbox_reply_is_not_a_pick () =
   let choice ?deadline ?(same_pass = false) named keys =
     incr ids;
     let body =
-      Item.item_body ~to_:(Members named) ~keys:(raw_key my_key :: keys)
+      Item.item_body ~to_:(Members named) ~keys:(pubs (raw_key my_key :: keys))
         (yes_no ?deadline (Printf.sprintf "Dinner %d?" !ids))
     in
     let h, _ =
@@ -14883,13 +14887,13 @@ let inbox_reply_is_not_a_pick () =
     ignore
       (peer_write n p "item_answer"
          (Item.answer_body ~item:h ~to_:(Members named)
-            ~keys:(raw_key my_key :: keys) ~text:"Maybe." ~voice:"person"))
+            ~keys:(pubs (raw_key my_key :: keys)) ~text:"Maybe." ~voice:"person"))
   in
   let pick p h option =
     ignore
       (peer_write n p "decision"
          (Item.pick_body ~item:h
-            ~keys:[ (ok (Node.encryption_key n)).public ]
+            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
             ~option))
   in
   let both = [ pia_id; ben_id ]
@@ -15079,7 +15083,7 @@ let inbox_reply_is_not_a_pick () =
     (ok
        (Node.write n ~kind:"decision"
           (Item.pick_body ~item:h
-             ~keys:[ (ok (Node.encryption_key n)).public ]
+             ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
              ~option:"yes")));
   Alcotest.(check (pair string bool))
     "own: no New, no Inbox" ("read", true)
@@ -15324,7 +15328,7 @@ let inbox_delivery_and_statuses () =
   ignore
     (peer_write n pia "decision"
        (Item.pick_body ~item:own_choice
-          ~keys:[ (ok (Node.encryption_key n)).public ]
+          ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
           ~option:"yes"));
   Alcotest.(check bool) "Pia's pick brings it in" true (listed choice_id);
   (* What her agent wrote to her alone is a message to her: it is in her Inbox. *)
@@ -15332,7 +15336,7 @@ let inbox_delivery_and_statuses () =
     ok
       (Node.write n ~kind:"item"
          (Item.item_body ~to_:(Members [ me ])
-            ~keys:[ (ok (Node.encryption_key n)).public ]
+            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
             { (question "Filed the relay fork as #312") with kind = "notice" }))
   in
   Alcotest.(check bool) "her agent's notice to her is in" true (listed to_her);
@@ -18016,7 +18020,7 @@ let inbox_node_items_and_digest () =
   ignore
     (ok
        (Node.write n ~kind:"decision"
-          (Digestif_mail.Ask.pick_body ~keys:[ enc_key.public ] ~item:ready_id
+          (Digestif_mail.Ask.pick_body ~keys:(pubs [ enc_key.public ]) ~item:ready_id
              ~option:Digestif_mail.Ask.acknowledge)));
   let _, f = call ("items/" ^ enc ready_id) in
   Alcotest.(check (pair string bool))
@@ -18230,7 +18234,7 @@ let questions_lists_the_readable_set () =
     (ok
        (Node.write n ~kind:"item"
           (Item.item_body ~to_:(Members [ pia_id ])
-             ~keys:[ raw_key my_key; pia.p_enc.public ]
+             ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
              (question "Q own to Pia"))));
   let titles = questions_titles call in
   List.iter
@@ -18338,12 +18342,12 @@ let questions_counts_match_item_answers () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:h ~to_:(Members [ me ])
-          ~keys:[ raw_key my_key; pia.p_enc.public ]
+          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
           ~text:"Mine." ~voice:"person"));
   ignore
     (peer_write n quinn "item_answer"
        (Item.answer_body ~item:h ~to_:(Members [ me ])
-          ~keys:[ raw_key my_key; quinn.p_enc.public ]
+          ~keys:(pubs [ raw_key my_key; quinn.p_enc.public ])
           ~text:"Not for me." ~voice:"person"));
   let row = questions_row call "Q named to me" in
   Alcotest.(check int)
@@ -18568,7 +18572,8 @@ let questions_reach_property () =
   let answer who h to_ keys =
     ignore
       (peer_write n who "item_answer"
-         (Item.answer_body ~item:h ~to_ ~keys ~text:"Thursday." ~voice:"person"))
+         (Item.answer_body ~item:h ~to_ ~keys:(pubs keys) ~text:"Thursday."
+            ~voice:"person"))
   in
   (* Readers, a non-reader of a named question, and a departed member whose last answer is past
      the cutoff of its revoked key. *)

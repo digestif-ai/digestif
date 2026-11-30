@@ -3178,6 +3178,9 @@ let run =
                 ignore (Digestif_web.Deny_share.publish n);
                 (* The member's card, written again once this node holds the hybrid key it lacks. *)
                 ignore (Digestif_web.Hybrid_card.publish n);
+                (* Each relay this node operates, written again with the hybrid key it reports
+                   once it reports one. *)
+                ignore (Digestif_daily.Hybrid_relay.publish n);
                 (* ISS-81607: the folders macOS keeps behind Full Disk Access, tried on the
                    first pass after a start and once a day, ahead of any reading. *)
                 Digestif_web.Folder_access.check_if_due n.log

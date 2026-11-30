@@ -326,9 +326,11 @@ let to_of j =
       if List.length ids = List.length l then Some (Members ids) else None
   | _ -> None
 
-(* [keys] are the raw X25519 public keys a named body is sealed to: every reader's and the
-   author's own. *)
-let seal ~keys plaintext = Digestif_mail.Seal.seal ~recipients:keys plaintext
+(* [keys] are the recipients a named body is sealed to, every reader and the author, each as it
+   publishes its keys: its X-Wing key when its card names one, else its X25519 key
+   (Seal.seal_published). *)
+let seal ~keys plaintext =
+  Digestif_mail.Seal.seal_published ~recipients:keys plaintext
 
 let item_body ~to_ ~keys t : Yojson.Safe.t =
   match to_ with

@@ -134,7 +134,7 @@ let append_open (node : Node.t) =
   | Ok enc ->
       List.filter_map
         (fun (a : Asks.t) ->
-          match append node ~member_key:enc.public a with
+          match append node ~member_key:(Seal.published_of_key enc) a with
           | Ok h -> Some h
           | Error e ->
               Printf.eprintf "%s digest: ask %s: %s\n" (Time_fmt.now ()) a.key e;
@@ -151,7 +151,9 @@ let ask_now (node : Node.t) ~key (ask : Ask.t) =
       let* a =
         Option.to_result ~none:("no ask " ^ key) (Asks.find node.log key)
       in
-      let* hash = append node ~member_key:encryption.public a in
+      let* hash =
+        append node ~member_key:(Seal.published_of_key encryption) a
+      in
       set_carried node (key :: List.filter (( <> ) key) (carried node));
       Ok hash)
 
@@ -242,7 +244,7 @@ let mailer (node : Node.t) (fold : Fold.t) =
     Hashtbl.fold
       (fun _ (r : Bodies.relay) acc ->
         match r.relay_encryption_key with
-        | Some k when r.mailer -> (r.url, k) :: acc
+        | Some k when r.mailer -> (r.url, (k, r.relay_hybrid_key)) :: acc
         | _ -> acc)
       fold.relays []
     |> List.sort compare
@@ -256,9 +258,9 @@ let mailer (node : Node.t) (fold : Fold.t) =
             ("the mailing relay "
             ^ fst (List.hd candidates)
             ^ " is not one of this node's relays")
-      | Some (url, key) ->
+      | Some (url, (key, hybrid)) ->
           let* raw = Keys.decode_x25519 key in
-          Ok (url, raw))
+          Ok (url, Seal.published ~x25519:raw ?hybrid ()))
 
 let card_of (fold : Fold.t) author =
   Option.bind (Fold.identity_of fold author) (fun id ->
@@ -596,6 +598,7 @@ let write ?machine (node : Node.t) ~now =
     | _ -> Error "this machine's mail key is not admitted yet"
   in
   let member_key = encryption.public in
+  let member = Seal.published_of_key encryption in
   let report_path = Digestif_update.Schedule.report_path node.dir in
   let updates =
     Digestif_update.Report.digest_section
@@ -688,7 +691,7 @@ let write ?machine (node : Node.t) ~now =
                 Digest.write ~device_key ~seq ?prev ~epoch:fold.epoch
                   ~created_at ~date:(local_date now) ~to_
                   ~subject:(subject ~now) ~sections ~inbox ~mail_key
-                  ~next_mail_seq:(Mail_key.next_seq node) ~member_key
+                  ~next_mail_seq:(Mail_key.next_seq node) ~member_key:member
                   ~mailer_key ())
           in
           let digest = Node.store node w.signed in

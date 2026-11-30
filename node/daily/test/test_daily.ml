@@ -32,6 +32,7 @@ type circle = {
   host : member;
   roman : member;
   mailer_priv : string;
+  mailer_hybrid : Crypto.hybrid_key;
 }
 
 let member () =
@@ -74,12 +75,14 @@ let make_circle () =
   in
   let root, _ = ok (Node.write host.node ~kind:"dinner" dinner) in
   let mailer_priv = Mail_crypto.X25519.generate () in
+  let mailer_hybrid = ok (Crypto.hybrid_key_of_secret (Crypto.random 32)) in
   ignore
     (ok
        (Node.write host.node ~kind:"relay"
           (Bodies.make_relay ~url:mailing ~mailer:true
              ~encryption_key:
                (Keys.encode_x25519 (Mail_crypto.X25519.public mailer_priv))
+             ~hybrid_key:(Keys.encode_xwing mailer_hybrid.hybrid_public)
              ())));
   card host "Mike" "Otto";
   List.iter (fun m -> Node.set_root m.node root) [ host; roman ];
@@ -115,7 +118,7 @@ let make_circle () =
   card roman "Roman" "Ada";
   ignore (ok (Sync.sync ~transport:net roman.node));
   ignore (ok (Sync.sync ~transport:net host.node));
-  { relays; net; host; roman; mailer_priv }
+  { relays; net; host; roman; mailer_priv; mailer_hybrid }
 
 let relay c url = List.find (fun (r : Fake_relay.t) -> r.url = url) c.relays
 let run ?now c (m : member) = ok (Daily.run ~transport:c.net ?now m.node)
@@ -241,8 +244,8 @@ let confirm c ~digest url =
 let email_of c digest =
   let request = List.assoc digest (relay c mailing).mailed in
   ok
-    (Digest.render ~mailer_priv:c.mailer_priv ~relay:mailing
-       ~digest_body:(digest_body c digest) ~request)
+    (Digest.render ~mailer_hybrid:c.mailer_hybrid ~mailer_priv:c.mailer_priv
+       ~relay:mailing ~digest_body:(digest_body c digest) ~request ())
 
 (* ISS-52614: the node's ask reaches the email as a choice in its Inbox part. *)
 let option_urls email =
@@ -449,6 +452,72 @@ let digest_line_clip () =
     "a sequence across the cut stays whole" true
     (String.is_valid_utf_8 (gist ("a" ^ repeat 150 "\xe2\x80\x94")))
 
+(* DIG-616: a relay message written before the relay published a hybrid key is written again by
+   the relay's operator with the key GET /v0/relay reports beside the same X25519 key, once a day at
+   most; a member who does not operate it writes nothing. *)
+let hybrid_relay_republished () =
+  let c = make_circle () in
+  let x25519 = Keys.encode_x25519 (Mail_crypto.X25519.public c.mailer_priv) in
+  let hybrid = Keys.encode_xwing c.mailer_hybrid.hybrid_public in
+  ignore
+    (ok
+       (Node.write c.host.node ~kind:"relay"
+          (Bodies.make_relay ~url:mailing ~mailer:true ~encryption_key:x25519 ())));
+  let asked = ref 0 in
+  let info ?(enc = x25519) () : Relay_client.transport =
+   fun ~meth ~url ~headers ~body ->
+    if meth = "GET" && url = mailing ^ "/v0/relay" then begin
+      incr asked;
+      Ok
+        {
+          Relay_client.status = 200;
+          body =
+            Yojson.Safe.to_string
+              (`Assoc
+                 [
+                   ("hosting", `Bool true);
+                   ("mailer", `Bool true);
+                   ("encryption_key", `String enc);
+                   ("hybrid_key", `String hybrid);
+                 ]);
+        }
+    end
+    else c.net ~meth ~url ~headers ~body
+  in
+  let relay_hybrid (m : member) =
+    (Hashtbl.find (Node.fold m.node).relays mailing).relay_hybrid_key
+  in
+  Alcotest.(check (option string)) "lacks it" None (relay_hybrid c.host);
+  Alcotest.(check int)
+    "a member who does not operate the relay writes nothing" 0
+    (List.length (Hybrid_relay.publish ~transport:(info ()) c.roman.node));
+  Alcotest.(check int)
+    "nor asks it" 0 !asked;
+  Alcotest.(check int)
+    "a relay reporting another X25519 key is not written" 0
+    (List.length
+       (Hybrid_relay.publish
+          ~transport:(info ~enc:(Keys.encode_x25519 (String.make 32 'k')) ())
+          c.host.node));
+  Alcotest.(check int)
+    "asked once a day" 0
+    (List.length (Hybrid_relay.publish ~transport:(info ()) c.host.node));
+  Alcotest.(check int)
+    "the operator writes it the next day" 1
+    (List.length
+       (Hybrid_relay.publish ~transport:(info ())
+          ~now:(Unix.gettimeofday () +. 86400.)
+          c.host.node));
+  Alcotest.(check (option string)) "names it" (Some hybrid) (relay_hybrid c.host);
+  Alcotest.(check int) "asked twice in all" 2 !asked;
+  Alcotest.(check int)
+    "nothing left to write" 0
+    (List.length
+       (Hybrid_relay.publish ~transport:(info ())
+          ~now:(Unix.gettimeofday () +. (2. *. 86400.))
+          c.host.node));
+  Alcotest.(check int) "and nothing asked" 2 !asked
+
 let digest_end_to_end () =
   let c = make_circle () in
   ready c;
@@ -483,6 +552,17 @@ let digest_end_to_end () =
   Alcotest.(check int)
     "the secrets are dropped once sent" 0
     (List.length (Store.mail_requests c.host.node.log));
+  (* DIG-616: the member and the mailing relay both publish a hybrid key, so the digest and its mail
+     request are sealed under the hybrid alg, and the relay opens both. *)
+  Alcotest.(check (result string string))
+    "the digest is sealed hybrid" (Ok Seal.hybrid_alg)
+    (Result.bind (Seal.member "sealed" (digest_body c w.digest))
+       (Seal.string_member "alg"));
+  Alcotest.(check (result string string))
+    "the mail request is sealed hybrid" (Ok Seal.hybrid_alg)
+    (Result.bind
+       (Seal.member "sealed" (List.assoc w.digest (relay c mailing).mailed))
+       (Seal.string_member "alg"));
   let email = email_of c w.digest in
   Alcotest.(check (result string string))
     "subject"
@@ -512,7 +592,7 @@ let digest_end_to_end () =
   ignore
     (ok
        (Node.write c.host.node ~kind:"decision"
-          (Ask.pick_body ~keys:[ enc.public ] ~item:ask_hash ~option:"no")));
+          (Ask.pick_body ~keys:[ Seal.published ~x25519:enc.public () ] ~item:ask_hash ~option:"no")));
   let _, p = run c c.host in
   (match p.settled with
   | [
@@ -978,7 +1058,7 @@ let lapse () =
   ignore
     (ok
        (Node.write c.roman.node ~kind:"decision"
-          (Ask.pick_body ~keys:[ host_key ] ~item:ask_hash ~option:"yes")));
+          (Ask.pick_body ~keys:[ Seal.published ~x25519:host_key () ] ~item:ask_hash ~option:"yes")));
   ignore (ok (Sync.sync ~transport:c.net c.roman.node));
   let _, p = run c c.host in
   Alcotest.(check int) "open until it lapses" 0 (List.length p.settled);
@@ -1912,6 +1992,8 @@ let () =
       ( "digest",
         [
           Alcotest.test_case "end to end" `Quick digest_end_to_end;
+          Alcotest.test_case "a relay's hybrid key is republished" `Quick
+            hybrid_relay_republished;
           Alcotest.test_case "a note's line is its content" `Quick
             digest_note_lines;
           Alcotest.test_case "a status note's line is its words" `Quick

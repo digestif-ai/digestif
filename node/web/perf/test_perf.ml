@@ -251,7 +251,9 @@ let add_items (n : Node.t) =
         let kind = if i mod 2 = 0 then "question" else "notice" in
         let to_, keys =
           if kind = "question" then (Item.Circle, [])
-          else (Item.Members [ me ], [ enc.public ])
+          else
+            ( Item.Members [ me ],
+              [ Digestif_mail.Seal.published ~x25519:enc.public () ] )
         in
         let item : Digestif_web.Item.t =
           {
@@ -432,7 +434,8 @@ let add_approvals (n : Node.t) =
                [
                  ("to", `List [ `String me ]);
                  ( "sealed",
-                   Item.seal ~keys:[ enc.public ]
+                   Item.seal
+                     ~keys:[ Digestif_mail.Seal.published ~x25519:enc.public () ]
                      (Approval.request_to_json
                         {
                           kind = Invite;
