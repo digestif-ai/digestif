@@ -18,7 +18,10 @@
   const retracted = $derived(ideaRetracted(idea));
 </script>
 
-<PageHeader title={idea.title === '' ? 'Idea' : idea.title} crumbs={[{ label: 'Ideas', href: href.ideas() }]} />
+<!-- The header's h1 is a flex item that cannot shrink below its longest word; here it may, so a long title wraps on a phone. -->
+<div class="[&_h1]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
+  <PageHeader title={idea.title === '' ? 'Idea' : idea.title} crumbs={[{ label: 'Ideas', href: href.ideas() }]} />
+</div>
 
 <p class="dg-muted -mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="idea-subline">
   <span data-testid="idea-meta">{ideaMeta(idea)}</span>

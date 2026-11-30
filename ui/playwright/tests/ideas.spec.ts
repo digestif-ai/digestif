@@ -323,6 +323,10 @@ test('ideas mobile no sideways scroll', async ({ page }, testInfo) => {
   const count = await first.getByTestId('idea-count').boundingBox();
   expect(meta!.y).toBeGreaterThanOrEqual(title!.y + title!.height - 1);
   expect(count!.y).toBeGreaterThanOrEqual(meta!.y + meta!.height - 1);
+  // The list card clips an over-wide row, so the page check above cannot see it: the title must wrap inside its row.
+  const rowBox = (await first.boundingBox())!;
+  expect(title!.x + title!.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+  expect(await first.getByTestId('idea-title').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
   await page.locator('summary', { hasText: 'Filters' }).click();
   expect(await sideways()).toBe(false);
 
@@ -330,6 +334,8 @@ test('ideas mobile no sideways scroll', async ({ page }, testInfo) => {
   await page.goto('/ideas/' + IDEA_KEY);
   await expect(page.getByTestId('idea-quote')).toBeVisible();
   expect(await sideways()).toBe(false);
+  const h1 = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
+  expect(h1.x + h1.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
 test('ideas mobile filters in viewport', async ({ page }, testInfo) => {
@@ -377,12 +383,28 @@ test('ideas empty states', async ({ page }) => {
 });
 
 test('idea page by viewer', async ({ page }) => {
+  const filed = {
+    member: { identity: 'ed25519:cy', name: 'Cy Lund', agent_name: 'Rex' },
+    how: 'as_work',
+    link: 'https://tracker.example.test/issues/7',
+    at: '2026-11-06T10:00:00.000Z',
+    credit_item_id: 'itm-credit-1'
+  };
+  // Author: the node gives the author the tracker link.
+  await playIdea(page, detail({ adoptions: [filed] }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByTestId('idea-link')).toHaveAttribute('href', 'https://tracker.example.test/issues/7');
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
+  // Adopter: their own agent record shows, and no tracker link.
   await playIdea(page, detail({ you_adopted: true, your_agent: { how: 'as_work', at: '2026-11-06T10:30:00.000Z', credit_item_id: 'itm-credit-2' } }));
   await page.goto('/ideas/' + IDEA_KEY);
   await expect(page.getByRole('heading', { name: 'Your agent' })).toBeVisible();
+  await expect(page.getByTestId('idea-link')).toHaveCount(0);
+  // Third reader: no agent record and no tracker link.
   await playIdea(page, detail());
   await page.goto('/ideas/' + IDEA_KEY);
   await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
+  await expect(page.getByTestId('idea-link')).toHaveCount(0);
   await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
 });
 
