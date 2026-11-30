@@ -820,8 +820,8 @@ let hybrid_key =
   cmd "hybrid-key"
     "Derive this member's hybrid (X-Wing) key from the recovery phrase on \
      stdin and keep it beside the encryption key, so sealed bodies under the \
-     hybrid construction open here. The next pass publishes it on the \
-     member's card. Prints its public half."
+     hybrid construction open here. The next pass publishes it on the member's \
+     card. Prints its public half."
     Term.(
       const (fun dir ->
           with_node dir (fun n ->
