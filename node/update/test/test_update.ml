@@ -170,6 +170,12 @@ let test_version () =
   Alcotest.(check bool)
     "orders numerically" true
     (Version.compare (v "0.10.0") (v "0.9.9") > 0);
+  Alcotest.(check bool)
+    "0.1.100 is newer than 0.1.99" true
+    (Version.compare (v "0.1.100") (v "0.1.99") > 0);
+  Alcotest.(check bool)
+    "0.1.100 is newer than 0.1.95" true
+    (Version.compare (v "0.1.100") (v "0.1.95") > 0);
   List.iter
     (fun s ->
       Alcotest.(check bool) s true (Result.is_error (Version.of_string s)))
@@ -5289,6 +5295,39 @@ let test_sign_relay_offers_newest_and_completable () =
   Alcotest.(check (list string))
     "and the skipped drafts are dropped" (List.rev middle) deleted
 
+(* DIG-606: past patch 99 the relay line still orders numerically. Publishing relay-v0.1.101
+   drops relay-v0.1.100 and relay-v0.1.99, and each drop names the version that was published;
+   publishing relay-v0.1.100 drops relay-v0.1.99 and never relay-v0.1.100 itself. *)
+let test_sign_relay_past_patch_99 () =
+  let uploaded, deleted, published, said =
+    run_relays ~published:98 ~patches:[ 99; 100; 101 ]
+      ~signed_by:[ (101, [ roman ]) ]
+      ~key:mike "s"
+  in
+  Alcotest.(check (list string))
+    "Mike signs the newest" [ "relay-v0.1.101" ] uploaded;
+  Alcotest.(check (list string)) "which publishes" [ "0.1.101" ] published;
+  Alcotest.(check (list string))
+    "both older drafts are dropped"
+    [ "relay-v0.1.100"; "relay-v0.1.99" ]
+    (List.sort compare deleted);
+  Alcotest.(check bool)
+    ("each drop names what was published: " ^ said)
+    true
+    (contains
+       ~sub:"relay-v0.1.100 is older than relay-v0.1.101, just published." said
+    && contains
+         ~sub:"relay-v0.1.99 is older than relay-v0.1.101, just published." said
+    );
+  let _, deleted, published, _ =
+    run_relays ~published:98 ~patches:[ 99; 100 ]
+      ~signed_by:[ (100, [ roman ]) ]
+      ~key:mike "s"
+  in
+  Alcotest.(check (list string)) "0.1.100 publishes" [ "0.1.100" ] published;
+  Alcotest.(check (list string))
+    "and only 0.1.99 is dropped" [ "relay-v0.1.99" ] deleted
+
 (* The tool's clone against real git: a source repository stands in for GitHub, the clone's
    https URL rewritten to it. git filters the commits by ci/relay-release-paths, magic and all. *)
 let real_git ?source args =
@@ -7927,6 +7966,7 @@ let () =
             test_sign_next_offers_newest_and_completable;
           t "relay: offers the newest and what one signature completes"
             test_sign_relay_offers_newest_and_completable;
+          t "relay: orders past patch 99" test_sign_relay_past_patch_99;
           t "commit titles from the tool's clone" test_titles_from_clone;
           t "relay: shows" test_sign_relay_shows;
           t "relay: a bundle twice" test_sign_relay_refuses_duplicate_bundle;
