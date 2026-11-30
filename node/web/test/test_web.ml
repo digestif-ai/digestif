@@ -8717,7 +8717,9 @@ let peer_item_body p ~to_ item =
   match to_ with
   | `Circle -> Item.item_body ~to_:Circle ~keys:[] item
   | `Members (ids, keys) ->
-      Item.item_body ~to_:(Members ids) ~keys:(pubs (p.p_enc.public :: keys)) item
+      Item.item_body ~to_:(Members ids)
+        ~keys:(pubs (p.p_enc.public :: keys))
+        item
 
 let peer_item n p ?created_at ?(to_ = `Circle) (item : Item.t) =
   peer_write n p ?created_at "item" (peer_item_body p ~to_ item)
@@ -9968,7 +9970,10 @@ let inbox_no_reply_to_self () =
   let before = envelopes_of n "item_answer" in
   (* 1. An own notice to the member alone. *)
   let h1 =
-    own_item (notice "A practice notice") ~named:[ me ] ~keys:(pubs [ raw_key my_key ])
+    own_item
+      (notice "A practice notice")
+      ~named:[ me ]
+      ~keys:(pubs [ raw_key my_key ])
   in
   let st, r = reply h1 in
   Alcotest.(check int) "1: refused" 422 st;
@@ -12876,8 +12881,8 @@ let follow_up_agreement () =
     let keys = if cs.circle then [] else named_keys in
     Hashtbl.replace close_hashes (cs.name, i)
       (peer_write n p ~created_at:x.cl_at "item_close"
-         (Item.close_body ~item ~to_ ~keys:(pubs keys) ~closed:x.cl_closed ~voice:x.cl_voice
-            ()))
+         (Item.close_body ~item ~to_ ~keys:(pubs keys) ~closed:x.cl_closed
+            ~voice:x.cl_voice ()))
   in
   (* Of two picks by one reader at one signed time, the one listed later is written with the
      smaller hash (judge): a pick's body is sealed afresh until its hash falls on that side. *)
@@ -12907,7 +12912,8 @@ let follow_up_agreement () =
       else
         ( "decision",
           Item.pick_body ~item
-            ~keys:(pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
+            ~keys:
+              (pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
             ~option:f.option )
     in
     let wanted = tie_wanted cs i f in
@@ -13534,6 +13540,78 @@ let inbox_reply_about () =
   let st, d = call ~meth:"POST" ~body:(form []) "items" in
   Alcotest.(check int) "sent without" 201 st;
   Alcotest.(check bool) "about nothing" true (member "about" d = `Null)
+
+(* DIG-616: a named item is sealed to each reader by the keys their newest card names. Pia's card
+   names her X25519 key alone, as a node on the last release writes it: the item keeps the X25519 alg
+   and she opens it with that key alone. Once her card names a hybrid key, and this node holds one,
+   the item is sealed under the hybrid alg end to end. *)
+let inbox_seals_per_card () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let enc_key = ok (Node.encryption_key n) in
+  Alcotest.(check bool)
+    "this node holds a hybrid key" true (enc_key.hybrid <> None);
+  let pia = join_peer n "Pia Gale" in
+  let pia_id = Keys.public pia.p_identity in
+  let send title =
+    let st, d =
+      call ~meth:"POST"
+        ~body:
+          (`Assoc
+             [
+               ("kind", `String "notice");
+               ("circle", `Bool false);
+               ("members", `List [ `String pia_id ]);
+               ("title", `String title);
+               ("detail", `String "Thanks.");
+               ("send", `Bool true);
+             ])
+        "items"
+    in
+    Alcotest.(check int) ("sent " ^ title) 201 st;
+    member "sealed" (body_of n (s "hash" d))
+  in
+  let alg sealed = s "alg" sealed in
+  let old = send "To an old reader" in
+  Alcotest.(check string)
+    "an old reader keeps x25519" Digestif_mail.Seal.alg (alg old);
+  Alcotest.(check bool)
+    "she opens it with her X25519 key alone" true
+    (Result.is_ok (Digestif_mail.Seal.open_ ~priv:pia.p_enc.secret old));
+  Alcotest.(check bool)
+    "this node opens it by its hybrid entry" true
+    (Result.is_ok
+       (Digestif_mail.Seal.open_with (Digestif_mail.Seal.opener_of enc_key) old));
+  let hybrid = ok (Crypto.hybrid_key_of_secret (Crypto.random 32)) in
+  let pia_enc = { pia.p_enc with hybrid = Some hybrid } in
+  ignore
+    (peer_write n pia "card"
+       (Bodies.make_card ~name:"Pia Gale" ~agent_name:"Pax"
+          ~encryption_key:(Keys.encryption_public pia_enc)
+          ?hybrid_key:(Keys.hybrid_public pia_enc)
+          ()));
+  (* This node's own card names its hybrid key once the pass writes it again (Hybrid_card). *)
+  Alcotest.(check bool)
+    "the pass writes this node's card with its hybrid key" true
+    (ok (Hybrid_card.publish n) <> None);
+  let both = send "To a new reader" in
+  Alcotest.(check string) "both hybrid" Digestif_mail.Seal.hybrid_alg (alg both);
+  Alcotest.(check bool)
+    "she opens it with her hybrid key" true
+    (Result.is_ok
+       (Digestif_mail.Seal.open_with
+          (Digestif_mail.Seal.opener_of pia_enc)
+          both));
+  Alcotest.(check bool)
+    "and not with her X25519 key alone" true
+    (Result.is_error (Digestif_mail.Seal.open_ ~priv:pia.p_enc.secret both));
+  Alcotest.(check bool)
+    "this node opens it" true
+    (Result.is_ok
+       (Digestif_mail.Seal.open_with
+          (Digestif_mail.Seal.opener_of enc_key)
+          both))
 
 (* ISS-52613: a prompt suggestion is a choice to its judges. Written on New item it is a draft until
    sent, addressed to the judges it names with its author taken out, and sealed to them; it is never
@@ -14873,7 +14951,8 @@ let inbox_reply_is_not_a_pick () =
   let choice ?deadline ?(same_pass = false) named keys =
     incr ids;
     let body =
-      Item.item_body ~to_:(Members named) ~keys:(pubs (raw_key my_key :: keys))
+      Item.item_body ~to_:(Members named)
+        ~keys:(pubs (raw_key my_key :: keys))
         (yes_no ?deadline (Printf.sprintf "Dinner %d?" !ids))
     in
     let h, _ =
@@ -14887,7 +14966,8 @@ let inbox_reply_is_not_a_pick () =
     ignore
       (peer_write n p "item_answer"
          (Item.answer_body ~item:h ~to_:(Members named)
-            ~keys:(pubs (raw_key my_key :: keys)) ~text:"Maybe." ~voice:"person"))
+            ~keys:(pubs (raw_key my_key :: keys))
+            ~text:"Maybe." ~voice:"person"))
   in
   let pick p h option =
     ignore
@@ -18020,8 +18100,8 @@ let inbox_node_items_and_digest () =
   ignore
     (ok
        (Node.write n ~kind:"decision"
-          (Digestif_mail.Ask.pick_body ~keys:(pubs [ enc_key.public ]) ~item:ready_id
-             ~option:Digestif_mail.Ask.acknowledge)));
+          (Digestif_mail.Ask.pick_body ~keys:(pubs [ enc_key.public ])
+             ~item:ready_id ~option:Digestif_mail.Ask.acknowledge)));
   let _, f = call ("items/" ^ enc ready_id) in
   Alcotest.(check (pair string bool))
     "acknowledged from the email: read and archived" ("read", true)
@@ -19096,6 +19176,8 @@ let () =
             item_deadline_z_form;
           Alcotest.test_case "the Inbox: a reply's about" `Quick
             inbox_reply_about;
+          Alcotest.test_case "the Inbox seals to each reader's card" `Quick
+            inbox_seals_per_card;
           Alcotest.test_case "the Inbox agent" `Quick inbox_agent;
           Alcotest.test_case "the Inbox agent's source paragraph" `Quick
             inbox_agent_source;

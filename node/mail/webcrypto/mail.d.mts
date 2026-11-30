@@ -81,6 +81,18 @@ export function seal(
   recipients: Uint8Array<ArrayBuffer>[],
   plaintext: unknown,
 ): Promise<Sealed>;
+/** A recipient as its holder publishes it: the X-Wing key once it publishes one. */
+export interface Published {
+  x25519: Uint8Array<ArrayBuffer>;
+  xwing?: Uint8Array<ArrayBuffer>;
+}
+export const MAX_HYBRID_BYTES: number;
+export function published(x25519Text: string, xwingText?: string): Published;
+export function sealPublished(
+  recipients: Published[],
+  plaintext: unknown,
+  maxBytes?: number,
+): Promise<Sealed>;
 export function openSealed(
   privateKey: CryptoKey,
   publicRaw: Uint8Array<ArrayBuffer>,
@@ -156,7 +168,7 @@ export function verifyDevice(body: {
   signature: string;
 }): Promise<boolean>;
 export function pickBody(
-  recipients: Uint8Array<ArrayBuffer>[],
+  recipients: Published[],
   item: string,
   option: string,
 ): Promise<{ item: string; sealed: Sealed }>;

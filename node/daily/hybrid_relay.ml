@@ -63,8 +63,8 @@ let publish ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
             match Node.write node ~kind:"relay" body with
             | Ok (h, _) -> Some h
             | Error e ->
-                Printf.eprintf "%s relay %s: hybrid key: %s\n"
-                  (Time_fmt.now ()) url e;
+                Printf.eprintf "%s relay %s: hybrid key: %s\n" (Time_fmt.now ())
+                  url e;
                 None)
       end)
     (lacking node)

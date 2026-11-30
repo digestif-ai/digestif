@@ -476,7 +476,8 @@ let test_seal_published () =
   in
   Alcotest.(check string)
     "by card" Seal.hybrid_alg
-    (alg_of (Seal.seal_published ~recipients:[ card_of a; card_of b ] plaintext));
+    (alg_of
+       (Seal.seal_published ~recipients:[ card_of a; card_of b ] plaintext));
   let mixed =
     Seal.seal_published
       ~recipients:[ card_of a; Seal.published ~x25519:old_key () ]
@@ -498,7 +499,8 @@ let test_seal_published () =
     "a hybrid key that does not decode reads as absent" Seal.alg
     (alg_of
        (Seal.seal_published
-          ~recipients:[ Seal.published ~x25519:a.public ~hybrid:"xwing:nope" () ]
+          ~recipients:
+            [ Seal.published ~x25519:a.public ~hybrid:"xwing:nope" () ]
           plaintext));
   (* Past the size a relay takes, every recipient by its X25519 key. *)
   let big =
@@ -521,7 +523,8 @@ let test_seal_published () =
        (Yojson.Safe.to_string
           (Seal.seal_to
              ~recipients:
-               (List.init 17 (fun _ -> Seal.Xwing (hybrid_pair ()).hybrid_public))
+               (List.init 17 (fun _ ->
+                    Seal.Xwing (hybrid_pair ()).hybrid_public))
              plaintext))
     <= Seal.max_hybrid_bytes)
 

@@ -152,7 +152,9 @@ let seal_published ?(max_bytes = max_hybrid_bytes) ~recipients plaintext =
     let sealed = seal_to ~recipients:rs plaintext in
     if String.length (Yojson.Safe.to_string sealed) <= max_bytes then sealed
     else
-      seal ~recipients:(List.map (fun p -> p.x25519_public) recipients) plaintext
+      seal
+        ~recipients:(List.map (fun p -> p.x25519_public) recipients)
+        plaintext
 
 let member name = function
   | `Assoc kvs -> (

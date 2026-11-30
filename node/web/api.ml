@@ -3125,8 +3125,8 @@ module Inbox = struct
           Option.bind (card c id) (fun (k : Bodies.card) ->
               Option.map
                 (fun x25519 ->
-                  Digestif_mail.Seal.published ~x25519
-                    ?hybrid:k.card_hybrid_key ())
+                  Digestif_mail.Seal.published ~x25519 ?hybrid:k.card_hybrid_key
+                    ())
                 (Content.raw_x25519 k.encryption_key))
         with
         | Some k -> Ok (k :: acc)
@@ -4803,7 +4803,8 @@ module Inbox = struct
               | Ok k ->
                   Some
                     (List.map
-                       (fun (p : Digestif_mail.Seal.published) -> p.x25519_public)
+                       (fun (p : Digestif_mail.Seal.published) ->
+                         p.x25519_public)
                        k)
               | Error _ -> (
                   (* An own item, the node's included: the member's own key alone. *)

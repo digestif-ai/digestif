@@ -435,7 +435,8 @@ let add_approvals (n : Node.t) =
                  ("to", `List [ `String me ]);
                  ( "sealed",
                    Item.seal
-                     ~keys:[ Digestif_mail.Seal.published ~x25519:enc.public () ]
+                     ~keys:
+                       [ Digestif_mail.Seal.published ~x25519:enc.public () ]
                      (Approval.request_to_json
                         {
                           kind = Invite;

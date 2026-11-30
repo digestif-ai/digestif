@@ -40,11 +40,12 @@ export interface PhoneAnswer {
   created_at: string;
 }
 
-/** One reader of a named item, and the card key an answer to it is sealed to. */
+/** One reader of a named item, and the card keys an answer to it is sealed to: the hybrid one when the card names it. */
 export interface PhoneReader {
   identity: string;
   name?: string;
   card?: string;
+  hybridCard?: string;
 }
 
 /**
@@ -71,6 +72,7 @@ export interface PhoneItem {
   author: string;
   authorName?: string;
   authorCard?: string;
+  authorHybridCard?: string;
   /** The member's first pick (or Acknowledge) read for it, if any. */
   picked?: string;
   /** On a question: its readers' answers, oldest first, and whether the member wrote one of them. */
@@ -380,6 +382,8 @@ const by =
 
 interface Card {
   key: string;
+  /** The card's hybrid_key, the `xwing:` key a writer seals to in place of `key` once the card names one. */
+  hybridKey?: string;
   name?: string;
   agentName?: string;
 }
@@ -397,8 +401,10 @@ function cards(keys: Keys, envelopes: Stored[]): Map<string, Card> {
     if (held !== undefined && s.envelope.created_at < held.at) continue;
     const name = str(b?.['name']);
     const agentName = str(b?.['agent_name']);
+    const hybridKey = str(b?.['hybrid_key']);
     out.set(id, {
       key,
+      ...(hybridKey === undefined ? {} : { hybridKey }),
       at: s.envelope.created_at,
       ...(name === undefined ? {} : { name }),
       ...(agentName === undefined ? {} : { agentName })
@@ -455,7 +461,12 @@ async function readItem(e: Enrollment, s: Stored, author: string, card: Map<stri
   if (kind === 'choice' && p['deadline'] != null && !(deadline !== undefined && isZForm(deadline))) return undefined;
   const named = (identity: string): PhoneReader => {
     const c = card.get(identity);
-    return { identity, ...(c?.name === undefined ? {} : { name: c.name }), ...(c === undefined ? {} : { card: c.key }) };
+    return {
+      identity,
+      ...(c?.name === undefined ? {} : { name: c.name }),
+      ...(c === undefined ? {} : { card: c.key }),
+      ...(c?.hybridKey === undefined ? {} : { hybridCard: c.hybridKey })
+    };
   };
   const by = named(author);
   return {
@@ -473,6 +484,7 @@ async function readItem(e: Enrollment, s: Stored, author: string, card: Map<stri
     author,
     ...(by.name === undefined ? {} : { authorName: by.name }),
     ...(by.card === undefined ? {} : { authorCard: by.card }),
+    ...(by.hybridCard === undefined ? {} : { authorHybridCard: by.hybridCard }),
     answers: [],
     answered: false,
     closed: false
@@ -706,6 +718,17 @@ export interface PhoneView {
   items: PhoneItem[];
   pausedSince?: string;
   deny?: DenyLayer;
+  /** The member's card names a hybrid key this phone was never handed (a p1 code's): it pairs again to read what is sealed to it. */
+  repair?: true;
+}
+
+/**
+ * Whether this phone must pair again: the member's newest card names a hybrid key, so writers seal
+ * to it, and the enrollment handed this phone none (docs/protocol.md, Moving sealing to the hybrid
+ * construction). DIG-616
+ */
+function needsRepair(e: Enrollment, keys: Keys, envelopes: Stored[]): boolean {
+  return e.hybrid === undefined && cards(keys, envelopes).get(e.identity)?.hybridKey !== undefined;
 }
 
 export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneView> {
@@ -715,7 +738,8 @@ export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneVie
   return {
     items: await inbox(e, envelopes, keys),
     ...(since === undefined ? {} : { pausedSince: since }),
-    ...(layer === undefined ? {} : { deny: layer })
+    ...(layer === undefined ? {} : { deny: layer }),
+    ...(needsRepair(e, keys, envelopes) ? { repair: true as const } : {})
   };
 }
 

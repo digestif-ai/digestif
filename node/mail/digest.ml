@@ -222,7 +222,9 @@ let render ?mailer_hybrid ~mailer_priv ~relay ~digest_body ~request () =
   let* sealed = Seal.member "sealed" digest_body in
   let* email = Seal.open_ ?hybrid:mailer_hybrid ~priv:mailer_priv sealed in
   let* req_sealed = Seal.member "sealed" request in
-  let* secrets = Seal.open_ ?hybrid:mailer_hybrid ~priv:mailer_priv req_sealed in
+  let* secrets =
+    Seal.open_ ?hybrid:mailer_hybrid ~priv:mailer_priv req_sealed
+  in
   let* entries = Seal.member "links" secrets in
   let* table =
     match entries with

@@ -5,7 +5,7 @@ The digest, Answer links, Mailer routes, The phone).
 
 | Module | What it does |
 |---|---|
-| `Seal` | The sealing construction: AES-256-GCM content, each recipient's key wrapped under HKDF-SHA256 of an X25519 exchange or an X-Wing encapsulation (`Digestif_core.Xwing`), by its key type |
+| `Seal` | The sealing construction: AES-256-GCM content, each recipient's key wrapped under HKDF-SHA256 of an X25519 exchange or an X-Wing encapsulation (`Digestif_core.Xwing`), by its key type; `seal_published` seals to each recipient by the key it publishes, its X-Wing key once it publishes one |
 | `Ask` | The node's own choices and the pick that answers one |
 | `Link` | Pre-signs one decision per option with the chainless mail key and seals it under a link secret |
 | `Digest` | Writes the digest and the `POST /v0/mail` request; `render` is the mailing relay's half |

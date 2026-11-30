@@ -491,8 +491,7 @@ let hybrid_relay_republished () =
   Alcotest.(check int)
     "a member who does not operate the relay writes nothing" 0
     (List.length (Hybrid_relay.publish ~transport:(info ()) c.roman.node));
-  Alcotest.(check int)
-    "nor asks it" 0 !asked;
+  Alcotest.(check int) "nor asks it" 0 !asked;
   Alcotest.(check int)
     "a relay reporting another X25519 key is not written" 0
     (List.length
@@ -508,7 +507,8 @@ let hybrid_relay_republished () =
        (Hybrid_relay.publish ~transport:(info ())
           ~now:(Unix.gettimeofday () +. 86400.)
           c.host.node));
-  Alcotest.(check (option string)) "names it" (Some hybrid) (relay_hybrid c.host);
+  Alcotest.(check (option string))
+    "names it" (Some hybrid) (relay_hybrid c.host);
   Alcotest.(check int) "asked twice in all" 2 !asked;
   Alcotest.(check int)
     "nothing left to write" 0
@@ -556,7 +556,8 @@ let digest_end_to_end () =
      request are sealed under the hybrid alg, and the relay opens both. *)
   Alcotest.(check (result string string))
     "the digest is sealed hybrid" (Ok Seal.hybrid_alg)
-    (Result.bind (Seal.member "sealed" (digest_body c w.digest))
+    (Result.bind
+       (Seal.member "sealed" (digest_body c w.digest))
        (Seal.string_member "alg"));
   Alcotest.(check (result string string))
     "the mail request is sealed hybrid" (Ok Seal.hybrid_alg)
@@ -592,7 +593,9 @@ let digest_end_to_end () =
   ignore
     (ok
        (Node.write c.host.node ~kind:"decision"
-          (Ask.pick_body ~keys:[ Seal.published ~x25519:enc.public () ] ~item:ask_hash ~option:"no")));
+          (Ask.pick_body
+             ~keys:[ Seal.published ~x25519:enc.public () ]
+             ~item:ask_hash ~option:"no")));
   let _, p = run c c.host in
   (match p.settled with
   | [
@@ -1058,7 +1061,9 @@ let lapse () =
   ignore
     (ok
        (Node.write c.roman.node ~kind:"decision"
-          (Ask.pick_body ~keys:[ Seal.published ~x25519:host_key () ] ~item:ask_hash ~option:"yes")));
+          (Ask.pick_body
+             ~keys:[ Seal.published ~x25519:host_key () ]
+             ~item:ask_hash ~option:"yes")));
   ignore (ok (Sync.sync ~transport:c.net c.roman.node));
   let _, p = run c c.host in
   Alcotest.(check int) "open until it lapses" 0 (List.length p.settled);
