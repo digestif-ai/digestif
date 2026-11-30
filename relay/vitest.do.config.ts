@@ -12,9 +12,13 @@ export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
   const vectors = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "node", "mail", "test", "vectors.json"), "utf8")) as {
     seal: { recipients: { private: string; public: string }[] };
+    hybrid: { recipients: { private: string; public: string }[] };
   };
   const sealing = vectors.seal.recipients[0];
   if (sealing === undefined) throw new Error("vectors.json has no seal recipient");
+  // The same X-Wing key as vitest.config.ts: the suite expects the mailer to hold one.
+  const hybrid = vectors.hybrid.recipients[0];
+  if (hybrid === undefined) throw new Error("vectors.json has no hybrid recipient");
   return {
     define: { RELAY_VERSION_STAMP: JSON.stringify(TEST_RELAY_VERSION) },
     plugins: [
@@ -26,6 +30,7 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             MAILER: "1",
             RELAY_SEALING_KEY: sealing.private,
+            RELAY_HYBRID_KEY: hybrid.private,
             RESEND_API_KEY: ["not", "a", "key", String(Date.now())].join("-"),
           },
         },
