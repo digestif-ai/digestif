@@ -99,6 +99,31 @@ test('filters list revoked members: both pickers put a revoked member last', asy
   }
 });
 
+test('filters members fail: a failed read of Members fails the load with the node error page (DIG-918)', async ({ page }) => {
+  await page.route('**/api/v0/members?*', (route) =>
+    route.fulfill({ status: 503, json: [{ code: 'unavailable', message: 'Members are unavailable.' }] })
+  );
+  await page.goto('/questions');
+  await expect(page.getByRole('heading', { name: 'The node did not answer' })).toBeVisible();
+  await expect(page.getByText('Members are unavailable.')).toBeVisible();
+  await expect(page.getByTestId('question-row')).toHaveCount(0);
+  await expect(page.locator('summary', { hasText: 'Filters' })).toHaveCount(0);
+});
+
+test('filters members fail on a later page: the second page of Members failing also fails the load (DIG-918)', async ({ page }) => {
+  // A full first page (200 members, the page size in lib/load.ts) makes the load ask for a second one.
+  const firstPage = Array.from({ length: 200 }, (_, i) => member('ed25519:m' + String(i).padStart(3, '0'), 'Member ' + i, 'active'));
+  await page.route('**/api/v0/members?*', (route) =>
+    route.request().url().includes('cursor=')
+      ? route.fulfill({ status: 500, json: [{ code: 'internal', message: 'Members page two failed.' }] })
+      : route.fulfill({ json: firstPage })
+  );
+  await page.goto('/questions');
+  await expect(page.getByRole('heading', { name: 'The node did not answer' })).toBeVisible();
+  await expect(page.getByText('Members page two failed.')).toBeVisible();
+  await expect(page.getByTestId('question-row')).toHaveCount(0);
+});
+
 test('asked by me: one press turns it on, a second turns it off, with aria-pressed', async ({ page, request }) => {
   const self = ((await (await request.get('/api/v0/members/self', { headers: { 'Digestif-Local': '1' } })).json()) as { identity: string })
     .identity;
