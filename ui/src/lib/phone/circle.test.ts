@@ -130,7 +130,14 @@ describe("the member's hybrid key (docs/protocol.md, Sealing)", () => {
       relays: ['https://relay-1.example']
     });
     await log.write(me, 'device', { ...triple, signature: b64url(signature), enrollment });
-    const keys = { signing: k.signing.privateKey, sealing: k.sealing.privateKey, hybrid: k.hybrid, ed25519: k.ed25519, x25519: k.x25519, code: k.code };
+    const keys = {
+      signing: k.signing.privateKey,
+      sealing: k.sealing.privateKey,
+      hybrid: k.hybrid,
+      ed25519: k.ed25519,
+      x25519: k.x25519,
+      code: k.code
+    };
     const got = await findEnrollment(keys, log.all);
     expect(got?.identity).toBe(me.identity);
     expect(got?.hybrid?.secret).toEqual(memberHybrid);

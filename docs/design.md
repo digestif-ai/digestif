@@ -627,13 +627,14 @@ Encrypted broadcasts arrive later through a per-epoch circle key without a wire 
   the people named in it never agreed to this. Each member checks what their employer allows
   before turning on a source, and every note waits for their approval until they choose auto
   approval.
-- **The recovery phrase is the account.** It derives the identity and encryption keys. Without it,
+- **The recovery phrase is the account.** It derives the identity, encryption and hybrid keys. Without it,
   a lost laptop means rejoining.
 
 ## Architecture
 
 **One binary, OCaml.** The node is one native binary for Mac and Linux: SQLite log, Ed25519
-identity and device keys, X25519 sealed boxes for named items and digests, an HTTPS client to
+identity and device keys, sealed boxes for named items and digests (X25519, and X-Wing beside it:
+protocol.md, Sealing), an HTTPS client to
 the relays, a localhost server for the web UI, a launchd or systemd service, self-update. It holds
 no intelligence. Chosen for type safety, compiler speed, startup time and the OCaml tooling the
 fleet already has.

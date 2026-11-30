@@ -13,7 +13,7 @@ describe('checkPairingCode', () => {
     expect(await checkPairingCode(code)).toEqual({ state: 'ok' });
   });
 
-  it('accepts a p2 code, which carries the phone\'s X-Wing key, wrapped over lines as a long paste is', async () => {
+  it("accepts a p2 code, which carries the phone's X-Wing key, wrapped over lines as a long paste is", async () => {
     const built = await pairingCode(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), new Uint8Array(1216).fill(3));
     expect(built.startsWith('p2.')).toBe(true);
     expect(await checkPairingCode(built)).toEqual({ state: 'ok' });

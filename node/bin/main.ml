@@ -84,6 +84,10 @@ let phrase_check =
                  ("identity_key", `String (Keys.public d.identity));
                  ( "encryption_key",
                    `String (Keys.encryption_public d.encryption) );
+                 ( "hybrid_key",
+                   match Keys.hybrid_public d.encryption with
+                   | Some k -> `String k
+                   | None -> `Null );
                ]))
       $ const ())
 
@@ -149,6 +153,7 @@ let keys =
                      ("device_key", c Node.k_device);
                      ("mail_key", c Node.k_mail);
                      ("encryption_key", c Node.k_encryption);
+                     ("hybrid_key", c Node.k_hybrid);
                      ("root", c Node.k_root);
                      ("keystore", `String node.keystore.backend);
                    ])))
@@ -807,6 +812,24 @@ let device_publish =
                   print_endline hash
               | Error e -> die "%s" e))
       $ data_dir $ role)
+
+(* A node set up before the hybrid key existed takes it from the phrase here, as it does on any
+   act that re-derives the identity; the next pass writes the member's card again carrying it
+   (Digestif_web.Hybrid_card). *)
+let hybrid_key =
+  cmd "hybrid-key"
+    "Derive this member's hybrid (X-Wing) key from the recovery phrase on \
+     stdin and keep it beside the encryption key, so sealed bodies under the \
+     hybrid construction open here. The next pass publishes it on the \
+     member's card. Prints its public half."
+    Term.(
+      const (fun dir ->
+          with_node dir (fun n ->
+              ignore (ok_or_die (Node.identity_from_phrase n (read_phrase ())));
+              match Log.get_config n.log Node.k_hybrid with
+              | Some k -> print_endline k
+              | None -> die "the hybrid key was not kept"))
+      $ data_dir)
 
 let revoke =
   let target =
@@ -4467,6 +4490,7 @@ let main =
       circle;
       post;
       card;
+      hybrid_key;
       Cmd.group
         (Cmd.info "device" ~doc:"Device and mail keys.")
         [ device_publish ];

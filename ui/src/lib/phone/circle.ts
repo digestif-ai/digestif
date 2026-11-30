@@ -148,12 +148,7 @@ export async function findEnrollment(keys: PhoneKeys, envelopes: Stored[]): Prom
     if (s.envelope.kind !== 'device' || b === undefined || str(b['key']) !== me || b['enrollment'] === undefined) continue;
     try {
       if (!(await verifyDevice(b as unknown as Parameters<typeof verifyDevice>[0]))) continue;
-      const e = await openEnrollment(
-        keys.sealing,
-        keys.x25519,
-        { enrollment: b['enrollment'] as unknown as Sealed },
-        keys.hybrid
-      );
+      const e = await openEnrollment(keys.sealing, keys.x25519, { enrollment: b['enrollment'] as unknown as Sealed }, keys.hybrid);
       if (e.identityKey !== str(b['identity_key'])) continue;
       const k = await importEncryptionKey(e.encryptionKey);
       const hybrid = e.hybridKey === undefined ? undefined : await importHybridKey(e.hybridKey);
