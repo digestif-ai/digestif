@@ -2,7 +2,8 @@
 #
 # Tests the relay line's tagging and its migration check against a scratch repository whose origin
 # is a local bare repository: `ci/release.sh relay changed` and `relay tag` (the first relay tag is
-# relay-v0.1.0, a change to a relay release path cuts the next patch, a change elsewhere or only in
+# relay-v0.1.0, a change to a relay release path cuts the next version, x.y.99 followed by x.(y+1).0
+# and 0.1.100 by 0.2.0, a change elsewhere or only in
 # wrangler.jsonc's environments cuts none, a tip already tagged is that tag, and a node tag is never
 # read as a relay tag), the order between relay releases (`relay order` and what `relay tag` does
 # with it: a Durable Object migration step is released alone and deployed before anything after it,
@@ -288,5 +289,38 @@ grep -qF 'could not push relay-v0.1.1' "$tmp/stderr" || fail "the refusal is not
 if git -C "$lost/repo" rev-parse --verify --quiet refs/tags/relay-v0.1.1 >/dev/null; then
   fail "a refused tag was left in the checkout"
 fi
+
+# A patch never passes 99: after x.y.99 comes x.(y+1).0, and a patch already past 99 (the
+# relay-v0.1.100 a release before this rule cut) carries the same way. A repository of its own:
+# `carry WANT [TAG...]` puts each TAG on the first commit, which only the newest-tag read sees,
+# changes the Worker, and expects the relay tag WANT. DIG-605
+c="$tmp/carry"
+git init --quiet --bare --initial-branch=main "$c/origin.git"
+git init --quiet --initial-branch=main "$c/repo"
+git -C "$c/repo" remote add origin "$c/origin.git"
+mkdir -p "$c/repo/ci" "$c/repo/relay/src"
+cp "$root/ci/release.sh" "$root/ci/relay-migrations.sh" "$root/ci/relay-release-paths" "$root/ci/release-paths" "$c/repo/ci/"
+cp "$repo/relay/wrangler.jsonc" "$c/repo/relay/"
+echo 'export default {};' >"$c/repo/relay/src/index.ts"
+git -C "$c/repo" add --all
+git -C "$c/repo" commit --quiet -m "a relay"
+git -C "$c/repo" push --quiet origin HEAD:main
+c_first="$(git -C "$c/repo" rev-parse HEAD)"
+carry() {
+  local want="$1" t
+  shift
+  for t in "$@"; do git -C "$c/repo" tag "relay-v$t" "$c_first"; done
+  echo "// $want" >>"$c/repo/relay/src/index.ts"
+  git -C "$c/repo" commit --quiet -am "the Worker before $want"
+  git -C "$c/repo" push --quiet origin HEAD:main
+  expect "relay-v$want" "$("$c/repo/ci/release.sh" relay tag 2>"$tmp/stderr")" "the relay tag after ${*:-the last one}"
+}
+carry 0.1.99 0.1.98
+carry 0.2.0
+carry 0.2.1
+carry 0.3.0 0.2.99
+carry 0.4.0 0.3.99 0.3.100
+carry 1.0.0 0.9.99 0.99.98 0.99.99
+carry 1.0.1
 
 echo "relay-release-test.sh: ok"
