@@ -305,6 +305,87 @@ test('idea page no adoption', async ({ page }) => {
   await expect(page.getByText('No one has adopted this idea yet.')).toBeVisible();
 });
 
+// The phone layout (DIG-819), read on the Pixel 7 project.
+test('ideas mobile no sideways scroll', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'the phone layout is read on the Pixel 7 project');
+  const sideways = (): Promise<boolean> => page.locator('html').evaluate((n) => n.scrollWidth > n.clientWidth);
+  const long = 'A very long idea title that must wrap and never push the page sideways on a phone ' + 'x'.repeat(60);
+  await page.route('**/api/v0/ideas?*', (route) =>
+    route.fulfill({ json: [row(1, { title: long, you_adopted: true, adoptions: 12 }), row(2, { source_retracted: true })] })
+  );
+  await page.goto('/ideas');
+  await expect(page.getByTestId('idea-row')).toHaveCount(2);
+  expect(await sideways()).toBe(false);
+  // The row stacks the title, then the author and time, then the count.
+  const first = page.getByTestId('idea-row').first();
+  const title = await first.getByTestId('idea-title').boundingBox();
+  const meta = await first.getByTestId('idea-meta').boundingBox();
+  const count = await first.getByTestId('idea-count').boundingBox();
+  expect(meta!.y).toBeGreaterThanOrEqual(title!.y + title!.height - 1);
+  expect(count!.y).toBeGreaterThanOrEqual(meta!.y + meta!.height - 1);
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  expect(await sideways()).toBe(false);
+
+  await playIdea(page, detail({ title: long, quote: long, source: { before: long, quote: long, after: long } }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByTestId('idea-quote')).toBeVisible();
+  expect(await sideways()).toBe(false);
+});
+
+test('ideas mobile filters in viewport', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'the phone layout is read on the Pixel 7 project');
+  await page.goto('/ideas');
+  await expect(page.getByTestId('idea-row')).toHaveCount(25);
+  await page.locator('summary', { hasText: 'Filters' }).click();
+  const panel = page.getByRole('navigation', { name: 'Sort ideas' }).locator('xpath=..');
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+});
+
+// The four flows the ticket names, by case name, over the cases above.
+test('ideas list', async ({ page }) => {
+  await page.goto('/ideas');
+  await expect(page.getByTestId('idea-row')).toHaveCount(25);
+  await expect(page.getByTestId('idea-row').first().getByRole('link')).toHaveAttribute('href', /^\/ideas\/IDEA/);
+  await page.getByRole('button', { name: 'More ideas' }).click();
+  await expect(page.getByTestId('idea-row')).toHaveCount(30);
+});
+
+test('ideas sort and filters', async ({ page }) => {
+  await page.goto('/ideas');
+  await pick(page, 'Sort ideas', 'Most adopted');
+  await expect(page).toHaveURL(/\/ideas\?sort=most_adopted$/);
+  await pick(page, 'Filter by author', 'Gus Vane');
+  await expect(page.getByTestId('idea-row')).toHaveCount(1);
+  await expect(page.getByText('Filters (on)')).toBeVisible();
+});
+
+test('ideas empty states', async ({ page }) => {
+  await page.goto('/ideas');
+  await pick(page, 'Sort ideas', 'Most adopted');
+  await pick(page, 'Filter by author', 'Gus Vane');
+  await pick(page, 'Filter by adopter', 'Me');
+  await expect(page.getByText('No ideas match these filters')).toBeVisible();
+  await page.route('**/api/v0/ideas?*', (route) => route.fulfill({ json: [] }));
+  await page.goto('/ideas');
+  await expect(page.getByText('No ideas yet. Ideas you and others adopt from sources show here.')).toBeVisible();
+});
+
+test('idea page by viewer', async ({ page }) => {
+  await playIdea(page, detail({ you_adopted: true, your_agent: { how: 'as_work', at: '2026-11-06T10:30:00.000Z', credit_item_id: 'itm-credit-2' } }));
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toBeVisible();
+  await playIdea(page, detail());
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
+  await expect(page.getByTestId('idea-adopted-by')).toHaveText('Adopted by (1)');
+});
+
 test('ideas list empty: no ideas shows the empty text', async ({ page }) => {
   await page.route('**/api/v0/ideas?*', (route) => route.fulfill({ json: [] }));
   await page.goto('/ideas');
