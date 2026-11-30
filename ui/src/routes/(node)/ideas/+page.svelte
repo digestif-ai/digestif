@@ -128,19 +128,21 @@
         {@const adopted = ideaYouAdopted(idea)}
         <li class="border-t border-stone-200 first:border-t-0 dark:border-stone-800" data-testid="idea-row">
           <a
-            class="flex min-h-11 items-center gap-3 px-3 py-2 text-sm hover:bg-stone-50 dark:hover:bg-stone-900"
+            class="flex min-h-11 flex-col gap-1 px-3 py-2 text-sm hover:bg-stone-50 sm:flex-row sm:items-center sm:gap-3 dark:hover:bg-stone-900"
             href={href.idea(idea.key)}
           >
             <span class="min-w-0 flex-1">
-              <span class="block" data-testid="idea-title">{idea.title}</span>
-              <span class="dg-muted block text-xs" data-testid="idea-meta">{ideaMeta(idea)}</span>
+              <span class="block break-words" data-testid="idea-title">{idea.title}</span>
+              <span class="dg-muted block text-xs break-words" data-testid="idea-meta">{ideaMeta(idea)}</span>
             </span>
-            {#if retracted !== undefined}<StatusBadge status={retracted} />{/if}
-            {#if adopted !== undefined}<span class="dg-muted shrink-0 text-xs" data-testid="idea-you-adopted">{adopted}</span>{/if}
-            <span
-              class="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600 dark:bg-stone-800 dark:text-stone-300"
-              data-testid="idea-count">{ideaCount(idea.adoptions)}</span
-            >
+            <span class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:gap-3">
+              {#if retracted !== undefined}<StatusBadge status={retracted} />{/if}
+              {#if adopted !== undefined}<span class="dg-muted text-xs" data-testid="idea-you-adopted">{adopted}</span>{/if}
+              <span
+                class="rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600 dark:bg-stone-800 dark:text-stone-300"
+                data-testid="idea-count">{ideaCount(idea.adoptions)}</span
+              >
+            </span>
           </a>
         </li>
       {/each}
