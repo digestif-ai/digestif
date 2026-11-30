@@ -641,8 +641,8 @@ fleet already has.
 
 **Keys on disk.** Device and mail private keys live in the Keychain on macOS and the Secret
 Service (libsecret) on Linux, never in a plain file. The identity and encryption keys are never
-stored; they are derived from the phrase when needed (the encryption key is cached in the Keychain
-for reading, since every read needs it).
+stored; they are derived from the phrase when needed (the encryption key and the X-Wing hybrid
+key beside it are cached in the keystore for reading, since every read needs them).
 
 **The web UI is SvelteKit**, built to static files and embedded in the binary. Feed (notes waiting
 for approval among the messages, Post to the circle beside it), Inbox, Members and Settings, one
