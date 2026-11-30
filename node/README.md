@@ -46,6 +46,7 @@ a node built from source.
 |---|---|
 | Identity (Ed25519) | Derived from the recovery phrase when a device or revoke message is signed, never stored |
 | Encryption (X25519) | Derived from the phrase; cached in the keystore because every read needs it |
+| Hybrid encryption (X-Wing) | Derived from the phrase beside the X25519 key; cached in the keystore the same way, for opening bodies sealed to it |
 | Device (Ed25519) | This machine's key; signs everything but device and revoke messages |
 | Mail (Ed25519) | The chainless key the digest's pre-signed answers ride on |
 
