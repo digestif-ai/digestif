@@ -2,11 +2,6 @@
   "format": "digestif-feed-v0",
   "releases": [
     {
-      "version": "0.2.70",
-      "manifest": "https://github.com/digestif-ai/digestif/releases/download/v0.2.70/manifest.json",
-      "signatures": "https://github.com/digestif-ai/digestif/releases/download/v0.2.70/manifest.sig.json"
-    },
-    {
       "version": "0.2.84",
       "manifest": "https://github.com/digestif-ai/digestif/releases/download/v0.2.84/manifest.json",
       "signatures": "https://github.com/digestif-ai/digestif/releases/download/v0.2.84/manifest.sig.json"
@@ -35,6 +30,11 @@
       "version": "0.3.10",
       "manifest": "https://github.com/digestif-ai/digestif/releases/download/v0.3.10/manifest.json",
       "signatures": "https://github.com/digestif-ai/digestif/releases/download/v0.3.10/manifest.sig.json"
+    },
+    {
+      "version": "0.3.11",
+      "manifest": "https://github.com/digestif-ai/digestif/releases/download/v0.3.11/manifest.json",
+      "signatures": "https://github.com/digestif-ai/digestif/releases/download/v0.3.11/manifest.sig.json"
     }
   ],
   "revocations": []
