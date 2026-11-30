@@ -410,12 +410,23 @@ type detail = {
    is not one [me] reads. The two cases are not told apart. A retracted source is kept. *)
 let detail c ~me wanted =
   let key_of = key in
-  let src c about = Option.map (fun (s, _, _) -> s) (source_any c about) in
-  let rows = count ~src c in
+  (* One source lookup per note, as [listed] does. *)
+  let seen = Hashtbl.create 64 in
+  let lookup about =
+    match Hashtbl.find_opt seen about with
+    | Some s -> s
+    | None ->
+        let s = source_any c about in
+        Hashtbl.replace seen about s;
+        s
+  in
+  let src _ about = Option.map (fun (s, _, _) -> s) (lookup about) in
+  let records = counted_records ~src c in
+  let rows = rows_of (List.map (fun (a, b, i, _) -> (a, b, i)) records) in
   match List.find_opt (fun (r : row) -> r.key = wanted) rows with
   | None -> None
   | Some r -> (
-      match source_any c r.about with
+      match lookup r.about with
       | Some (s, at, retracted) when readable s me ->
           let firsts =
             List.fold_left
@@ -433,7 +444,7 @@ let detail c ~me wanted =
                   }
                   :: acc
                 else acc)
-              [] (counted_records ~src c)
+              [] records
           in
           Some
             {

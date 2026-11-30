@@ -8804,8 +8804,15 @@ module Idea_list = struct
         match Ideas.detail ctx ~me key with
         | None -> not_found ()
         | Some d ->
+            (* A retracted source shows no text, as a retracted message shows none (Api.of_row): the
+               title is the adopter's copy of its words, so it is left empty with the quote. *)
             let l : Ideas.listed =
-              { idea = d.row; writer = d.writer; appeared_at = d.appeared_at }
+              {
+                idea =
+                  (if d.retracted then { d.row with title = "" } else d.row);
+                writer = d.writer;
+                appeared_at = d.appeared_at;
+              }
             in
             let source =
               match (d.retracted, d.row.quote) with

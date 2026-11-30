@@ -11040,9 +11040,77 @@ let idea_detail_404s () =
   in
   ignore (peer_item n quinn (adoption ~about:(Some private_) ~quote:"Idea P" "Idea P"));
   let hidden = Ideas.key ~about:private_ { Ideas.title = "Idea P"; quote = Some "Idea P" } in
-  ignore me;
   Alcotest.(check bool) "a later joiner's key is the same 404" true (get later = unknown);
-  Alcotest.(check bool) "an unreadable key is the same 404" true (get hidden = unknown)
+  Alcotest.(check bool) "an unreadable key is the same 404" true (get hidden = unknown);
+  (* A note this node holds, sent to the member and Quinn: Rory is not among its readers, so the
+     source is found and the guard on its readers is what refuses him. *)
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let shared =
+    peer_item n pia
+      ~to_:(`Members ([ me; id quinn ], [ raw_key my_key; quinn.p_enc.public ]))
+      (question "Shared")
+  in
+  ignore (peer_item n quinn (adoption ~about:(Some shared) ~quote:"Idea S" "Idea S"));
+  let shared_key =
+    Ideas.key ~about:shared { Ideas.title = "Idea S"; quote = Some "Idea S" }
+  in
+  let ctx = ideas_ctx n in
+  Alcotest.(check bool)
+    "a reader gets it" true
+    (Ideas.detail ctx ~me:(id quinn) shared_key <> None);
+  Alcotest.(check bool)
+    "a member who is not among its readers gets none" true
+    (Ideas.detail ctx ~me:(id rory) shared_key = None)
+
+(* credit_item_id is left out when the credit cannot be opened: one sealed to someone else, one this
+   node does not hold, one written by another member than the adopter. *)
+let idea_detail_credit_not_openable () =
+  let n = demo () in
+  let c = session n in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let id p = Keys.public p.p_identity in
+  let src = peer_item n pia (question "A note") in
+  let sealed =
+    peer_item n quinn
+      ~to_:(`Members ([ id pia ], [ pia.p_enc.public ]))
+      (idea_credit ~about:(Some src) ~link:idea_link "Sealed to Pia")
+  in
+  let others = peer_item n pia (idea_credit ~about:(Some src) ~link:idea_link "Pia's") in
+  let adopt ?(who = quinn) title credit =
+    ignore
+      (peer_item n who
+         (adoption ~about:(Some src) ~credit:(Some credit) ~quote:title title))
+  in
+  adopt "Sealed" sealed;
+  adopt "Unheld" "sha256:no-such-credit";
+  adopt "Another's" others;
+  (* The member's own adoption, naming a credit this node does not hold. *)
+  let mine =
+    fst
+      (ok
+         (Node.write n ~kind:"item"
+            (Item.item_body ~to_:Circle ~keys:[]
+               (adoption ~about:(Some src) ~credit:(Some "sha256:none")
+                  ~quote:"Sealed" "Sealed"))))
+  in
+  ignore mine;
+  List.iter
+    (fun title ->
+      let key = Ideas.key ~about:src { Ideas.title; quote = Some title } in
+      let st, r = call n c ("ideas/" ^ key) in
+      Alcotest.(check int) (title ^ " answers") 200 st;
+      List.iter
+        (fun a ->
+          Alcotest.(check bool)
+            (title ^ ": no credit_item_id") true
+            (member "credit_item_id" a = `Null))
+        (list (member "adoptions" r));
+      if title = "Sealed" then
+        Alcotest.(check bool)
+          "your_agent has none either" true
+          (member "credit_item_id" (member "your_agent" r) = `Null))
+    [ "Sealed"; "Unheld"; "Another's" ]
 
 let idea_detail_retracted_source () =
   let n, c, _, pia, _, src, key, _, _ = idea_scene `Third in
@@ -11055,7 +11123,7 @@ let idea_detail_retracted_source () =
   Alcotest.(check bool) "no quote" true (member "quote" r = `Null);
   Alcotest.(check bool) "no source text" true (member "source" r = `Null);
   Alcotest.(check int) "its adopters" 1 (List.length (list (member "adoptions" r)));
-  Alcotest.(check string) "its title" idea_quote (s "title" r)
+  Alcotest.(check string) "no title text either" "" (s "title" r)
 
 (* 5,000 credits: 100 notes, each with 25 ideas adopted by two members. *)
 let ideas_list_scale () =
@@ -19125,6 +19193,8 @@ let () =
           Alcotest.test_case "idea detail: the same adopters for every viewer"
             `Quick idea_detail_same_for_every_viewer;
           Alcotest.test_case "idea detail: one 404" `Quick idea_detail_404s;
+          Alcotest.test_case "idea detail: a credit that cannot be opened"
+            `Quick idea_detail_credit_not_openable;
           Alcotest.test_case "idea detail: a retracted source" `Quick
             idea_detail_retracted_source;
           Alcotest.test_case "ideas list scale" `Slow ideas_list_scale;
