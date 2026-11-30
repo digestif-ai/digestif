@@ -73,7 +73,7 @@
   <h1 class="mb-3 text-xl font-semibold">Pair this phone</h1>
   <section class="dg-card p-4">
     <p class="dg-label mb-1">Pairing code</p>
-    <p class="font-mono text-sm break-all" data-testid="pairing-code">{phone.keys.code}</p>
+    <p class="max-h-24 overflow-y-auto font-mono text-xs break-all" data-testid="pairing-code">{phone.keys.code}</p>
     <div class="mt-3 flex items-center gap-3">
       <button type="button" class="dg-link min-h-11 text-sm" onclick={handleCopy}>{copied ? 'Copied' : 'Copy'}</button>
       <span class="dg-muted text-sm" role="status">Waiting for your laptop</span>

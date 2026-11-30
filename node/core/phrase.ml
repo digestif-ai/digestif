@@ -4,7 +4,13 @@
 
    seed       = PBKDF2-HMAC-SHA512(phrase, "mnemonic", 2048, 64)          (BIP39, no passphrase)
    identity   = Ed25519 seed  HMAC-SHA512(key = "digestif-v0 identity",   seed)[0..32]
-   encryption = X25519 secret HMAC-SHA512(key = "digestif-v0 encryption", seed)[0..32] *)
+   encryption = X25519 secret HMAC-SHA512(key = "digestif-v0 encryption", seed)[0..32]
+   hybrid     = X-Wing secret HMAC-SHA512(key = "digestif-v0 hybrid",     seed)[0..32]
+
+   The hybrid key is a third derivation beside the first two, which it leaves as they were, so every
+   member holds it in the phrase they already have. *)
+
+let ( let* ) = Result.bind
 
 let words =
   lazy
@@ -108,9 +114,11 @@ let derive phrase =
   | Ok p -> (
       let s = seed p in
       let part label = String.sub (Crypto.hmac_sha512 ~key:label s) 0 32 in
+      let* hybrid = Crypto.hybrid_key_of_secret (part "digestif-v0 hybrid") in
       match
         ( Crypto.signing_key_of_seed (part "digestif-v0 identity"),
-          Crypto.encryption_key_of_secret (part "digestif-v0 encryption") )
+          Crypto.encryption_key_of_secret ~hybrid
+            (part "digestif-v0 encryption") )
       with
       | Ok identity, Ok encryption -> Ok { identity; encryption }
       | Error e, _ | _, Error e -> Error e)

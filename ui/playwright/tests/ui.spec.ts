@@ -299,7 +299,7 @@ test.describe('after first run', () => {
 
     // Step 2: the code is checked as it is typed.
     await page.getByLabel('Pairing code').fill('hello');
-    await expect(page.getByTestId('code-check')).toHaveText('Not a pairing code: it starts with p1. and comes from the phone.');
+    await expect(page.getByTestId('code-check')).toHaveText('Not a pairing code: it starts with p2. and comes from the phone.');
     await page.getByLabel('Pairing code').fill(code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A'));
     await expect(page.getByTestId('code-check')).toHaveText("The pairing code's check does not match; retype it.");
     await page.getByLabel('Pairing code').fill(code);

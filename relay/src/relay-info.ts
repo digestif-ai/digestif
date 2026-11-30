@@ -1,6 +1,6 @@
 // GET /v0/relay (docs/protocol.md, Hosted circles): what anyone may read of a relay, unsigned. A
-// founding node reads it to write a circle's relay message (whether it mails and its sealing key's
-// public half), and to see whether the relay hosts new circles now; an operator reads its home
+// founding node reads it to write a circle's relay message (whether it mails and its sealing keys'
+// public halves), and to see whether the relay hosts new circles now; an operator reads its home
 // circle; and the last request on an unprefixed circle route says whether anything still knocks there.
 import { b64url } from "../../conformance/src/encoding.ts";
 import { mailerOf, type HostingLimits } from "./env.ts";
@@ -21,6 +21,7 @@ export async function relayInfo(env: Env, home: string | null, hosting: HostingL
     ...relayVersionField(RELAY_VERSION),
     mailer: mailer !== undefined,
     ...(mailer === undefined ? {} : { encryption_key: `x25519:${b64url(mailer.sealing.publicRaw)}` }),
+    ...(mailer?.hybrid === undefined ? {} : { hybrid_key: `xwing:${b64url(mailer.hybrid.public)}` }),
     hosting: hosting.hosting && room,
     home,
     last_unprefixed_at: last,

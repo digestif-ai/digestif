@@ -34,6 +34,7 @@ conformance/src/admission.ts
 conformance/src/strict-json.ts
 conformance/src/voucher.ts
 node/mail/webcrypto/mail.mjs
+node/mail/webcrypto/xwing.mjs
 
 # The release signer set the relay's admission fold starts from (relay/src/signers.ts): a relay
 # release that carries a new set is how a relay takes one a lost key forced.

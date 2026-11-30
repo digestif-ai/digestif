@@ -13,6 +13,14 @@ describe('checkPairingCode', () => {
     expect(await checkPairingCode(code)).toEqual({ state: 'ok' });
   });
 
+  it("accepts a p2 code, which carries the phone's X-Wing key, wrapped over lines as a long paste is", async () => {
+    const built = await pairingCode(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), new Uint8Array(1216).fill(3));
+    expect(built.startsWith('p2.')).toBe(true);
+    expect(await checkPairingCode(built)).toEqual({ state: 'ok' });
+    expect(await checkPairingCode(built.replace(/(.{64})/g, '$1\n'))).toEqual({ state: 'ok' });
+    expect(await checkPairingCode('p1' + built.slice(2))).toEqual({ state: 'mistyped', message: NOT_A_CODE });
+  });
+
   it('ignores the spaces a paste picked up', async () => {
     expect(await checkPairingCode('  ' + code.slice(0, 20) + ' ' + code.slice(20) + '\n')).toEqual({ state: 'ok' });
   });

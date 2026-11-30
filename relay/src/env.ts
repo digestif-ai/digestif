@@ -1,6 +1,6 @@
 // The relay's configuration: its home circle, the limits, the hosting limits and the mailer, Worker
 // variables and secrets per deployment.
-import { importEncryptionKey, unb64url } from "../../node/mail/webcrypto/mail.mjs";
+import { importEncryptionKey, importHybridKey, unb64url, type HybridKey } from "../../node/mail/webcrypto/mail.mjs";
 
 export interface RelayLimits {
   max_envelope_bytes: number;
@@ -102,6 +102,11 @@ export function hostingOf(env: Env): HostingLimits {
 export interface Mailer {
   /** The relay's X25519 key: digests and mail requests are sealed to its public half. */
   sealing: { privateKey: CryptoKey; publicRaw: Uint8Array<ArrayBuffer> };
+  /**
+   * The relay's X-Wing key (docs/protocol.md, Sealing), when RELAY_HYBRID_KEY is set: it opens a
+   * digest or mail request sealed to it, and GET /v0/relay reports its public half.
+   */
+  hybrid: HybridKey | undefined;
   resendKey: string;
   from: string;
   /** The URL answer links name; the request's origin when unset. */
@@ -133,6 +138,27 @@ function sealingOf(secret: string): Promise<Mailer["sealing"]> {
   return cached;
 }
 
+const cachedHybrid = new Map<string, Promise<HybridKey>>();
+
+/** The X-Wing key, expanded once per isolate: the secret is a base64url raw 32-byte X-Wing decapsulation key. */
+function hybridOf(secret: string): Promise<HybridKey> {
+  let cached = cachedHybrid.get(secret);
+  if (cached === undefined) {
+    cached = (async () => {
+      let raw: Uint8Array<ArrayBuffer>;
+      try {
+        raw = unb64url(secret);
+      } catch {
+        throw new ConfigError("RELAY_HYBRID_KEY must be base64url");
+      }
+      if (raw.length !== 32) throw new ConfigError("RELAY_HYBRID_KEY must be a raw 32-byte X-Wing secret, base64url");
+      return importHybridKey(raw);
+    })();
+    cachedHybrid.set(secret, cached);
+  }
+  return cached;
+}
+
 /** The mailer, when MAILER is "1" (the dinners relay only); undefined on a relay that does not mail. */
 export async function mailerOf(env: Env): Promise<Mailer | undefined> {
   if (env.MAILER !== "1") return undefined;
@@ -141,6 +167,7 @@ export async function mailerOf(env: Env): Promise<Mailer | undefined> {
   const url = env.RELAY_URL === undefined || env.RELAY_URL === "" ? undefined : env.RELAY_URL.replace(/\/+$/, "");
   return {
     sealing: await sealingOf(env.RELAY_SEALING_KEY),
+    hybrid: env.RELAY_HYBRID_KEY === undefined || env.RELAY_HYBRID_KEY === "" ? undefined : await hybridOf(env.RELAY_HYBRID_KEY),
     resendKey: env.RESEND_API_KEY,
     from: env.MAIL_FROM === undefined || env.MAIL_FROM === "" ? DEFAULT_MAIL_FROM : env.MAIL_FROM,
     url,

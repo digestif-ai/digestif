@@ -5,7 +5,12 @@ export type Json =
 
 export interface Sealed {
   alg: string;
-  recipients: { key: string; ephemeral: string; wrapped: string }[];
+  recipients: {
+    key: string;
+    ephemeral?: string;
+    encapsulation?: string;
+    wrapped: string;
+  }[];
   nonce: string;
   ciphertext: string;
 }
@@ -27,15 +32,23 @@ export interface SignedEnvelope {
   body?: unknown;
 }
 
+/** An X-Wing key: its 32-byte secret and its 1216-byte public key. */
+export interface HybridKey {
+  secret: Uint8Array<ArrayBuffer>;
+  public: Uint8Array<ArrayBuffer>;
+}
+
 export interface PhoneKeys {
   signing: CryptoKeyPair;
   sealing: CryptoKeyPair;
+  hybrid: HybridKey;
   ed25519: Uint8Array<ArrayBuffer>;
   x25519: Uint8Array<ArrayBuffer>;
   code: string;
 }
 
 export const ALG: string;
+export const HYBRID_ALG: string;
 export const ENVELOPE_VERSION: number;
 export function b64url(bytes: Uint8Array<ArrayBuffer>): string;
 export function unb64url(text: string): Uint8Array<ArrayBuffer>;
@@ -48,6 +61,11 @@ export function keyTextEd25519(raw: Uint8Array<ArrayBuffer>): string;
 export function keyRawEd25519(text: string): Uint8Array<ArrayBuffer>;
 export function keyTextX25519(raw: Uint8Array<ArrayBuffer>): string;
 export function keyRawX25519(text: string): Uint8Array<ArrayBuffer>;
+export function keyTextXwing(raw: Uint8Array<ArrayBuffer>): string;
+export function keyRawXwing(text: string): Uint8Array<ArrayBuffer>;
+export function importHybridKey(
+  secret: Uint8Array<ArrayBuffer>,
+): Promise<HybridKey>;
 export function importX25519Private(
   privateRaw: Uint8Array<ArrayBuffer>,
   publicRaw: Uint8Array<ArrayBuffer>,
@@ -67,6 +85,7 @@ export function openSealed(
   privateKey: CryptoKey,
   publicRaw: Uint8Array<ArrayBuffer>,
   sealed: Sealed,
+  hybrid?: HybridKey,
 ): Promise<Json>;
 export function openLink(
   idText: string,
@@ -86,14 +105,17 @@ export function checkAnswer(
 export function pairingCode(
   ed25519Raw: Uint8Array<ArrayBuffer>,
   x25519Raw: Uint8Array<ArrayBuffer>,
+  xwingRaw?: Uint8Array<ArrayBuffer>,
 ): Promise<string>;
 export function generatePhoneKeys(): Promise<PhoneKeys>;
 export function openEnrollment(
   sealingPrivateKey: CryptoKey,
   sealingPublicRaw: Uint8Array<ArrayBuffer>,
   deviceBody: { enrollment: Sealed },
+  phoneHybrid?: HybridKey,
 ): Promise<{
   encryptionKey: Uint8Array<ArrayBuffer>;
+  hybridKey: Uint8Array<ArrayBuffer> | undefined;
   identityKey: string;
   relays: string[];
 }>;

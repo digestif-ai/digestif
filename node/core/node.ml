@@ -55,12 +55,25 @@ let k_identity = "identity_key"
 let k_device = "device_key"
 let k_mail = "mail_key"
 let k_encryption = "encryption_key"
+let k_hybrid = "hybrid_key"
 let root t = Log.get_config t.log k_root
 let set_root t h = Log.set_config t.log k_root h
 let ( let* ) = Result.bind
 
-(* Create this machine's device and mail keys, cache the encryption key, and record the public halves.
-   The phrase is read, used and dropped here; nothing derived from it but the encryption key is kept. *)
+(* Cache the member's hybrid key and record its public half. The config entry is what says the
+   keystore holds one, so a node set up before the hybrid key existed pays no keystore read for a key
+   it does not have. *)
+let cache_hybrid t (enc : Crypto.encryption_key) =
+  match enc.hybrid with
+  | None -> Ok ()
+  | Some h ->
+      let* () = Keystore.put_hybrid_key t.keystore "hybrid" h in
+      Log.set_config t.log k_hybrid (Keys.encode_xwing h.hybrid_public);
+      Ok ()
+
+(* Create this machine's device and mail keys, cache the encryption and hybrid keys, and record the
+   public halves. The phrase is read, used and dropped here; nothing derived from it but those two
+   keys is kept. *)
 let init t ~phrase =
   let* derived = Phrase.derive phrase in
   let fresh name =
@@ -81,6 +94,7 @@ let init t ~phrase =
       let* () =
         Keystore.put_encryption_key t.keystore "encryption" derived.encryption
       in
+      let* () = cache_hybrid t derived.encryption in
       Log.set_config t.log k_identity (Keys.public derived.identity);
       Log.set_config t.log k_device (Keys.public device);
       Log.set_config t.log k_mail (Keys.public mail);
@@ -96,16 +110,33 @@ let need what = function
 let device_key t = need "device" (Keystore.get_signing_key t.keystore "device")
 let mail_key t = need "mail" (Keystore.get_signing_key t.keystore "mail")
 
+(* The encryption key, with the hybrid key beside it once this node holds one. *)
 let encryption_key t =
-  need "encryption" (Keystore.get_encryption_key t.keystore "encryption")
+  let* enc =
+    need "encryption" (Keystore.get_encryption_key t.keystore "encryption")
+  in
+  match Log.get_config t.log k_hybrid with
+  | None -> Ok enc
+  | Some _ ->
+      let* hybrid =
+        need "hybrid" (Keystore.get_hybrid_key t.keystore "hybrid")
+      in
+      Ok { enc with hybrid = Some hybrid }
 
-(* The identity, re-derived from the phrase for one signature, checked against the one on record. *)
+(* The identity, re-derived from the phrase for one signature, checked against the one on record. A
+   node set up before the hybrid key existed caches it here, the first time the member enters the
+   phrase on a release that derives it. *)
 let identity_from_phrase t phrase =
   let* d = Phrase.derive phrase in
   match Log.get_config t.log k_identity with
   | Some id when id <> Keys.public d.identity ->
       Error "that recovery phrase belongs to a different identity"
-  | _ -> Ok d.identity
+  | _ ->
+      let* () =
+        if Log.get_config t.log k_hybrid = None then cache_hybrid t d.encryption
+        else Ok ()
+      in
+      Ok d.identity
 
 (* The fold this process last computed for each log, by the log's generation nonce: the generation's
    count and the root it was folded from, and the fold. A fold is never changed once Fold.run returns

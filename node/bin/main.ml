@@ -84,6 +84,10 @@ let phrase_check =
                  ("identity_key", `String (Keys.public d.identity));
                  ( "encryption_key",
                    `String (Keys.encryption_public d.encryption) );
+                 ( "hybrid_key",
+                   match Keys.hybrid_public d.encryption with
+                   | Some k -> `String k
+                   | None -> `Null );
                ]))
       $ const ())
 
@@ -149,6 +153,7 @@ let keys =
                      ("device_key", c Node.k_device);
                      ("mail_key", c Node.k_mail);
                      ("encryption_key", c Node.k_encryption);
+                     ("hybrid_key", c Node.k_hybrid);
                      ("root", c Node.k_root);
                      ("keystore", `String node.keystore.backend);
                    ])))
@@ -768,6 +773,7 @@ let card =
               let body =
                 Bodies.make_card ~name ~agent_name
                   ~encryption_key:(Keys.encryption_public enc)
+                  ?hybrid_key:(Keys.hybrid_public enc) ()
               in
               print_endline (fst (ok_or_die (Node.write n ~kind:"card" body)))))
       $ data_dir $ name $ agent)
@@ -806,6 +812,24 @@ let device_publish =
                   print_endline hash
               | Error e -> die "%s" e))
       $ data_dir $ role)
+
+(* A node set up before the hybrid key existed takes it from the phrase here, as it does on any
+   act that re-derives the identity; the next pass writes the member's card again carrying it
+   (Digestif_web.Hybrid_card). *)
+let hybrid_key =
+  cmd "hybrid-key"
+    "Derive this member's hybrid (X-Wing) key from the recovery phrase on \
+     stdin and keep it beside the encryption key, so sealed bodies under the \
+     hybrid construction open here. The next pass publishes it on the \
+     member's card. Prints its public half."
+    Term.(
+      const (fun dir ->
+          with_node dir (fun n ->
+              ignore (ok_or_die (Node.identity_from_phrase n (read_phrase ())));
+              match Log.get_config n.log Node.k_hybrid with
+              | Some k -> print_endline k
+              | None -> die "the hybrid key was not kept"))
+      $ data_dir)
 
 let revoke =
   let target =
@@ -1181,8 +1205,7 @@ let question_list =
                    (`List
                       (match recent with
                       | None -> Digestif_web.Api.Questions.open_answered c
-                      | Some days ->
-                          Digestif_web.Api.Questions.recent c ~days)))))
+                      | Some days -> Digestif_web.Api.Questions.recent c ~days)))))
       $ data_dir
       $ Arg.(
           value
@@ -2259,7 +2282,7 @@ let set_up (n : Node.t) ~admin_key =
       let phrase = Phrase.generate () in
       let d = ok_or_die (Node.init n ~phrase) in
       ok_or_die (Mail_key.prepare n ~identity:d.identity);
-      (Some phrase, [ "device"; "mail"; "encryption" ])
+      (Some phrase, [ "device"; "mail"; "encryption"; "hybrid" ])
     end
   in
   let admin, keys =
@@ -3153,6 +3176,8 @@ let run =
                 Digestif_web.Api.send_notes n;
                 (* The member's deny list for their phone, when it changed or was never written. *)
                 ignore (Digestif_web.Deny_share.publish n);
+                (* The member's card, written again once this node holds the hybrid key it lacks. *)
+                ignore (Digestif_web.Hybrid_card.publish n);
                 (* ISS-81607: the folders macOS keeps behind Full Disk Access, tried on the
                    first pass after a start and once a day, ahead of any reading. *)
                 Digestif_web.Folder_access.check_if_due n.log
@@ -4247,7 +4272,9 @@ let conformance_keeps (n : Node.t) fold =
              | Some b when r.retracted_by = None -> (
                  match
                    Option.bind
-                     (Digestif_web.Item.open_sealed ~priv:enc.secret b)
+                     (Digestif_web.Item.open_sealed
+                        ~priv:(Digestif_mail.Seal.opener_of enc)
+                        b)
                      Digestif_web.Member_review.of_json
                  with
                  | Some k
@@ -4312,12 +4339,16 @@ let conformance_sync =
       & opt (some string) None
       & info [ "encryption-seed-file" ] ~docv:"FILE")
   in
+  let hybrid_file =
+    Arg.(
+      value & opt (some string) None & info [ "hybrid-seed-file" ] ~docv:"FILE")
+  in
   cmd "sync"
     "Sync a throwaway node holding the given device seed, and the encryption \
-     key it opens sealed bodies with, and print its fold, feed, faults, gaps \
-     and honoured Keeps as JSON."
+     and hybrid keys it opens sealed bodies with, and print its fold, feed, \
+     faults, gaps and honoured Keeps as JSON."
     Term.(
-      const (fun home seed_file relays root encryption_file ->
+      const (fun home seed_file relays root encryption_file hybrid_file ->
           let seed =
             String.trim
               (In_channel.with_open_bin seed_file In_channel.input_all)
@@ -4344,6 +4375,20 @@ let conformance_sync =
               | _ -> die "%s does not hold a base64url 32-byte secret" file)
             encryption_file;
           let n = Node.open_ ~keystore:ks home in
+          Option.iter
+            (fun file ->
+              match
+                B64url.decode
+                  (String.trim
+                     (In_channel.with_open_bin file In_channel.input_all))
+              with
+              | Ok s when String.length s = Xwing.secret_size ->
+                  let h = ok_or_die (Crypto.hybrid_key_of_secret s) in
+                  ok_or_die (Keystore.put_hybrid_key ks "hybrid" h);
+                  Log.set_config n.log Node.k_hybrid
+                    (Keys.encode_xwing h.hybrid_public)
+              | _ -> die "%s does not hold a base64url 32-byte secret" file)
+            hybrid_file;
           Log.set_config n.log Node.k_device (Keys.public key);
           List.iter (Log.add_relay n.log) relays;
           (match (root, Node.root n) with
@@ -4409,7 +4454,7 @@ let conformance_sync =
                            (conformance_keeps n fold)) );
                   ]));
           Node.close n)
-      $ home $ seed_file $ relays $ root $ encryption_file)
+      $ home $ seed_file $ relays $ root $ encryption_file $ hybrid_file)
 
 let main =
   Cmd.group
@@ -4445,6 +4490,7 @@ let main =
       circle;
       post;
       card;
+      hybrid_key;
       Cmd.group
         (Cmd.info "device" ~doc:"Device and mail keys.")
         [ device_publish ];

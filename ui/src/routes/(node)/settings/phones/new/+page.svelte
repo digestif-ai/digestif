@@ -97,7 +97,7 @@
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="p1."
+          placeholder="p2."
           bind:value={code}
         />
         {#if codeMessage}

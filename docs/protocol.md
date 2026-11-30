@@ -11,7 +11,8 @@ v0 is a draft, changes land in v0 itself; the first change after v0 ships bumps 
 ## Encoding
 
 - **Keys**: `ed25519:<base64url, no padding>` for signing keys, `x25519:<base64url>` for
-  encryption keys.
+  encryption keys, `xwing:<base64url>` for hybrid encryption keys (the 1216-byte X-Wing
+  encapsulation key, see "Sealing").
 - **Hashes**: `sha256:<lowercase hex>`.
 - **Signatures**: base64url, no padding, raw 64-byte Ed25519.
 - **Canonical encoding**: JSON Canonicalization Scheme, RFC 8785. Every hash and signature is
@@ -243,11 +244,16 @@ before it signs a revoke. The envelope size limit bounds `mail_read` to about 88
 keys one revoke stops. Losing both a laptop and the recovery phrase means rejoining with a new
 invite.
 
-**card**: `{ "name", "agent_name", "encryption_key": "x25519:..." }`. The encryption key is derived
-from the recovery phrase (see "Encryption", below), so it is the same on every device of a member.
+**card**: `{ "name", "agent_name", "encryption_key": "x25519:...", "hybrid_key": "xwing:..." }`.
+Both keys are derived from the recovery phrase (see "Recovery phrase", below), so they are the same on
+every device of a member. `hybrid_key` is optional: a node writes it once it holds the member's
+hybrid key, and writes the card again, its name and agent name unchanged, when its newest card lacks
+it. A `hybrid_key` that does not decode to a 1216-byte key reads as absent and refuses nothing, so a
+node on this release keeps every card a node on the last one keeps.
 
-**relay**: `{ "url", "mailer": true|false, "encryption_key": "x25519:..." }`. The encryption key is
-present on the mailing relay.
+**relay**: `{ "url", "mailer": true|false, "encryption_key": "x25519:...", "hybrid_key": "xwing:..." }`.
+The encryption key is present on the mailing relay, and the hybrid key beside it once the relay's
+operator has set one (Hosted circles, `GET /v0/relay`), read as on a card.
 
 **release_revocation**, authored by any admitted device key:
 
@@ -494,16 +500,21 @@ refold. Two relays that accepted different joins for one invite are the `join:<i
 
 ## Recovery phrase
 
-The phrase is 24 BIP39 English words (256 bits of entropy with its checksum). Both member keys
-derive from the BIP39 seed, with no passphrase:
+The phrase is 24 BIP39 English words (256 bits of entropy with its checksum). Every member key
+derives from the BIP39 seed, with no passphrase:
 
 | Value | Derivation |
 |---|---|
 | seed | `PBKDF2-HMAC-SHA512(phrase, "mnemonic", 2048 iterations, 64 bytes)` |
 | identity key | Ed25519 key whose 32-byte seed is `HMAC-SHA512(key = "digestif-v0 identity", seed)[0..32]` |
 | encryption key | X25519 key whose 32-byte secret is `HMAC-SHA512(key = "digestif-v0 encryption", seed)[0..32]` |
+| hybrid key | X-Wing key whose 32-byte decapsulation key is `HMAC-SHA512(key = "digestif-v0 hybrid", seed)[0..32]` |
 
-Changing either derivation changes every member's keys, so it bumps the envelope version.
+Changing a derivation changes every member's keys, so it bumps the envelope version. The hybrid key
+is a third derivation beside the first two, which it leaves as they were, so every member holds it
+in the phrase they already have. A node keeps it beside the encryption key: one set up before the
+hybrid key existed derives it the first time the member enters the phrase on a release that knows it
+(pairing a phone is one such time).
 
 ## Retract body
 
@@ -944,7 +955,7 @@ An item addressed to named members and its answers and closes are sealed to ever
 item, the node's own choices and every pick to the member's own card key (a pick on another
 member's choice to the choice's author's too), and a digest to its member's key and the mailing relay's key,
 all with the construction under "Sealing", below. The member's encryption
-keypair is derived from the recovery phrase, so a replacement laptop that rebuilds its log from the
+and hybrid keypairs are derived from the recovery phrase, so a replacement laptop that rebuilds its log from the
 relays can still read its sealed history. Summaries and items addressed to the circle, with their
 answers and closes, are signed plaintext in v0: relay hosts and Cloudflare can read every one, and
 the member docs say so in those words. The epoch is the hook
@@ -952,14 +963,18 @@ for encrypting broadcasts to a per-epoch circle key later without a wire change.
 
 ## Sealing
 
-Every sealed body uses one construction, built only from what WebCrypto offers (X25519, HKDF-SHA256,
-AES-256-GCM), so a Worker opens it with no crypto dependency. A sealed value:
+A sealed body is encrypted once, and the key that encrypts it is wrapped for each recipient by a
+construction the recipient's key type names: an `x25519:` key's by an X25519 exchange, an `xwing:`
+key's by X-Wing, the X25519 plus ML-KEM-768 hybrid KEM of
+[draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/),
+used as published. A sealed value:
 
 ```json
 {
-  "alg": "x25519-hkdf-sha256-a256gcm",
+  "alg": "x25519-hkdf-sha256-a256gcm" | "xwing-hkdf-sha256-a256gcm",
   "recipients": [
-    { "key": "x25519:<recipient>", "ephemeral": "x25519:<ephemeral public>", "wrapped": "<base64url>" }
+    { "key": "x25519:<recipient>", "ephemeral": "x25519:<ephemeral public>", "wrapped": "<base64url>" },
+    { "key": "xwing:<recipient>", "encapsulation": "<base64url, 1120 bytes>", "wrapped": "<base64url>" }
   ],
   "nonce": "<base64url, 12 bytes>",
   "ciphertext": "<base64url>"
@@ -971,13 +986,56 @@ To seal a JSON plaintext `P` to recipient keys `R1..Rn`:
 1. Draw a random 32-byte content key `K` and a random 12-byte nonce `N`.
 2. `ciphertext = AES-256-GCM(K, N, JCS(P), additional data "digestif-v0 sealed")`, the 16-byte tag
    appended.
-3. For each recipient `R`, draw an ephemeral X25519 keypair `E`, compute `S = X25519(E, R)` and
-   refuse an all-zero `S`, derive `W = HKDF-SHA256(ikm S, salt E.public || R as 64 raw bytes,
-   info "digestif-v0 seal", 32 bytes)` and set `wrapped = AES-256-GCM(W, twelve zero bytes, K)`.
-   `W` is used once, so the fixed nonce is safe.
+3. For each recipient `R`, make a shared secret `S` and a salt:
+   - an `x25519:` key: draw an ephemeral X25519 keypair `E`, compute `S = X25519(E, R)` and refuse an
+     all-zero `S`; the salt is `E.public || R` as 64 raw bytes, and the entry's `ephemeral` is
+     `E.public`.
+   - an `xwing:` key: `(S, C) = X-Wing.Encapsulate(R)`, the draft's construction; the salt is
+     `C || R` as raw bytes, and the entry's `encapsulation` is `C`. An all-zero X25519 secret inside
+     X-Wing is refused too, since WebCrypto refuses one.
 
-A reader finds its own key in `recipients`, recomputes `W`, unwraps `K` and decrypts. The recipient
-keys are in the clear: a relay host sees whom a sealed body is for, never what it says.
+   Then derive `W = HKDF-SHA256(ikm S, salt, info "digestif-v0 seal", 32 bytes)` and set
+   `wrapped = AES-256-GCM(W, twelve zero bytes, K)`. `W` is used once, so the fixed nonce is safe.
+4. `alg` is `xwing-hkdf-sha256-a256gcm` when every recipient is an `xwing:` key, and
+   `x25519-hkdf-sha256-a256gcm` otherwise.
+
+A reader finds its own key in `recipients`, preferring its `xwing:` key's entry when the body names
+both of its keys, recomputes `W`, unwraps `K` and decrypts. Under the hybrid alg an `x25519:` entry
+opens nothing: that alg says every recipient's key survives a break of X25519. The recipient keys
+are in the clear: a relay host sees whom a sealed body is for, never what it says.
+
+The alg names the hybrid construction only when the whole body is hybrid, so a reader on a release
+that knows X25519 alone, which refuses any other alg, still opens a body sealed to its X25519 key
+beside another recipient's X-Wing key, and passes over the entry it cannot read. Each recipient's
+entry grows by about 1100 bytes under X-Wing (a 1120-byte encapsulation and a 1622-character key).
+
+Every primitive but ML-KEM is WebCrypto's (X25519, HKDF-SHA256, AES-256-GCM). WebCrypto has no
+ML-KEM, so the mailing relay's Worker and the phone run ML-KEM-768, SHA3 and SHAKE in plain
+JavaScript (`node/mail/webcrypto/xwing.mjs`), with no dependency; the node runs the `mlkem` opam
+package's ML-KEM-768. The draft's own test vectors (`conformance/fixtures/xwing-vectors.json`) hold
+the node, the WebCrypto reference and the conformance suite's `node:crypto` X-Wing to one answer.
+
+### Moving sealing to the hybrid construction
+
+The construction moves in releases, each safe alone and each waiting for the one before to reach
+deployed nodes:
+
+1. **The third member key.** The hybrid key derives from the phrase under its own label, so no
+   existing key changes.
+2. **Readers first.** Node, relay and phone open the hybrid alg and an `xwing:` entry, and publish the
+   hybrid key: the member's on their card, the mailing relay's in its `relay` message and
+   `GET /v0/relay`, a phone's in its pairing code. Nothing seals to an `xwing:` key yet.
+3. **Writers switch per recipient.** A sealer seals to a recipient's `xwing:` key when the recipient
+   publishes one, and to its `x25519:` key otherwise, so a circle with members on the last release
+   keeps working.
+4. **Sealing under the X25519 construction stops** once every member, mailing relay and phone holds a
+   hybrid key. Opening a body sealed under it does not stop.
+
+**What this does not reach.** A body sealed to an X25519 key, under either alg, is open to whoever
+breaks X25519, and a quantum computer running Shor's algorithm does. Every body sealed before a
+reader's hybrid key was in use, and every copy of one a relay host or anyone else already holds,
+stays readable that way; no later release changes that. Signatures need no such move: a signature
+cannot be forged after the fact.
 
 ## The mail key
 
@@ -1198,16 +1256,23 @@ Its circle is that relay's home circle, which it reaches at the address `GET /v0
 names (Hosted circles).
 
 1. The phone generates an Ed25519 signing keypair and an X25519 keypair in WebCrypto, keeps both
-   non-extractable in IndexedDB, and shows a pairing code: `p1.<base64url of the 32-byte Ed25519
-   public key followed by the 32-byte X25519 public key>.<base64url of the first 3 bytes of the
-   sha256 of those 64 bytes>`. The check catches a mistyped or truncated paste.
+   non-extractable in IndexedDB, generates an X-Wing key beside them, kept as raw bytes since
+   WebCrypto makes none, and shows a pairing code: `p2.<base64url of the 32-byte Ed25519 public key,
+   the 32-byte X25519 public key and the 1216-byte X-Wing public key>.<base64url of the first 3
+   bytes of the sha256 of those 1280 bytes>`. The check catches a mistyped or truncated paste; the
+   code is pasted, and whitespace or line breaks a paste picked up are ignored. A phone app before
+   the hybrid key shows `p1.` with the first 64 bytes alone, which a node still takes.
 2. The member pastes the code into the local UI. The node derives the identity key from the phrase,
    signs a `device` body admitting the phone's key with `role: "device"`, and adds an `enrollment`
-   field outside the signed triple: sealed to the phone's X25519 key, the plaintext
-   `{ "encryption_key": "<the member's X25519 private key, base64url>", "identity_key", "relays" }`.
-   The laptop's device key appends it.
+   field outside the signed triple. For a `p2` code it is sealed to the phone's X-Wing key alone,
+   the plaintext `{ "encryption_key": "<the member's X25519 private key, base64url>",
+   "hybrid_key": "<the member's X-Wing decapsulation key, base64url>", "identity_key", "relays" }`.
+   For a `p1` code it is sealed to the phone's X25519 key and carries no `hybrid_key`, since anything
+   sealed to an X25519 key alone is open to whoever breaks X25519. The laptop's device key appends it.
 3. The phone signs `GET /v0/envelopes` with its own key until the relay admits it, finds its
-   `device` envelope, opens the enrollment and keeps the encryption key in IndexedDB.
+   `device` envelope, opens the enrollment and keeps the encryption key in IndexedDB, and the
+   hybrid key beside it when the enrollment carries one. A phone paired with a `p1` code holds no
+   hybrid key: pairing it again is how it gets one.
 
 From then on the phone reads the member's Inbox: every `item` another member addressed to the
 circle, read as the signed plaintext it is; every `item` addressed to the member by name, opened with
@@ -1260,9 +1325,10 @@ Three routes are the relay's own, outside every circle (and also answered under 
 
 - `GET /v0/version`, unsigned (Relay version).
 - `GET /v0/relay`, unsigned: `{ "relay_version", "mailer": true|false, "encryption_key":
-  "x25519:...", "hosting": true|false, "home": "sha256:..."|null, "last_unprefixed_at":
-  "<time>"|null }`. `encryption_key` is the mailing relay's sealing key, present when `mailer` is
-  true: a founding node writes the circle's `relay` message from it. `hosting` says whether the relay
+  "x25519:...", "hybrid_key": "xwing:...", "hosting": true|false, "home": "sha256:..."|null,
+  "last_unprefixed_at": "<time>"|null }`. `encryption_key` is the mailing relay's sealing key,
+  present when `mailer` is true, and `hybrid_key` its X-Wing key, present beside it once the
+  operator has set one: a founding node writes the circle's `relay` message from them. `hosting` says whether the relay
   opens a new circle now. `home` is the home circle's root. `last_unprefixed_at` is the last request
   on a circle route without a circle's address (below).
 - `GET /v0/invites/<invite key>`, the bootstrap read across every hosted circle: an invite key is
@@ -1364,6 +1430,7 @@ The repo's conformance suite runs these against any relay and any node:
   bound to an identity, and authored by a device of the identity its key is bound to, revokes a
   member whose identity holds no key of the set; one of an identity a key of the set is bound to, by
   a key outside the set, or authored by another member's device is refused.
+- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, and one sealed to its X25519 key beside another recipient's X-Wing key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
 - Keep: a relay accepts a `keep` from an admitted author as content, checking only the envelope, and
   serves it, its sealed body intact, to a reader admitted before it; a node honours a Keep only from
   a device of an identity bound to a key of the signer set at its `created_at`, and ignores any

@@ -31,8 +31,7 @@ let add (node : Node.t) ~phrase ~code =
   let* body =
     as_
       (fun m -> Pairing_code m)
-      (Phone.device_body ~identity_key:identity ~encryption_priv:enc.secret
-         ~relays code)
+      (Phone.device_body ~identity_key:identity ~encryption:enc ~relays code)
   in
   let* hash, _ =
     as_ (fun m -> Not_signed m) (Node.write node ~kind:"device" body)

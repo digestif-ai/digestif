@@ -19,6 +19,9 @@ import {
   openSealed,
   pairingCode,
   seal,
+  HYBRID_ALG,
+  ALG,
+  importHybridKey,
   unb64url,
   b64url as b64,
   verifyEnvelope,
@@ -27,6 +30,71 @@ import {
 const vectors = JSON.parse(
   readFileSync(process.env.DIGESTIF_MAIL_VECTORS ?? new URL("../test/vectors.json", import.meta.url), "utf8"),
 );
+
+import * as xwing from "./xwing.mjs";
+
+const xwingVectors = JSON.parse(
+  readFileSync(process.env.DIGESTIF_XWING_VECTORS ?? new URL("../test/xwing_vectors.json", import.meta.url), "utf8"),
+);
+const hex = (s) => Uint8Array.from(s.match(/../g), (h) => parseInt(h, 16));
+const toHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+test("X-Wing matches the draft's vectors", async () => {
+  assert.equal(xwingVectors.length, 3);
+  for (const v of xwingVectors) {
+    const pk = await xwing.publicKey(hex(v.seed));
+    assert.equal(toHex(pk), v.pk);
+    const { ss, ct } = await xwing.encapsulateDerand(pk, hex(v.eseed));
+    assert.equal(toHex(ct), v.ct);
+    assert.equal(toHex(ss), v.ss);
+    assert.equal(toHex(await xwing.decapsulate(hex(v.seed), hex(v.ct))), v.ss);
+  }
+});
+
+test("FIPS 202 known answers", () => {
+  const abc = new TextEncoder().encode("abc");
+  assert.equal(toHex(xwing.sha3_256(abc)), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+  assert.equal(
+    toHex(xwing.sha3_512(abc)),
+    "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0",
+  );
+  assert.equal(toHex(xwing.shake128(new Uint8Array(), 32)), "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26");
+  assert.equal(toHex(xwing.shake256(new Uint8Array(), 32)), "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f");
+  // A message longer than one block of every rate.
+  const long = new Uint8Array(200).fill(0xa3);
+  assert.equal(toHex(xwing.sha3_256(long)), "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787");
+});
+
+test("opens what the node sealed to X-Wing keys", async () => {
+  const v = vectors.hybrid;
+  assert.equal(v.sealed.alg, HYBRID_ALG);
+  assert.equal(v.mixed.alg, ALG);
+  const unrelated = await keyOf(vectors.seal.recipients[1]);
+  for (const r of v.recipients) {
+    const hybrid = await importHybridKey(unb64url(r.private));
+    assert.deepEqual(hybrid.public, unb64url(r.public));
+    assert.equal(jcs(await openSealed(unrelated[0], unrelated[1], v.sealed, hybrid)), v.plaintext_jcs);
+  }
+  const first = await importHybridKey(unb64url(v.recipients[0].private));
+  assert.equal(jcs(await openSealed(unrelated[0], unrelated[1], v.mixed, first)), v.plaintext_jcs);
+  // The mixed body's X25519 recipient opens it with its X25519 key alone, as the last release does.
+  const [priv, pub] = await keyOf(vectors.seal.recipients[0]);
+  assert.equal(jcs(await openSealed(priv, pub, v.mixed)), v.plaintext_jcs);
+  await assert.rejects(openSealed(priv, pub, v.sealed), /not sealed to this key/);
+  await assert.rejects(openSealed(priv, pub, { ...v.mixed, alg: HYBRID_ALG }), /hybrid alg/);
+});
+
+test("seals to X-Wing keys what it opens", async () => {
+  const a = await xwing.generate();
+  const [priv, pub] = await keyOf(vectors.seal.recipients[0]);
+  const sealed = await seal([a.public], { q: 1 });
+  assert.equal(sealed.alg, HYBRID_ALG);
+  assert.deepEqual(await openSealed(priv, pub, sealed, a), { q: 1 });
+  const mixed = await seal([a.public, pub], { q: 2 });
+  assert.equal(mixed.alg, ALG);
+  assert.deepEqual(await openSealed(priv, pub, mixed), { q: 2 });
+  assert.deepEqual(await openSealed(priv, pub, mixed, a), { q: 2 });
+});
 
 const keyOf = async ({ private: priv, public: pub }) => [
   await importX25519Private(unb64url(priv), unb64url(pub)),
@@ -74,8 +142,9 @@ test("a tampered decision does not verify", async () => {
 test("pairing code matches the node's", async () => {
   const v = vectors.pairing;
   assert.equal(await pairingCode(unb64url(v.ed25519), unb64url(v.x25519)), v.code);
+  assert.equal(await pairingCode(unb64url(v.ed25519), unb64url(v.x25519), unb64url(v.xwing)), v.code_p2);
   const phone = await generatePhoneKeys();
-  assert.match(phone.code, /^p1\.[A-Za-z0-9_-]{86}\.[A-Za-z0-9_-]{4}$/);
+  assert.match(phone.code, /^p2\.[A-Za-z0-9_-]{1707}\.[A-Za-z0-9_-]{4}$/);
 });
 
 test("signs a request exactly as the node does", async () => {
@@ -145,6 +214,17 @@ test("opens an enrollment sealed to the phone", async () => {
   assert.equal(opened.identityKey, "ed25519:x");
   assert.deepEqual(opened.relays, ["https://relay-1.example"]);
   assert.equal(opened.encryptionKey.length, 32);
+  assert.equal(opened.hybridKey, undefined);
+  // A p2 phone's enrollment is sealed to its X-Wing key and carries the member's hybrid key.
+  const hybrid = await seal([phone.hybrid.public], {
+    encryption_key: "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+    hybrid_key: "EhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhI",
+    identity_key: "ed25519:x",
+    relays: [],
+  });
+  await assert.rejects(openEnrollment(phone.sealing.privateKey, phone.x25519, { enrollment: hybrid }));
+  const both = await openEnrollment(phone.sealing.privateKey, phone.x25519, { enrollment: hybrid }, phone.hybrid);
+  assert.equal(both.hybridKey.length, 32);
 });
 
 test("checks a device body's identity signature", async () => {

@@ -48,7 +48,8 @@ let card (m : member) name agent_name =
     (ok
        (Node.write m.node ~kind:"card"
           (Bodies.make_card ~name ~agent_name
-             ~encryption_key:(Keys.encryption_public enc))))
+             ~encryption_key:(Keys.encryption_public enc)
+             ())))
 
 let make_circle () =
   let host = member () and roman = member () in
@@ -1233,9 +1234,13 @@ let phone_pairing () =
   let c = make_circle () in
   let phone = Crypto.generate_signing_key () in
   let phone_x_priv = Mail_crypto.X25519.generate () in
+  let phone_xwing =
+    Result.get_ok (Crypto.hybrid_key_of_secret (Crypto.random 32))
+  in
   let code =
-    Phone.pairing_code ~ed25519:phone.pub
+    Phone.pairing_code ~xwing:phone_xwing.hybrid_public ~ed25519:phone.pub
       ~x25519:(Mail_crypto.X25519.public phone_x_priv)
+      ()
   in
   (match Phones.add c.host.node ~phrase:c.roman.phrase ~code with
   | Error (Phones.Recovery_phrase _) -> ()
@@ -1263,14 +1268,18 @@ let phone_pairing () =
         | None -> false)
       (Log.of_kind c.host.node.log "device")
   in
-  let secret, identity, relays =
+  let secret, identity, relays, hybrid =
     ok
-      (Phone.open_enrollment ~phone_x25519_priv:phone_x_priv
+      (Phone.open_enrollment ~phone_xwing ~phone_x25519_priv:phone_x_priv
          (Option.get row.signed.body))
   in
-  Alcotest.(check string)
-    "the member's encryption key" (ok (Node.encryption_key c.host.node)).secret
-    secret;
+  let enc = ok (Node.encryption_key c.host.node) in
+  Alcotest.(check string) "the member's encryption key" enc.secret secret;
+  Alcotest.(check (option string))
+    "the member's hybrid key, to a p2 phone"
+    (Option.map (fun (h : Crypto.hybrid_key) -> h.hybrid_secret) enc.hybrid)
+    hybrid;
+  Alcotest.(check bool) "the node holds one" true (enc.hybrid <> None);
   Alcotest.(check string) "identity" c.host.identity identity;
   Alcotest.(check (list string)) "relays" [ mailing; "https://b.test" ] relays
 

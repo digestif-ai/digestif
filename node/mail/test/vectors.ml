@@ -50,6 +50,34 @@ let () =
   in
   let phone_ed = (Crypto.signing_key_of_seed_exn (bytes 32 0x0b)).pub in
   let phone_x = Mail_crypto.X25519.public (bytes 32 0x0c) in
+  (* The hybrid construction: one body sealed to two X-Wing keys (the hybrid alg), and one sealed
+     to an X-Wing key beside an X25519 key (the X25519 alg, which a reader on the last release
+     opens). *)
+  let h1 = bytes 32 0x12 and h2 = bytes 32 0x13 in
+  let hybrid_sealed =
+    Seal.seal_to_with ~content_key:(bytes 32 0x14) ~nonce:(bytes 12 0x15)
+      ~ephemerals:[ bytes 64 0x16; bytes 64 0x17 ]
+      ~recipients:[ Seal.Xwing (Xwing.public h1); Seal.Xwing (Xwing.public h2) ]
+      plaintext
+  in
+  let mixed_sealed =
+    Seal.seal_to_with ~content_key:(bytes 32 0x18) ~nonce:(bytes 12 0x19)
+      ~ephemerals:[ bytes 64 0x1a; bytes 32 0x1b ]
+      ~recipients:
+        [
+          Seal.Xwing (Xwing.public h1);
+          Seal.X25519 (Mail_crypto.X25519.public r1);
+        ]
+      plaintext
+  in
+  let phone_xwing = Xwing.public (bytes 32 0x1c) in
+  let h priv =
+    `Assoc
+      [
+        ("private", `String (b64 priv));
+        ("public", `String (b64 (Xwing.public priv)));
+      ]
+  in
   let x priv =
     `Assoc
       [
@@ -65,6 +93,14 @@ let () =
             [
               ("recipients", `List [ x r1; x r2 ]);
               ("sealed", sealed);
+              ("plaintext_jcs", `String (Jcs.encode plaintext));
+            ] );
+        ( "hybrid",
+          `Assoc
+            [
+              ("recipients", `List [ h h1; h h2 ]);
+              ("sealed", hybrid_sealed);
+              ("mixed", mixed_sealed);
               ("plaintext_jcs", `String (Jcs.encode plaintext));
             ] );
         ( "link",
@@ -105,8 +141,13 @@ let () =
               ("ed25519", `String (b64 phone_ed));
               ("x25519", `String (b64 phone_x));
               ( "code",
-                `String (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x)
-              );
+                `String
+                  (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x ()) );
+              ("xwing", `String (b64 phone_xwing));
+              ( "code_p2",
+                `String
+                  (Phone.pairing_code ~xwing:phone_xwing ~ed25519:phone_ed
+                     ~x25519:phone_x ()) );
             ] );
       ]
   in

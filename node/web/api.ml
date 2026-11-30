@@ -2435,7 +2435,8 @@ module Names = struct
         Result.bind (Node.encryption_key node) (fun enc ->
             Node.write node ~kind:"card"
               (Bodies.make_card ~name:member_name ~agent_name
-                 ~encryption_key:(Keys.encryption_public enc)))
+                 ~encryption_key:(Keys.encryption_public enc)
+                 ?hybrid_key:(Keys.hybrid_public enc) ()))
       in
       match card with
       | Error e -> Error (None, e)
@@ -3404,7 +3405,9 @@ module Inbox = struct
       I.forget_read l
         (List.filter
            (fun h ->
-             match Log.find l h with Some r -> not (in_force c r) | None -> false)
+             match Log.find l h with
+             | Some r -> not (in_force c r)
+             | None -> false)
            (I.read_hashes ?authors l))
     end;
     let each kind f =
@@ -3485,7 +3488,9 @@ module Inbox = struct
     | Some enc ->
         let l = log c in
         let change, fold_state = Fold_keys.change l ~config:k_fold c.fold in
-        index_pass c ~priv:enc.secret ~change ~fold_state
+        index_pass c
+          ~priv:(Digestif_mail.Seal.opener_of enc)
+          ~change ~fold_state
 
   let index c = catch_up c (fun () -> index_now c)
 
@@ -3993,10 +3998,7 @@ module Inbox = struct
           ("answerers", `List (List.map (member_ref c) answerers));
         ]
       @ opt "last_answer_at" last
-      @
-      match unblocked_by with
-      | Some j -> [ ("unblocked_by", j) ]
-      | None -> [])
+      @ match unblocked_by with Some j -> [ ("unblocked_by", j) ] | None -> [])
 
   (* GET /questions (DIG-795): one page of every question the member can read, newest first
      (Store.Items.questions). Reads only: no Prompts.sync, and nothing is marked read or sent. *)
@@ -4032,7 +4034,8 @@ module Inbox = struct
           Error (invalid ~field:name name ("Give " ^ name ^ " only once."))
       | [ v ] -> (
           match Ptime.of_rfc3339 ~sub:true v with
-          | Ok (t, _, n) when n = String.length v -> Ok (Some (Ptime.to_float_s t))
+          | Ok (t, _, n) when n = String.length v ->
+              Ok (Some (Ptime.to_float_s t))
           | _ ->
               Error
                 (invalid ~field:name name
@@ -4186,47 +4189,47 @@ module Inbox = struct
                 List.iter
                   (fun (i : Ideas.idea) ->
                     let record : Item.t =
-                        {
-                          kind = "notice";
-                          subject = Some "adoption";
-                          voice = item.voice;
-                          title = i.title;
-                          detail = "";
-                          about = Some about;
-                          quote = i.quote;
-                          options = [];
-                          default = None;
-                          deadline = None;
-                          adopted =
-                            Some (Option.value item.adopted ~default:"as_work");
-                          link = None;
-                          credit = Some hash;
-                        }
-                      in
-                      let to_ = Item.Members readers in
-                      let body = Item.item_body ~to_ ~keys record in
-                      if
-                        deny_check c ~count:false (Item.words record) = None
-                        && String.length (Yojson.Safe.to_string body)
-                           + envelope_overhead
-                           <= envelope_cap
-                      then (
-                        let id = "item-" ^ Store.random_id () in
-                        I.add (log c) ~id ~author:me ~item:record ~to_
-                          ~created_at:(Time_fmt.now ()) ();
-                        match
-                          sign { c with on_write = ignore } ~kind:"item" body
-                        with
-                        | Error _ -> I.discard (log c) id
-                        | Ok h ->
-                            let at =
-                              Option.value (envelope_time c h)
-                                ~default:(Time_fmt.now ())
-                            in
-                            I.sent (log c) id ~hash:h ~at
-                              ~closes_unix:
-                                (Item.closes_at ~kind:"notice" ~sent:(unix at)
-                                   ~deadline:None ~answered:false)))
+                      {
+                        kind = "notice";
+                        subject = Some "adoption";
+                        voice = item.voice;
+                        title = i.title;
+                        detail = "";
+                        about = Some about;
+                        quote = i.quote;
+                        options = [];
+                        default = None;
+                        deadline = None;
+                        adopted =
+                          Some (Option.value item.adopted ~default:"as_work");
+                        link = None;
+                        credit = Some hash;
+                      }
+                    in
+                    let to_ = Item.Members readers in
+                    let body = Item.item_body ~to_ ~keys record in
+                    if
+                      deny_check c ~count:false (Item.words record) = None
+                      && String.length (Yojson.Safe.to_string body)
+                         + envelope_overhead
+                         <= envelope_cap
+                    then (
+                      let id = "item-" ^ Store.random_id () in
+                      I.add (log c) ~id ~author:me ~item:record ~to_
+                        ~created_at:(Time_fmt.now ()) ();
+                      match
+                        sign { c with on_write = ignore } ~kind:"item" body
+                      with
+                      | Error _ -> I.discard (log c) id
+                      | Ok h ->
+                          let at =
+                            Option.value (envelope_time c h)
+                              ~default:(Time_fmt.now ())
+                          in
+                          I.sent (log c) id ~hash:h ~at
+                            ~closes_unix:
+                              (Item.closes_at ~kind:"notice" ~sent:(unix at)
+                                 ~deadline:None ~answered:false)))
                   owed))
 
   (* The credit [r] was just signed as [hash]: with the setting on, its records. *)
@@ -4267,9 +4270,7 @@ module Inbox = struct
         let written credit =
           List.filter_map
             (fun (r : I.row) ->
-              if
-                r.item.subject = Some "adoption"
-                && r.item.credit = Some credit
+              if r.item.subject = Some "adoption" && r.item.credit = Some credit
               then Some (r.item.title, r.item.quote)
               else None)
             own
@@ -4280,9 +4281,10 @@ module Inbox = struct
             | Some hash
               when r.item.subject = Some "credit"
                    && unix r.created_at >= unix since
-                   && (match Log.find (log c) hash with
-                      | Some row -> row.retracted_by = None
-                      | None -> false) ->
+                   &&
+                   match Log.find (log c) hash with
+                   | Some row -> row.retracted_by = None
+                   | None -> false ->
                 write_adoption_records c ~me ~item:r.item ~hash
                   ~have:(written hash)
             | _ -> ())
@@ -4588,9 +4590,7 @@ module Inbox = struct
         match answer with
         | Some a
           when not
-                 (List.exists
-                    (fun (x : I.answer) -> x.a_hash = a)
-                    (answers c r)
+                 (List.exists (fun (x : I.answer) -> x.a_hash = a) (answers c r)
                  || List.exists
                       (fun (_, (m : msg)) -> m.hash = a)
                       (note_replies c r)) ->
@@ -6071,8 +6071,7 @@ module Inbox_agent = struct
     let pending = ref false in
     String.iter
       (fun ch ->
-        if ch = ' ' || ch = '\t' || ch = '\r' || ch = '\n' then
-          pending := true
+        if ch = ' ' || ch = '\t' || ch = '\r' || ch = '\n' then pending := true
         else begin
           if !pending && Buffer.length b > 0 then Buffer.add_char b ' ';
           pending := false;
@@ -6894,7 +6893,9 @@ module Questions = struct
   let recent c ~days =
     Inbox.index c;
     let since = c.now -. (float_of_int days *. 86400.) in
-    let asked (r : I.row) = unix (Option.value r.sent_at ~default:r.created_at) in
+    let asked (r : I.row) =
+      unix (Option.value r.sent_at ~default:r.created_at)
+    in
     I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
     |> List.filter (fun (r : I.row) ->
         r.item.kind = "question" && Inbox.own c r && r.hash <> None
@@ -6905,7 +6906,9 @@ module Questions = struct
         | `Assoc fields ->
             `Assoc
               (fields
-              @ [ ("state", str (if Inbox.closed c r then "closed" else "open")) ])
+              @ [
+                  ("state", str (if Inbox.closed c r then "closed" else "open"));
+                ])
         | j -> j)
 
   (* The agent closes [id], naming [answer]: one of the questions the closer reads, and one of its
@@ -7381,7 +7384,7 @@ module Approvals = struct
     | None -> ()
     | Some enc ->
         let l = log c in
-        let priv = enc.secret in
+        let priv = Digestif_mail.Seal.opener_of enc in
         (* DIG-101: an approval or an answer signed by a key the fold did not know yet was kept as
            unreadable; opened again once that key's reading changes, as on a node that had the
            admission first. Only what a changed key signed is opened again (DIG-236). *)
@@ -7966,7 +7969,11 @@ module Review = struct
                   match Item.to_of b with Some (Members l) -> l | _ -> []
                 in
                 match
-                  Option.bind (Item.open_sealed ~priv:enc.secret b) R.of_json
+                  Option.bind
+                    (Item.open_sealed
+                       ~priv:(Digestif_mail.Seal.opener_of enc)
+                       b)
+                    R.of_json
                 with
                 | None -> ()
                 | Some k -> (
@@ -8779,7 +8786,8 @@ module Idea_list = struct
     in
     [ ("how", str a.how) ]
     @ (if me = writer then
-         opt "link" (Option.bind credit (fun (r : Store.Items.row) -> r.item.link))
+         opt "link"
+           (Option.bind credit (fun (r : Store.Items.row) -> r.item.link))
        else [])
     @ [ ("at", str a.at) ]
     @ opt "credit_item_id"
@@ -8851,9 +8859,7 @@ module Idea_list = struct
                            `Assoc (record_fields c ~me ~writer:d.writer a) );
                        ]
                    | None -> [])
-                 @ [
-                     ("related", `List (List.map str d.related));
-                   ])))
+                 @ [ ("related", `List (List.map str d.related)) ])))
 
   let list c query =
     Inbox.index c;
@@ -8882,7 +8888,8 @@ module Idea_list = struct
         | Some s -> (
             match Ideas.position_of_cursor sort s with
             | Some p -> Ok (Some p)
-            | None -> Error (invalid ~field:"cursor" "cursor" "Not a valid cursor."))
+            | None ->
+                Error (invalid ~field:"cursor" "cursor" "Not a valid cursor."))
       in
       Ok (sort, author, adopter, limit, after)
     with
@@ -8903,8 +8910,8 @@ module Idea_list = struct
               Ideas.listed ctx ~me
               |> List.filter (fun (l : Ideas.listed) ->
                   (match author with
-                  | None -> true
-                  | Some a -> Ideas.(l.writer) = a)
+                    | None -> true
+                    | Some a -> Ideas.(l.writer) = a)
                   &&
                   match adopter with
                   | None -> true

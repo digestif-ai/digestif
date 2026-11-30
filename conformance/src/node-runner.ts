@@ -1,11 +1,12 @@
 // How the suite drives a node: the node adapter contract (conformance/README.md, "Testing a node").
 //
 //   <node command> sync --home <empty dir> --device-seed-file <file> [--encryption-seed-file <file>]
-//     --relay <url> [--relay <url>...]
+//     [--hybrid-seed-file <file>] --relay <url> [--relay <url>...]
 //
 // The node starts from an empty home, signs its relay requests with the device key whose 32-byte
 // Ed25519 seed (base64url) is in the file, opens sealed bodies with the X25519 key whose 32-byte
-// secret (base64url) is in the encryption seed file when one is given, syncs every relay in the
+// secret (base64url) is in the encryption seed file when one is given, and with the X-Wing key whose
+// 32-byte secret (base64url) is in the hybrid seed file when one is given, syncs every relay in the
 // order given, prints one JSON NodeState on stdout and exits 0.
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Signer } from "./keys.ts";
 import type { NodeState } from "./reference-node.ts";
-import type { EncryptionKey } from "./sealing.ts";
+import type { EncryptionKey, HybridKey } from "./sealing.ts";
 
 const run = promisify(execFile);
 
@@ -27,8 +28,11 @@ export class NodeRunner {
     this.command = command.trim().split(/\s+/);
   }
 
-  /** `encryption` is the key the node opens sealed bodies with: a Keep sealed to it is one the node can honour. */
-  async sync(device: Signer, relays: string[], encryption?: EncryptionKey): Promise<NodeState> {
+  /**
+   * `encryption` is the key the node opens sealed bodies with, and `hybrid` its X-Wing key beside it:
+   * a Keep sealed to either is one the node can honour.
+   */
+  async sync(device: Signer, relays: string[], encryption?: EncryptionKey, hybrid?: HybridKey): Promise<NodeState> {
     const home = mkdtempSync(join(tmpdir(), "digestif-node-"));
     try {
       const seedFile = join(home, "device-seed");
@@ -38,6 +42,11 @@ export class NodeRunner {
         const encryptionFile = join(home, "encryption-seed");
         writeFileSync(encryptionFile, `${encryption.secretText}\n`, { mode: 0o600 });
         encryptionArgs.push("--encryption-seed-file", encryptionFile);
+      }
+      if (hybrid !== undefined) {
+        const hybridFile = join(home, "hybrid-seed");
+        writeFileSync(hybridFile, `${hybrid.secretText}\n`, { mode: 0o600 });
+        encryptionArgs.push("--hybrid-seed-file", hybridFile);
       }
       const nodeHome = join(home, "home");
       const [program, ...rest] = this.command;

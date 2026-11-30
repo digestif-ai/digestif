@@ -134,7 +134,9 @@ type t = {
 let adoption_subject = function Some "adoption" -> true | _ -> false
 
 (* The subjects whose [adopted] is read: a credit's and an adoption record's. *)
-let adopted_subject = function Some ("credit" | "adoption") -> true | _ -> false
+let adopted_subject = function
+  | Some ("credit" | "adoption") -> true
+  | _ -> false
 
 (* DIG-124: the subjects that carry where an idea was filed. *)
 let link_subject = function Some ("work" | "credit") -> true | _ -> false
@@ -245,7 +247,9 @@ let of_json j =
     | _ -> None
   in
   let* () =
-    if subject = Some "adoption" && (non_blank "about" = None || non_blank "credit" = None)
+    if
+      subject = Some "adoption"
+      && (non_blank "about" = None || non_blank "credit" = None)
     then Error "an adoption record needs about and credit"
     else Ok ()
   in
@@ -365,7 +369,7 @@ let pick_body ~item ~keys ~option : Yojson.Safe.t =
 let open_sealed ~priv body =
   match get "sealed" body with
   | None -> None
-  | Some s -> Result.to_option (Digestif_mail.Seal.open_ ~priv s)
+  | Some s -> Result.to_option (Digestif_mail.Seal.open_with priv s)
 
 (* The item an "item" body carries, when this member can read it: every circle item, and a named
    one sealed to them. A malformed or unknown item reads as None, as one sealed to someone else. *)

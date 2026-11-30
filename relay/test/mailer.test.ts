@@ -30,6 +30,8 @@ let ada: Member;
 let mailKey: Author;
 let node: Node;
 const relayKey = unb64url(vectors.seal.recipients[0]!.public);
+const relayHybridKey = unb64url(vectors.hybrid.recipients[0]!.public);
+const memberHybridKey = unb64url(vectors.hybrid.recipients[1]!.public);
 const memberKey = unb64url(vectors.seal.recipients[1]!.public);
 const otherKey = unb64url(vectors.link.member.public);
 
@@ -190,6 +192,25 @@ describe("POST /v0/mail", () => {
     expect(wrongDigest.text).toContain("the digest is not sealed");
     expect(resend.sent).toHaveLength(0);
     expect(await mailed()).toBe(0);
+  });
+
+  it("opens a digest and a mail request sealed to its X-Wing key, under the hybrid alg", async () => {
+    const before = resend.sent.length;
+    const item = await node.choice(BEHAVIOR);
+    const digest = await node.digest([{ hash: item, spec: BEHAVIOR }], {
+      mailKey,
+      subject: "Digestif, hybrid",
+      recipients: [memberHybridKey, relayHybridKey],
+    });
+    expect((digest.signed.body as { sealed: { alg: string } }).sealed.alg).toBe("xwing-hkdf-sha256-a256gcm");
+    const sent = await post(mike, await node.mailRequest(digest, relayHybridKey));
+    expect(sent.status, sent.text).toBe(202);
+    expect(sent.body).toEqual({ status: "sent", digest: digest.hash });
+    const mail = resend.sent.at(-1)!;
+    expect(mail.body.subject).toBe("Digestif, hybrid");
+    expect(mail.body.text).toContain(linkUrlOf(digest, "Install"));
+    // The cases below count the mail they cause from an empty outbox.
+    resend.sent.splice(before);
   });
 
   it("mails the digest once, with a link per option, and keeps no secret, request or plaintext", async () => {

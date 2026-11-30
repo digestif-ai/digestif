@@ -695,6 +695,12 @@
           "description": "The mailing relay's sealing key, x25519:<base64url>, present when mailer is true: a founding node writes it into the circle's relay message."
         },
         {
+          "name": "hybrid_key",
+          "type": "string",
+          "required": false,
+          "description": "The mailing relay's X-Wing key, xwing:<base64url>, present when mailer is true and its operator set one (docs/protocol.md, Sealing): a founding node writes it into the circle's relay message beside encryption_key."
+        },
+        {
           "name": "hosting",
           "type": "boolean",
           "description": "Whether the relay opens a new circle now: its operator has hosting on and another circle's share fits."

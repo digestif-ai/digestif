@@ -21,6 +21,7 @@ import { foldLog, keyJson, loadKeys } from "../src/db.ts";
 import { DEFAULT_HOSTING, DEFAULT_LIMITS, type HostingLimits } from "../src/env.ts";
 import { fromFor, forCircle } from "../src/mail.ts";
 import { circleDatabase } from "../src/store.ts";
+import vectors from "../../node/mail/test/vectors.json";
 import { RELAY } from "./helpers.ts";
 import { HOME, relayExtras, TEST_ROOT } from "./root.ts";
 
@@ -78,6 +79,7 @@ describe("the relay's own routes", () => {
     expect(info["home"]).toBe(TEST_ROOT);
     expect(info["mailer"]).toBe(true);
     expect(info["encryption_key"]).toMatch(/^x25519:/);
+    expect(info["hybrid_key"]).toBe(`xwing:${vectors.hybrid.recipients[0]!.public}`);
     expect(info["hosting"]).toBe(true);
     expect(info["relay_version"]).toBeTypeOf("string");
     expect(typeof info["last_unprefixed_at"] === "string" && info["last_unprefixed_at"] >= before.slice(0, 19)).toBe(true);

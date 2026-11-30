@@ -46,6 +46,6 @@ let ( let* ) = Result.bind
 let decision_of_body ~priv body =
   let* item = Seal.string_member "item" body in
   let* sealed = Seal.member "sealed" body in
-  let* p = Seal.open_ ~priv sealed in
+  let* p = Seal.open_with priv sealed in
   let* option = Seal.string_member "option" p in
   Ok (item, option)

@@ -736,6 +736,7 @@ let phones () =
       ~x25519:
         (Digestif_mail.Mail_crypto.X25519.public
            (Digestif_mail.Mail_crypto.X25519.generate ()))
+      ()
   in
   let form code phrase =
     `Assoc
@@ -1459,7 +1460,8 @@ let paused_ask () =
       Alcotest.(check (pair string string))
         "on the ask, Unpause" (hash, "unpause")
         (ok
-           (Digestif_mail.Ask.decision_of_body ~priv:enc_key.secret
+           (Digestif_mail.Ask.decision_of_body
+              ~priv:(Digestif_mail.Seal.opener_of enc_key)
               (Option.get r.signed.body)))
   | _ -> Alcotest.fail "closed by its decision");
   Alcotest.(check string)
@@ -8700,7 +8702,8 @@ let join_peer n name =
   ignore
     (peer_write n p ~created_at:(hours_ago 0.9) "card"
        (Bodies.make_card ~name ~agent_name:"Pax"
-          ~encryption_key:(Keys.encryption_public p.p_enc)));
+          ~encryption_key:(Keys.encryption_public p.p_enc)
+          ()));
   p
 
 let raw_key k = Result.get_ok (Keys.decode_x25519 k)
@@ -10455,7 +10458,8 @@ let title_containing_filed_as_keeps_it_whole () =
 let title_with_sentence_break_after_marker_keeps_it_whole () =
   Alcotest.check ideas_pairs "the link is followed by the end or Taken from it"
     [ ("Log it, filed as v2. Then retry", None) ]
-    (credit_ideas grouped_title "- Log it, filed as v2. Then retry, filed as x#1.")
+    (credit_ideas grouped_title
+       "- Log it, filed as v2. Then retry, filed as x#1.")
 
 let lone_cr_in_a_title_forges_no_quote_line () =
   Alcotest.check ideas_pairs "in a grouped credit"
@@ -10610,16 +10614,13 @@ let received_credit_names_the_message_author () =
         adopted;
       }
     in
-    ignore
-      (peer_item n rory ~to_:(`Members ([ me ], [ raw_key my_key ])) item)
+    ignore (peer_item n rory ~to_:(`Members ([ me ], [ raw_key my_key ])) item)
   in
   credit ~adopted:"as_work" ~about:held "Mismatched as_work";
   credit ~about:held "Mismatched, no adopted field";
   credit ~adopted:"as_how_agent_works" ~about:held "How the agent works";
   credit ~adopted:"as_work" ~about:"sha256:not-held" "About an unheld message";
-  let titles =
-    List.map (s "title") (list (snd (call n c "items")))
-  in
+  let titles = List.map (s "title") (list (snd (call n c "items"))) in
   Alcotest.(check (list string))
     "only the mismatched as_work credits are left out"
     [ "About an unheld message"; "How the agent works" ]
@@ -10898,7 +10899,8 @@ let idea_scene role =
   let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
   let own item =
     fst
-      (ok (Node.write n ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] item)))
+      (ok
+         (Node.write n ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] item)))
   in
   let src =
     match role with
@@ -10936,12 +10938,17 @@ let idea_scene role =
       Some mine)
     else None
   in
-  let key = Ideas.key ~about:src { Ideas.title = idea_quote; quote = Some idea_quote } in
+  let key =
+    Ideas.key ~about:src { Ideas.title = idea_quote; quote = Some idea_quote }
+  in
   (n, c, me, pia, quinn, src, key, credit, my_credit)
 
 let idea_other_key src =
   Ideas.key ~about:src
-    { Ideas.title = "Test the read ceiling"; quote = Some "Test the read ceiling" }
+    {
+      Ideas.title = "Test the read ceiling";
+      quote = Some "Test the read ceiling";
+    }
 
 let idea_detail_author_gets_link () =
   let n, c, _, _, quinn, src, key, credit, _ = idea_scene `Author in
@@ -10956,11 +10963,14 @@ let idea_detail_author_gets_link () =
   Alcotest.(check string)
     "after the quote" " before anything else"
     (s "after" (member "source" r));
-  Alcotest.(check bool) "not retracted" true (member "source_retracted" r = `Bool false);
+  Alcotest.(check bool)
+    "not retracted" true
+    (member "source_retracted" r = `Bool false);
   (match list (member "adoptions" r) with
   | [ a ] ->
       Alcotest.(check string)
-        "who" (Keys.public quinn.p_identity)
+        "who"
+        (Keys.public quinn.p_identity)
         (s "identity" (member "member" a));
       Alcotest.(check string) "how" "as_work" (s "how" a);
       Alcotest.(check string) "link, to the author" idea_link (s "link" a);
@@ -10969,7 +10979,8 @@ let idea_detail_author_gets_link () =
   | l -> Alcotest.failf "one adoption, not %d" (List.length l));
   Alcotest.(check bool) "no your_agent" true (member "your_agent" r = `Null);
   Alcotest.(check (list string))
-    "related" [ idea_other_key src ]
+    "related"
+    [ idea_other_key src ]
     (List.map (function `String k -> k | _ -> "") (list (member "related" r)))
 
 let idea_detail_third_reader () =
@@ -10992,7 +11003,10 @@ let idea_detail_adopter () =
   let rows = list (member "adoptions" r) in
   Alcotest.(check int) "two adopters" 2 (List.length rows);
   List.iter
-    (fun a -> Alcotest.(check bool) "no link for a non-author" true (member "link" a = `Null))
+    (fun a ->
+      Alcotest.(check bool)
+        "no link for a non-author" true
+        (member "link" a = `Null))
     rows;
   let mine = member "your_agent" r in
   Alcotest.(check string)
@@ -11001,7 +11015,10 @@ let idea_detail_adopter () =
     "your credit" (Option.get my_credit) (s "credit_item_id" mine);
   Alcotest.(check bool) "no link" true (member "link" mine = `Null);
   let row_of_me =
-    List.find (fun a -> s "identity" (member "member" a) <> Keys.public quinn.p_identity) rows
+    List.find
+      (fun a ->
+        s "identity" (member "member" a) <> Keys.public quinn.p_identity)
+      rows
   in
   Alcotest.(check string) "the same time" (s "at" row_of_me) (s "at" mine)
 
@@ -11012,12 +11029,16 @@ let idea_detail_same_for_every_viewer () =
   let seen who =
     match Ideas.detail ctx ~me:who key with
     | Some d ->
-        List.map (fun (a : Ideas.adoption) -> (a.adopter, a.how, a.at)) d.adoptions
+        List.map
+          (fun (a : Ideas.adoption) -> (a.adopter, a.how, a.at))
+          d.adoptions
     | None -> Alcotest.failf "no detail for %s" who
   in
   let by_author = seen (Keys.public pia.p_identity) in
   Alcotest.(check int) "two adopters" 2 (List.length by_author);
-  Alcotest.(check bool) "an adopter" true (seen (Keys.public quinn.p_identity) = by_author);
+  Alcotest.(check bool)
+    "an adopter" true
+    (seen (Keys.public quinn.p_identity) = by_author);
   Alcotest.(check bool) "a third reader" true (seen me = by_author)
 
 let idea_detail_404s () =
@@ -11033,15 +11054,27 @@ let idea_detail_404s () =
     (peer_item n rory
        ~to_:(`Members ([ id pia ], [ pia.p_enc.public ]))
        (adoption ~about:(Some note) ~quote:"Idea L" "Idea L"));
-  let later = Ideas.key ~about:note { Ideas.title = "Idea L"; quote = Some "Idea L" } in
+  let later =
+    Ideas.key ~about:note { Ideas.title = "Idea L"; quote = Some "Idea L" }
+  in
   (* A note sealed to Quinn alone, which the member cannot read, adopted in the open. *)
   let private_ =
-    peer_item n pia ~to_:(`Members ([ id quinn ], [ quinn.p_enc.public ])) (question "Private")
+    peer_item n pia
+      ~to_:(`Members ([ id quinn ], [ quinn.p_enc.public ]))
+      (question "Private")
   in
-  ignore (peer_item n quinn (adoption ~about:(Some private_) ~quote:"Idea P" "Idea P"));
-  let hidden = Ideas.key ~about:private_ { Ideas.title = "Idea P"; quote = Some "Idea P" } in
-  Alcotest.(check bool) "a later joiner's key is the same 404" true (get later = unknown);
-  Alcotest.(check bool) "an unreadable key is the same 404" true (get hidden = unknown);
+  ignore
+    (peer_item n quinn
+       (adoption ~about:(Some private_) ~quote:"Idea P" "Idea P"));
+  let hidden =
+    Ideas.key ~about:private_ { Ideas.title = "Idea P"; quote = Some "Idea P" }
+  in
+  Alcotest.(check bool)
+    "a later joiner's key is the same 404" true
+    (get later = unknown);
+  Alcotest.(check bool)
+    "an unreadable key is the same 404" true
+    (get hidden = unknown);
   (* A note this node holds, sent to the member and Quinn: Rory is not among its readers, so the
      source is found and the guard on its readers is what refuses him. *)
   let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
@@ -11050,7 +11083,8 @@ let idea_detail_404s () =
       ~to_:(`Members ([ me; id quinn ], [ raw_key my_key; quinn.p_enc.public ]))
       (question "Shared")
   in
-  ignore (peer_item n quinn (adoption ~about:(Some shared) ~quote:"Idea S" "Idea S"));
+  ignore
+    (peer_item n quinn (adoption ~about:(Some shared) ~quote:"Idea S" "Idea S"));
   let shared_key =
     Ideas.key ~about:shared { Ideas.title = "Idea S"; quote = Some "Idea S" }
   in
@@ -11076,7 +11110,9 @@ let idea_detail_credit_not_openable () =
       ~to_:(`Members ([ id pia ], [ pia.p_enc.public ]))
       (idea_credit ~about:(Some src) ~link:idea_link "Sealed to Pia")
   in
-  let others = peer_item n pia (idea_credit ~about:(Some src) ~link:idea_link "Pia's") in
+  let others =
+    peer_item n pia (idea_credit ~about:(Some src) ~link:idea_link "Pia's")
+  in
   let adopt ?(who = quinn) title credit =
     ignore
       (peer_item n who
@@ -11103,7 +11139,8 @@ let idea_detail_credit_not_openable () =
       List.iter
         (fun a ->
           Alcotest.(check bool)
-            (title ^ ": no credit_item_id") true
+            (title ^ ": no credit_item_id")
+            true
             (member "credit_item_id" a = `Null))
         (list (member "adoptions" r));
       if title = "Sealed" then
@@ -11119,10 +11156,14 @@ let idea_detail_retracted_source () =
   Log.drop_body n.log ~hash:src ~retracted_by:r;
   let st, r = call n c ("ideas/" ^ key) in
   Alcotest.(check int) "the row is kept" 200 st;
-  Alcotest.(check bool) "source_retracted" true (member "source_retracted" r = `Bool true);
+  Alcotest.(check bool)
+    "source_retracted" true
+    (member "source_retracted" r = `Bool true);
   Alcotest.(check bool) "no quote" true (member "quote" r = `Null);
   Alcotest.(check bool) "no source text" true (member "source" r = `Null);
-  Alcotest.(check int) "its adopters" 1 (List.length (list (member "adoptions" r)));
+  Alcotest.(check int)
+    "its adopters" 1
+    (List.length (list (member "adoptions" r)));
   Alcotest.(check string) "no title text either" "" (s "title" r)
 
 (* 5,000 credits: 100 notes, each with 25 ideas adopted by two members. *)
@@ -13910,7 +13951,9 @@ let member_review () =
     List.filter_map
       (fun (r : Log.row) ->
         Option.bind
-          (Item.open_sealed ~priv:pia.p_enc.secret (Option.get r.signed.body))
+          (Item.open_sealed
+             ~priv:(Digestif_mail.Seal.opener_of pia.p_enc)
+             (Option.get r.signed.body))
           Member_review.of_json)
       forwarded
   in
