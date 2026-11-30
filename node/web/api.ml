@@ -3331,6 +3331,11 @@ module Inbox = struct
         | None -> true)
     | _ -> true
 
+  (* What the member's agent sent to the member alone, a "Filed ..." work notice for one: signed as
+     theirs, yet written for them to read, so it is New until they open it. *)
+  let written_for_member ~me (item : Item.t) to_ =
+    item.voice = "agent" && to_ = Item.Members [ me ]
+
   (* One envelope of each kind, read with the member's key [priv] and its author's identity:
      each answers the item hashes it touches. *)
   let index_item c ~priv (r : Log.row) author at body =
@@ -3344,9 +3349,14 @@ module Inbox = struct
            (* DIG-822: the cutoff rule of answers, closes and picks (in_force). *)
            && in_force c r
            && credit_names_author c to_ item ->
-        (* ISS-52614: the node's own items reach the member New, though signed as theirs. *)
+        (* ISS-52614: the node's own items reach the member New, though signed as theirs. So does
+           what their agent sent to them alone (written_for_member). *)
         let read_at =
-          if Some author = self_identity c && item.voice <> "node" then Some at
+          if
+            Some author = self_identity c
+            && item.voice <> "node"
+            && not (written_for_member ~me:author item to_)
+          then Some at
           else None
         in
         I.add l ~id:r.hash ~hash:r.hash ~author ~item ~to_ ~created_at:at
@@ -4328,6 +4338,8 @@ module Inbox = struct
                   Option.value (envelope_time c hash) ~default:(Time_fmt.now ())
                 in
                 I.sent (log c) r.id ~hash ~at
+                  ~opened:
+                    (not (written_for_member ~me:r.author r.item r.to_))
                   ~closes_unix:
                     (Item.closes_at ~kind:r.item.kind ~sent:(unix at)
                        ~deadline:(Option.map unix r.item.deadline)
