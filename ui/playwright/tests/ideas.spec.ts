@@ -85,13 +85,20 @@ test('ideas list pages: 25 rows, then More loads the next page', async ({ page }
 // the viewer Ada Park, and one idea by Gus Vane, who is no member.
 type Page = import('@playwright/test').Page;
 
-/** Opens the Filters menu and presses [name] in the group [group] ("Sort ideas", "Filter by author", "Filter by adopter"). */
+/**
+ * Opens the Filters menu, presses [name] in the group [group] ("Sort ideas", "Filter by author", "Filter by adopter"), and
+ * returns once the navigation it started has finished: the address is the link's and the menu has closed. The address
+ * changes only after the next page's load answers, so a reload, a back or a second pick made before then acts on the
+ * page the press left.
+ */
 async function pick(page: Page, group: string, name: string): Promise<void> {
-  await page.locator('summary', { hasText: 'Filters' }).click();
-  await page
-    .getByRole('navigation', { name: group })
-    .getByRole('link', { name: new RegExp('^(Showing )?' + name + '$') })
-    .click();
+  const menu = page.locator('details', { has: page.locator('summary', { hasText: 'Filters' }) });
+  await menu.locator('summary').click();
+  const link = page.getByRole('navigation', { name: group }).getByRole('link', { name: new RegExp('^(Showing )?' + name + '$') });
+  const target = new URL((await link.getAttribute('href')) ?? '', page.url()).href;
+  await link.click();
+  await expect(page).toHaveURL(target);
+  await expect(menu).not.toHaveAttribute('open');
 }
 
 test('ideas filters change list and address', async ({ page }) => {
