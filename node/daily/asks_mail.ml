@@ -85,5 +85,6 @@ let item_body ~identity ~member_key (a : Asks.t) =
       (`Assoc
          [
            ("to", `List [ `String identity ]);
-           ("sealed", Seal.seal ~recipients:[ member_key ] (item_json a));
+           ( "sealed",
+             Seal.seal_published ~recipients:[ member_key ] (item_json a) );
          ])

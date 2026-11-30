@@ -7,6 +7,7 @@ import {
   jcs,
   keyTextEd25519,
   keyTextX25519,
+  keyTextXwing,
   openSealed,
   seal,
   signEnvelope,
@@ -145,6 +146,64 @@ describe("the member's hybrid key (docs/protocol.md, Sealing)", () => {
     // A phone without its X-Wing key cannot open it.
     const { hybrid: _, ...withoutHybrid } = keys;
     expect(await findEnrollment(withoutHybrid, log.all)).toBeUndefined();
+  });
+});
+
+// DIG-616: the phone seals to each reader by the keys their card names, and a phone with no hybrid
+// key pairs again once the member's card names one.
+describe("the phone's writers seal per reader (docs/protocol.md, Moving sealing to the hybrid construction)", () => {
+  const hybridKey = () => importHybridKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+
+  it("seals a pick hybrid when the author's card and the member both hold a hybrid key", async () => {
+    const { me, ada, log, e } = await circle();
+    const mine = await hybridKey();
+    const adas = await hybridKey();
+    await log.write(ada, 'card', {
+      name: 'Ada',
+      agent_name: 'Juno',
+      encryption_key: keyTextX25519(ada.enc.publicRaw),
+      hybrid_key: keyTextXwing(adas.public)
+    });
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: await sealed([mine.public, adas.public], choice('Hybrid pick?', { subject: 'behavior' }))
+    });
+    const he = { ...e, hybrid: mine };
+    const read = find(await items(he, log.all), 'Hybrid pick?');
+    expect(read.authorHybridCard).toBe(keyTextXwing(adas.public));
+    const body = (await answerBody(he, read, 'yes')) as { sealed: Parameters<typeof openSealed>[2] };
+    expect(body.sealed.alg).toBe('xwing-hkdf-sha256-a256gcm');
+    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed, adas)).toEqual({ option: 'yes' });
+    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, mine)).toEqual({ option: 'yes' });
+  });
+
+  it('keeps the X25519 alg beside a reader whose card names no hybrid key, which opens it with that key alone', async () => {
+    const { me, ada, log, e } = await circle();
+    const mine = await hybridKey();
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: await sealed([me.enc.publicRaw, ada.enc.publicRaw], { kind: 'question', title: 'Old reader?', detail: '' })
+    });
+    const he = { ...e, hybrid: mine };
+    const read = find(await items(he, log.all), 'Old reader?');
+    const body = (await itemAnswerBody(he, read, 'Yes.')) as { sealed: Parameters<typeof openSealed>[2] };
+    expect(body.sealed.alg).toBe('x25519-hkdf-sha256-a256gcm');
+    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed)).toEqual({ text: 'Yes.', voice: 'person' });
+    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, mine)).toEqual({ text: 'Yes.', voice: 'person' });
+  });
+
+  it("asks a phone with no hybrid key to pair again once the member's card names one", async () => {
+    const { me, log, e } = await circle();
+    const mine = await hybridKey();
+    expect((await view(e, log.all)).repair).toBeUndefined();
+    await log.write(me, 'card', {
+      name: 'Me',
+      agent_name: 'Otto',
+      encryption_key: keyTextX25519(me.enc.publicRaw),
+      hybrid_key: keyTextXwing(mine.public)
+    });
+    expect((await view(e, log.all)).repair).toBe(true);
+    expect((await view({ ...e, hybrid: mine }, log.all)).repair).toBeUndefined();
   });
 });
 

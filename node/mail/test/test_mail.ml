@@ -249,7 +249,10 @@ let test_digest_end_to_end () =
                 };
           };
         ]
-      ~mail_key ~next_mail_seq:(counter ()) ~member_key ~mailer_key ()
+      ~mail_key ~next_mail_seq:(counter ())
+      ~member_key:(Seal.published ~x25519:member_key ())
+      ~mailer_key:(Seal.published ~x25519:mailer_key ())
+      ()
   in
   ok (Result.map_error Envelope.error_message (Envelope.verify w.signed));
   let body = Option.get w.signed.body in
@@ -264,11 +267,13 @@ let test_digest_end_to_end () =
     w.links;
   (* The member's own devices read the email too. *)
   ignore (ok (Seal.open_ ~priv:member_priv (ok (Seal.member "sealed" body))));
-  let request = Digest.mail_request ~mailer_key w in
+  let request =
+    Digest.mail_request ~mailer_key:(Seal.published ~x25519:mailer_key ()) w
+  in
   let email =
     ok
       (Digest.render ~mailer_priv ~relay:"https://relay-1.example/"
-         ~digest_body:body ~request)
+         ~digest_body:body ~request ())
   in
   Alcotest.(check bool)
     "no asks list" true
@@ -305,7 +310,7 @@ let test_digest_end_to_end () =
   | _ -> Alcotest.fail "two sections");
   is_error "a relay that is not the mailer"
     (Digest.render ~mailer_priv:member_priv ~relay:"x" ~digest_body:body
-       ~request)
+       ~request ())
 
 let test_device_bodies () =
   let identity_key = Crypto.generate_signing_key () in
@@ -442,6 +447,87 @@ let test_xwing_vectors () =
         (ok (Xwing.decapsulate ~secret:(f "seed") (f "ct"))))
     vectors
 
+(* DIG-616: a writer seals to each recipient by the keys it publishes. Two holders that both publish
+   a hybrid key get the hybrid alg; a holder on the last release (an X25519 key alone) keeps the
+   body under the X25519 alg, and opens it with nothing but its X25519 key. *)
+let test_seal_published () =
+  let enc_of () =
+    ok
+      (Crypto.encryption_key_of_secret ~hybrid:(hybrid_pair ())
+         (Mail_crypto.X25519.generate ()))
+  in
+  let a = enc_of () and b = enc_of () in
+  let old_priv, old_key = x_pair () in
+  let plaintext = `Assoc [ ("q", `String "quantum") ] in
+  let alg_of sealed = ok (Seal.string_member "alg" sealed) in
+  let both =
+    Seal.seal_published
+      ~recipients:[ Seal.published_of_key a; Seal.published_of_key b ]
+      plaintext
+  in
+  Alcotest.(check string) "both hybrid" Seal.hybrid_alg (alg_of both);
+  Alcotest.check json "a opens" plaintext
+    (ok (Seal.open_with (Seal.opener_of a) both));
+  Alcotest.check json "b opens" plaintext
+    (ok (Seal.open_with (Seal.opener_of b) both));
+  (* By the published texts, as a card names them. *)
+  let card_of (k : Crypto.encryption_key) =
+    Seal.published ~x25519:k.public ?hybrid:(Keys.hybrid_public k) ()
+  in
+  Alcotest.(check string)
+    "by card" Seal.hybrid_alg
+    (alg_of
+       (Seal.seal_published ~recipients:[ card_of a; card_of b ] plaintext));
+  let mixed =
+    Seal.seal_published
+      ~recipients:[ card_of a; Seal.published ~x25519:old_key () ]
+      plaintext
+  in
+  Alcotest.(check string) "an old reader keeps x25519" Seal.alg (alg_of mixed);
+  Alcotest.check json "the old reader opens" plaintext
+    (ok (Seal.open_ ~priv:old_priv mixed));
+  Alcotest.check json "the new reader opens by its x-wing entry" plaintext
+    (ok (Seal.open_with (Seal.opener_of a) mixed));
+  Alcotest.(check (list string))
+    "the new reader's entry is x-wing"
+    [ Keys.encode_xwing (Option.get a.hybrid).hybrid_public ]
+    (List.filter_map
+       (function
+         | Seal.Xwing r -> Some (Keys.encode_xwing r) | Seal.X25519 _ -> None)
+       (ok (Seal.recipients_to mixed)));
+  Alcotest.(check string)
+    "a hybrid key that does not decode reads as absent" Seal.alg
+    (alg_of
+       (Seal.seal_published
+          ~recipients:
+            [ Seal.published ~x25519:a.public ~hybrid:"xwing:nope" () ]
+          plaintext));
+  (* Past the size a relay takes, every recipient by its X25519 key. *)
+  let big =
+    Seal.seal_published ~max_bytes:4_000
+      ~recipients:[ Seal.published_of_key a; Seal.published_of_key b ]
+      plaintext
+  in
+  Alcotest.(check string) "too big for hybrid" Seal.alg (alg_of big);
+  Alcotest.(check int)
+    "no x-wing entry" 0
+    (List.length
+       (List.filter
+          (function Seal.Xwing _ -> true | Seal.X25519 _ -> false)
+          (ok (Seal.recipients_to big))));
+  Alcotest.check json "a opens the x25519 body" plaintext
+    (ok (Seal.open_ ~priv:a.secret big));
+  Alcotest.(check bool)
+    "seventeen hybrid recipients fit under the budget" true
+    (String.length
+       (Yojson.Safe.to_string
+          (Seal.seal_to
+             ~recipients:
+               (List.init 17 (fun _ ->
+                    Seal.Xwing (hybrid_pair ()).hybrid_public))
+             plaintext))
+    <= Seal.max_hybrid_bytes)
+
 let test_seal_hybrid () =
   let h1 = hybrid_pair () and h2 = hybrid_pair () in
   let p3, k3 = x_pair () in
@@ -537,6 +623,7 @@ let () =
           Alcotest.test_case "tamper" `Quick test_seal_tamper;
           Alcotest.test_case "x-wing vectors" `Quick test_xwing_vectors;
           Alcotest.test_case "hybrid recipients" `Quick test_seal_hybrid;
+          Alcotest.test_case "published keys" `Quick test_seal_published;
         ] );
       ( "links",
         [

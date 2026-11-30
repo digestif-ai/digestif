@@ -58,7 +58,10 @@ let publish (node : Node.t) =
         let body =
           `Assoc
             [
-              ("sealed", Digestif_mail.Seal.seal ~recipients:[ enc.public ] want);
+              ( "sealed",
+                Digestif_mail.Seal.seal_published
+                  ~recipients:[ Digestif_mail.Seal.published_of_key enc ]
+                  want );
             ]
         in
         Result.map

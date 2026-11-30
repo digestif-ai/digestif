@@ -77,14 +77,19 @@ let seal_decision ~mail_key ~next_mail_seq ~created_at ~epoch ~hash ~expires_at
   }
 
 (* ISS-52614: a link that picks an option of an item choice, or acknowledges a notice
-   ([option] Ask.acknowledge), sealed to [keys] (Ask.pick_body). It expires at the choice's
-   deadline, or 30 days after the digest. *)
+   ([option] Ask.acknowledge), sealed to [keys], raw X25519 keys (Ask.pick_body). It expires at
+   the choice's deadline, or 30 days after the digest. A pre-signed pick stays under the X25519
+   construction: the digest carries one per option, and an X-Wing entry of about 3 KB per
+   recipient in each would leave a 64 KiB digest room for a few Inbox entries (docs/protocol.md,
+   Moving sealing to the hybrid construction). *)
 let presign_pick ~mail_key ~next_mail_seq ~keys ~created_at ~epoch ~item
     ?deadline ?note ~title ~label option =
   seal_decision ~mail_key ~next_mail_seq ~created_at ~epoch ~hash:item
     ~expires_at:(expires_after ~created_at deadline)
     ?note ~title ~label
-    (Ask.pick_body ~keys ~item ~option)
+    (Ask.pick_body
+       ~keys:(List.map (fun x25519 -> Seal.published ~x25519 ()) keys)
+       ~item ~option)
 
 (* What the digest body carries for the link: everything but the secret. *)
 let record l =

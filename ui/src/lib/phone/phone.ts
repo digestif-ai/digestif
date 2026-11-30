@@ -1,7 +1,7 @@
 // The phone web app's one read and its writes: what the relay holds for this phone, and a decision
 // or an answer signed on the phone's own chain (docs/protocol.md, The phone, Items, Picks, Answers).
 import { denyCheck } from '#lib/deny.ts';
-import { keyRawX25519, pickBody, seal, signEnvelope } from '#lib/mail.ts';
+import { pickBody, published, sealPublished, signEnvelope, type Published } from '#lib/mail.ts';
 import { chainEnd, findEnrollment, view, type DenyLayer, type PhoneItem } from './circle.ts';
 import { enrollment, phoneKeys, saveEnrollment, type Enrollment, type PhoneKeys } from './keystore.ts';
 import { sync } from './log.ts';
@@ -18,6 +18,8 @@ export type Phone =
       pausedSince?: string;
       /** The deny layer the member's node shared, once it has: what every answer is checked against. */
       deny?: DenyLayer;
+      /** The member's card names a hybrid key this phone was never handed: it pairs again (DIG-616). */
+      repair?: true;
     }
   | { stage: 'error'; keys: PhoneKeys; message: string };
 
@@ -48,10 +50,23 @@ export async function read(): Promise<Phone> {
  * notice is sealed to the member alone.
  */
 export async function answerBody(e: Enrollment, item: PhoneItem, option: string): Promise<object | string> {
-  if (item.kind === 'notice' || item.author === e.identity) return pickBody([e.encryptionPublic], item.hash, option);
+  if (item.kind === 'notice' || item.author === e.identity) return pickBody([own(e)], item.hash, option);
   if (item.authorCard === undefined) return 'The member who wrote this choice has no card to seal a pick to.';
-  return pickBody([e.encryptionPublic, keyRawX25519(item.authorCard)], item.hash, option);
+  return pickBody([own(e), published(item.authorCard, item.authorHybridCard)], item.hash, option);
 }
+
+/**
+ * The member as a recipient of what this phone seals: by the hybrid key when the enrollment handed
+ * one over, so the phone reads back what it wrote; else by the X25519 key (docs/protocol.md, Moving
+ * sealing to the hybrid construction). Another reader is sealed to by the keys their card names.
+ */
+function own(e: Enrollment): Published {
+  return e.hybrid === undefined ? { x25519: e.encryptionPublic } : { x25519: e.encryptionPublic, xwing: e.hybrid.public };
+}
+
+/** Why a phone paired with a p1 code pairs again once the member's card names a hybrid key (DIG-616). */
+export const REPAIR_WORDS =
+  "Your machine now seals to a newer key this phone does not hold, so new items will not open here. Pair again, then on your laptop open Settings, then Phones: add the new code and remove this phone's old entry.";
 
 /** Why the phone cannot answer a circle question yet: its answer is plaintext, and the machine has not shared its deny list. */
 export const CIRCLE_ANSWER_ON_MACHINE =
@@ -62,7 +77,8 @@ export const CIRCLE_ANSWER_ON_MACHINE =
  * through the deny layer the member's node shared, as the machine checks every answer before it
  * signs one: on a circle question the signed plaintext, which needs that layer; on a question
  * addressed to them by name the question's own `to` and the words sealed to every reader of it,
- * each by the card key from their newest card and the member by their own. A trip names the rule
+ * each by the card keys from their newest card (its hybrid key when it names one) and the member by
+ * their own. A trip names the rule
  * that tripped, never the words. ISS-52907
  */
 export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: string, deny?: DenyLayer): Promise<object | string> {
@@ -75,13 +91,13 @@ export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: strin
     if (rule !== undefined) return 'Refused before signing: ' + rule + '.';
   }
   if (item.to === 'circle') return { item: item.hash, text: words, voice: 'person' };
-  const keys: Uint8Array<ArrayBuffer>[] = [];
+  const keys: Published[] = [];
   for (const r of item.readers) {
-    if (r.identity === e.identity) keys.push(e.encryptionPublic);
+    if (r.identity === e.identity) keys.push(own(e));
     else if (r.card === undefined) return (r.name ?? 'A member it is addressed to') + ' has no card to seal an answer to.';
-    else keys.push(keyRawX25519(r.card));
+    else keys.push(published(r.card, r.hybridCard));
   }
-  return { item: item.hash, to: item.to, sealed: await seal(keys, { text: words, voice: 'person' }) };
+  return { item: item.hash, to: item.to, sealed: await sealPublished(keys, { text: words, voice: 'person' }) };
 }
 
 /**

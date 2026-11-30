@@ -108,6 +108,54 @@ let seal_with ~content_key ~nonce ~ephemerals ~recipients plaintext =
 let seal ~recipients plaintext =
   seal_to ~recipients:(List.map (fun r -> X25519 r) recipients) plaintext
 
+(* A recipient as its holder publishes it (docs/protocol.md, Sealing, Moving sealing to the hybrid
+   construction): the raw X25519 key always, and the raw X-Wing key once the holder publishes one
+   (a member's card hybrid_key, a relay's, a phone's p2 code). *)
+type published = { x25519_public : string; xwing_public : string option }
+
+(* [hybrid] is the published `xwing:` text, when there is one; one that does not decode reads as
+   absent, as a card's does (Bodies.parse_hybrid). *)
+let published ~x25519 ?hybrid () =
+  {
+    x25519_public = x25519;
+    xwing_public =
+      Option.bind hybrid (fun k -> Result.to_option (Keys.decode_xwing k));
+  }
+
+(* The holder of [k] as a recipient: its X-Wing key when it holds one, else its X25519 key. *)
+let published_of_key (k : Crypto.encryption_key) =
+  {
+    x25519_public = k.public;
+    xwing_public =
+      Option.map (fun (h : Crypto.hybrid_key) -> h.hybrid_public) k.hybrid;
+  }
+
+let preferred p =
+  match p.xwing_public with Some k -> Xwing k | None -> X25519 p.x25519_public
+
+(* The most a sealed value may encode to under the hybrid construction. Each X-Wing entry is about
+   3.2 KB of JSON (a 1622-character key and a 1494-character encapsulation), and a relay takes 64 KiB
+   of envelope and body (Relay limits), so past this a body sealed to a large reader list would be
+   refused too_large for good. The rest of the 64 KiB is the envelope and the body's other fields. *)
+let max_hybrid_bytes = 57_344
+
+(* Seal [plaintext] to each of [recipients] by the key it publishes (preferred): a recipient
+   publishing an X-Wing key gets an X-Wing entry, any other an X25519 one, so the alg is the hybrid
+   one only when every recipient publishes an X-Wing key. A value that would encode past
+   [max_hybrid_bytes] that way is sealed to every recipient's X25519 key instead, which a relay
+   takes and every reader opens. *)
+let seal_published ?(max_bytes = max_hybrid_bytes) ~recipients plaintext =
+  let rs = List.map preferred recipients in
+  if List.for_all (function X25519 _ -> true | Xwing _ -> false) rs then
+    seal_to ~recipients:rs plaintext
+  else
+    let sealed = seal_to ~recipients:rs plaintext in
+    if String.length (Yojson.Safe.to_string sealed) <= max_bytes then sealed
+    else
+      seal
+        ~recipients:(List.map (fun p -> p.x25519_public) recipients)
+        plaintext
+
 let member name = function
   | `Assoc kvs -> (
       match List.assoc_opt name kvs with

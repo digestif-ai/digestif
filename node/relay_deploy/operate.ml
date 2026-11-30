@@ -438,7 +438,8 @@ let operate ?(cloudflare = Cloudflare.curl) ?(transport = Relay_client.curl)
         let* _ =
           Node.write n ~kind:"relay"
             (Bodies.make_relay ~url ~mailer:relay.mailer
-               ?encryption_key:relay.relay_encryption_key ())
+               ?encryption_key:relay.relay_encryption_key
+               ?hybrid_key:relay.relay_hybrid_key ())
         in
         Ok
           [
@@ -580,7 +581,8 @@ let readdress (n : Node.t) ~moved : (string list, string) result =
                 let* _ =
                   Node.write n ~kind:"relay"
                     (Bodies.make_relay ~url:address ~mailer:relay.mailer
-                       ?encryption_key:relay.relay_encryption_key ())
+                       ?encryption_key:relay.relay_encryption_key
+                       ?hybrid_key:relay.relay_hybrid_key ())
                 in
                 Ok true
             | _ -> Ok false

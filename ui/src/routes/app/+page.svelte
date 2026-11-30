@@ -11,7 +11,8 @@
   import { itemStatus } from '#lib/items.ts';
   import { PHONE_UNPAUSE_WORDS, PHONE_UNPAUSING_WORDS, pausedSince, phonePause, UNPAUSE_OPTION, UNPAUSE_WORDS } from '#lib/pause.ts';
   import { itemDone } from '#lib/phone/circle.ts';
-  import { decide } from '#lib/phone/phone.ts';
+  import { forget } from '#lib/phone/keystore.ts';
+  import { decide, REPAIR_WORDS } from '#lib/phone/phone.ts';
   import type { PageData } from './$types';
 
   interface Props {
@@ -35,6 +36,20 @@
   const pause = $derived(phone.stage === 'paired' ? phonePause(phone.items) : ({ state: 'none' } as const));
 
   let copied = $state(false);
+  let repairing = $state(false);
+
+  // A phone paired with a p1 code holds no hybrid key, so once the member's card names one, what is
+  // sealed to them no longer opens here. Pair again: the phone forgets its keys and shows a new code.
+  async function handleRepair(): Promise<void> {
+    if (repairing) return;
+    repairing = true;
+    try {
+      await forget();
+      await invalidate('phone:state');
+    } finally {
+      repairing = false;
+    }
+  }
   let unpausing = $state(false);
   let failure = $state<string | undefined>(undefined);
 
@@ -85,6 +100,16 @@
   </ol>
 {:else if phone.stage === 'error'}
   <ErrorBanner errors={[{ code: 'relay', message: phone.message }]} />
+{:else if phone.repair}
+  <h1 class="mb-3 text-xl font-semibold">Pair this phone again</h1>
+  <section class="dg-card p-4" data-testid="repair">
+    <p class="text-sm leading-6">{REPAIR_WORDS}</p>
+    <div class="mt-3">
+      <Button variant="primary" busy={repairing && 'Pairing again…'} disabled={repairing} onclick={() => void handleRepair()}
+        >Pair again</Button
+      >
+    </div>
+  </section>
 {:else if phone.pausedSince !== undefined}
   <!-- The Paused page's words, and Unpause while the node's Paused choice is open: its pick is how a phone acts on the machine. -->
   <div class="mb-3 flex items-center justify-between gap-3">

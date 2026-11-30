@@ -143,8 +143,8 @@ let entry_json (e : entry) (links : (string * Link.t) list) =
   `Assoc (base @ action)
 
 (* Write the digest. [device_key], [seq], [prev] and [epoch] place it on the member's chain;
-   [inbox] is its Inbox part; [member_key] and [mailer_key] are the raw X25519 public keys the
-   email is sealed to. *)
+   [inbox] is its Inbox part; [member_key] and [mailer_key] are the member and the mailing relay as
+   the email is sealed to them, each by the keys it publishes (Seal.seal_published). *)
 let write ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
     ~sections ?(inbox = []) ~mail_key ~next_mail_seq ~mailer_key ~member_key ()
     =
@@ -173,7 +173,8 @@ let write ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
     `Assoc
       [
         ("date", `String date);
-        ("sealed", Seal.seal ~recipients:[ member_key; mailer_key ] email);
+        ( "sealed",
+          Seal.seal_published ~recipients:[ member_key; mailer_key ] email );
         ("links", `List (List.map Link.record links));
       ]
   in
@@ -207,20 +208,23 @@ let mail_request ~mailer_key w =
     [
       ("digest", `String w.hash);
       ( "sealed",
-        Seal.seal ~recipients:[ mailer_key ] (`Assoc [ ("links", `List links) ])
-      );
+        Seal.seal_published ~recipients:[ mailer_key ]
+          (`Assoc [ ("links", `List links) ]) );
     ]
 
 let ( let* ) = Result.bind
 
 (* The mailing relay's half, written here so the node's tests and the conformance suite can check
-   a digest end to end: open the digest and the request with the relay's key, and return the email
+   a digest end to end: open the digest and the request with the relay's keys ([mailer_hybrid] its
+   X-Wing key, when it publishes one), and return the email
    plaintext with every option's link replaced by its URL. A Worker does the same in TypeScript. *)
-let render ~mailer_priv ~relay ~digest_body ~request =
+let render ?mailer_hybrid ~mailer_priv ~relay ~digest_body ~request () =
   let* sealed = Seal.member "sealed" digest_body in
-  let* email = Seal.open_ ~priv:mailer_priv sealed in
+  let* email = Seal.open_ ?hybrid:mailer_hybrid ~priv:mailer_priv sealed in
   let* req_sealed = Seal.member "sealed" request in
-  let* secrets = Seal.open_ ~priv:mailer_priv req_sealed in
+  let* secrets =
+    Seal.open_ ?hybrid:mailer_hybrid ~priv:mailer_priv req_sealed
+  in
   let* entries = Seal.member "links" secrets in
   let* table =
     match entries with

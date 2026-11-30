@@ -1007,7 +1007,8 @@ are in the clear: a relay host sees whom a sealed body is for, never what it say
 The alg names the hybrid construction only when the whole body is hybrid, so a reader on a release
 that knows X25519 alone, which refuses any other alg, still opens a body sealed to its X25519 key
 beside another recipient's X-Wing key, and passes over the entry it cannot read. Each recipient's
-entry grows by about 1100 bytes under X-Wing (a 1120-byte encapsulation and a 1622-character key).
+entry is about 3.2 KB of JSON under X-Wing (a 1494-character encapsulation, 1120 bytes in base64url,
+and a 1622-character key), against about 200 bytes under X25519.
 
 Every primitive but ML-KEM is WebCrypto's (X25519, HKDF-SHA256, AES-256-GCM). WebCrypto has no
 ML-KEM, so the mailing relay's Worker and the phone run ML-KEM-768, SHA3 and SHAKE in plain
@@ -1027,7 +1028,23 @@ deployed nodes:
    `GET /v0/relay`, a phone's in its pairing code. Nothing seals to an `xwing:` key yet.
 3. **Writers switch per recipient.** A sealer seals to a recipient's `xwing:` key when the recipient
    publishes one, and to its `x25519:` key otherwise, so a circle with members on the last release
-   keeps working.
+   keeps working. A member is sealed to by the keys their newest card names, a mailing relay by its
+   newest `relay` message, and a writer's own member key by the hybrid key it holds. Every writer
+   follows the rule: the node's items, answers, closes, picks, approvals and keeps, its own asks and
+   deny list, the digest and its mail request, and the phone's picks and answers. Two exceptions:
+   - A sealed value that would encode past 56 KiB with its X-Wing entries is sealed to every
+     recipient's `x25519:` key instead, since each X-Wing entry is about 3.2 KB of JSON and a relay
+     takes 64 KiB of envelope and body (Relay limits). Seventeen X-Wing recipients fit.
+   - A pick an answer link pre-signs stays under the X25519 construction: a digest carries one per
+     option, and an X-Wing entry in each would leave a 64 KiB digest room for a handful of Inbox
+     entries. The link's secret reaches the mailing relay only inside the hybrid-sealed digest and
+     mail request.
+
+   A `relay` message written before its relay published a hybrid key names the X25519 key alone, so
+   the relay's operator (whose device wrote its newest `relay` message) writes it again with the
+   `hybrid_key` `GET /v0/relay` reports beside the same `encryption_key`, asking each relay at most
+   once a day. A phone paired with a `p1` code holds no hybrid key, so once the member's card names
+   one, the phone asks the member to pair it again: it forgets its keys and shows a `p2` code.
 4. **Sealing under the X25519 construction stops** once every member, mailing relay and phone holds a
    hybrid key. Opening a body sealed under it does not stop.
 
