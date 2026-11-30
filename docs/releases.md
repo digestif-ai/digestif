@@ -552,8 +552,9 @@ a version seconds after the push to `main`) starts its own run and leaves the dr
 nothing new on a member's machine, so it is not a new version: `ci/release.sh changed` answers
 `unchanged` for it.
 
-1. Push the tag. `ci/release.sh build` tags `origin/main` with the next patch of the newest release
-   tag and pushes it; a minor or major version is a person's tag (`git tag v0.2.0 <commit> && git
+1. Push the tag. `ci/release.sh build` tags `origin/main` with the next version after the newest
+   release tag and pushes it (a patch never passes 99: x.y.99 is followed by x.(y+1).0, the rule
+   platform keeps for every application; the relay line keeps it too); a minor or major version is a person's tag (`git tag v0.2.0 <commit> && git
    push origin v0.2.0`), which `ci/release.sh build --version 0.2.0` then builds without minting
    anything. A tag push that answers an error is read back from origin first: origin holding the tag
    on the commit is the push made (a code host can create a tag and still answer a 500), and

@@ -1235,8 +1235,7 @@ let settle_relays ~gh ~signers ~(config : config) ~say ~(relay : relay) ~me
           each
             (fun (o : draft) ->
               say
-                (Printf.sprintf
-                   "%s is older than the relay version just published." o.tag);
+                (Printf.sprintf "%s is older than %s, just published." o.tag tag);
               drop ~gh ~repo:config.repo ~tag:o.tag ~say)
             (List.filter
                (fun (o : draft) ->

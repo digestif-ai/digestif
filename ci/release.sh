@@ -5,8 +5,9 @@
 # v<MAJOR.MINOR.PATCH>, and pushing it starts the Release workflow (.github/workflows/release.yml).
 #
 #   ci/release.sh build [--version X.Y.Z] [--sha COMMIT] [--changelog FILE]
-#       Without --version: tag origin/main with the next patch of the newest release tag (0.1.0
-#       when there is none) and push the tag; a tip already tagged is that version. With
+#       Without --version: tag origin/main with the next version after the newest release tag
+#       (0.1.0 when there is none; no component passes 99, so x.y.99 is followed by x.(y+1).0)
+#       and push the tag; a tip already tagged is that version. With
 #       --changelog, the tag it mints is annotated and its message is FILE, kept verbatim: the
 #       version's What's new ledger (a JSON array of releases, ci/changelog.sh), which the Release
 #       run on the tag reads. With --version: the tag v<X.Y.Z>, which a person pushed, and which
@@ -86,7 +87,8 @@
 #   ci/release.sh relay tag [--sha COMMIT]
 #       What the rollout's job for a commit on main runs after preflight, beside `changed`: when
 #       `relay changed` answers changed, tag
-#       origin/main with the next patch of the newest relay tag (relay-v0.1.0 when there is none),
+#       origin/main with the next version after the newest relay tag (relay-v0.1.0 when there is
+#       none; x.y.99 is followed by x.(y+1).0, as for build),
 #       push it and print it; a tip already relay-tagged prints that tag; otherwise print
 #       `unchanged` and tag nothing. --sha as for build: exits 75 when origin/main is another commit.
 #       When the order between relay releases (`relay order`) holds origin/main back, tags and pushes
@@ -145,15 +147,35 @@ newest_tag() {
 newest_release_tag() { newest_tag v 'v[0-9]*'; }
 newest_release_tag_at() { newest_tag v --points-at "$1" 'v[0-9]*'; }
 
-next_patch() {
-  local newest major minor patch
-  newest="$(newest_release_tag)"
-  if [ -z "$newest" ]; then
+# The version after $1 (MAJOR.MINOR.PATCH), or 0.1.0 when $1 is empty, each component kept under
+# 100: a patch at 100 or more carries into the minor (patch 0), a minor at 100 or more into the
+# major, so x.y.99 is followed by x.(y+1).0 and 0.99.99 by 1.0.0. A version already past 99 (the
+# relay-v0.1.100 cut before this rule) carries the same way: 0.1.100 is followed by 0.2.0. The
+# rule platform keeps for every other application (RolloutEpics.nextVersion). DIG-605
+next_version() {
+  local major minor patch
+  if [ -z "$1" ]; then
     echo 0.1.0
     return
   fi
-  IFS=. read -r major minor patch <<<"${newest#v}"
-  echo "$major.$minor.$((patch + 1))"
+  IFS=. read -r major minor patch <<<"$1"
+  patch=$((patch + 1))
+  if [ "$patch" -ge 100 ]; then
+    minor=$((minor + 1))
+    patch=0
+  fi
+  if [ "$minor" -ge 100 ]; then
+    major=$((major + 1))
+    minor=0
+    patch=0
+  fi
+  echo "$major.$minor.$patch"
+}
+
+next_patch() {
+  local newest
+  newest="$(newest_release_tag)"
+  next_version "${newest#v}"
 }
 
 fetch() {
@@ -867,14 +889,9 @@ newest_relay_tag() { newest_tag relay-v 'relay-v[0-9]*'; }
 newest_relay_tag_at() { newest_tag relay-v --points-at "$1" 'relay-v[0-9]*'; }
 
 relay_next_patch() {
-  local newest major minor patch
+  local newest
   newest="$(newest_relay_tag)"
-  if [ -z "$newest" ]; then
-    echo 0.1.0
-    return
-  fi
-  IFS=. read -r major minor patch <<<"${newest#relay-v}"
-  echo "$major.$minor.$((patch + 1))"
+  next_version "${newest#relay-v}"
 }
 
 # ci/relay-release-paths at a commit, one pathspec per line.
