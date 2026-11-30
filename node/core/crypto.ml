@@ -64,12 +64,28 @@ let verify ~pub ~signature msg =
   | Error _ -> false
   | Ok key -> String.length signature = 64 && Ed.verify ~key signature ~msg
 
-(* An X25519 key is its 32-byte secret; the public half is derived. *)
-type encryption_key = { secret : string; public : string }
+(* The member's hybrid key (docs/protocol.md, Recovery phrase): an X-Wing decapsulation key, its
+   32-byte secret, and the 1216-byte encapsulation key derived from it. *)
+type hybrid_key = { hybrid_secret : string; hybrid_public : string }
 
-let encryption_key_of_secret secret =
+let hybrid_key_of_secret secret =
+  if String.length secret <> Xwing.secret_size then
+    Error "an x-wing secret is 32 bytes"
+  else Ok { hybrid_secret = secret; hybrid_public = Xwing.public secret }
+
+(* An X25519 key is its 32-byte secret; the public half is derived. [hybrid] is the member's X-Wing
+   key beside it, when this holder has one: a node set up before the hybrid key existed has none
+   until the member next enters the phrase (Node.cache_hybrid), and a phone enrolled with a [p1]
+   code never does. *)
+type encryption_key = {
+  secret : string;
+  public : string;
+  hybrid : hybrid_key option;
+}
+
+let encryption_key_of_secret ?hybrid secret =
   match X.secret_of_octets secret with
-  | Ok (_, public) -> Ok { secret; public }
+  | Ok (_, public) -> Ok { secret; public; hybrid }
   | Error e ->
       Error (Format.asprintf "x25519 secret: %a" Mirage_crypto_ec.pp_error e)
 

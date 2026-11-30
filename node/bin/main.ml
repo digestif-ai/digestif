@@ -768,6 +768,7 @@ let card =
               let body =
                 Bodies.make_card ~name ~agent_name
                   ~encryption_key:(Keys.encryption_public enc)
+                  ?hybrid_key:(Keys.hybrid_public enc) ()
               in
               print_endline (fst (ok_or_die (Node.write n ~kind:"card" body)))))
       $ data_dir $ name $ agent)
@@ -2259,7 +2260,7 @@ let set_up (n : Node.t) ~admin_key =
       let phrase = Phrase.generate () in
       let d = ok_or_die (Node.init n ~phrase) in
       ok_or_die (Mail_key.prepare n ~identity:d.identity);
-      (Some phrase, [ "device"; "mail"; "encryption" ])
+      (Some phrase, [ "device"; "mail"; "encryption"; "hybrid" ])
     end
   in
   let admin, keys =
@@ -3153,6 +3154,8 @@ let run =
                 Digestif_web.Api.send_notes n;
                 (* The member's deny list for their phone, when it changed or was never written. *)
                 ignore (Digestif_web.Deny_share.publish n);
+                (* The member's card, written again once this node holds the hybrid key it lacks. *)
+                ignore (Digestif_web.Hybrid_card.publish n);
                 (* ISS-81607: the folders macOS keeps behind Full Disk Access, tried on the
                    first pass after a start and once a day, ahead of any reading. *)
                 Digestif_web.Folder_access.check_if_due n.log
@@ -4247,7 +4250,8 @@ let conformance_keeps (n : Node.t) fold =
              | Some b when r.retracted_by = None -> (
                  match
                    Option.bind
-                     (Digestif_web.Item.open_sealed ~priv:enc.secret b)
+                     (Digestif_web.Item.open_sealed
+                        ~priv:(Digestif_mail.Seal.opener_of enc) b)
                      Digestif_web.Member_review.of_json
                  with
                  | Some k

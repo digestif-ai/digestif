@@ -736,6 +736,7 @@ let phones () =
       ~x25519:
         (Digestif_mail.Mail_crypto.X25519.public
            (Digestif_mail.Mail_crypto.X25519.generate ()))
+      ()
   in
   let form code phrase =
     `Assoc
@@ -1459,7 +1460,8 @@ let paused_ask () =
       Alcotest.(check (pair string string))
         "on the ask, Unpause" (hash, "unpause")
         (ok
-           (Digestif_mail.Ask.decision_of_body ~priv:enc_key.secret
+           (Digestif_mail.Ask.decision_of_body
+             ~priv:(Digestif_mail.Seal.opener_of enc_key)
               (Option.get r.signed.body)))
   | _ -> Alcotest.fail "closed by its decision");
   Alcotest.(check string)
@@ -8700,7 +8702,7 @@ let join_peer n name =
   ignore
     (peer_write n p ~created_at:(hours_ago 0.9) "card"
        (Bodies.make_card ~name ~agent_name:"Pax"
-          ~encryption_key:(Keys.encryption_public p.p_enc)));
+          ~encryption_key:(Keys.encryption_public p.p_enc) ()));
   p
 
 let raw_key k = Result.get_ok (Keys.decode_x25519 k)
@@ -13910,7 +13912,9 @@ let member_review () =
     List.filter_map
       (fun (r : Log.row) ->
         Option.bind
-          (Item.open_sealed ~priv:pia.p_enc.secret (Option.get r.signed.body))
+          (Item.open_sealed
+             ~priv:(Digestif_mail.Seal.opener_of pia.p_enc)
+             (Option.get r.signed.body))
           Member_review.of_json)
       forwarded
   in

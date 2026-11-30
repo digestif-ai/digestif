@@ -972,7 +972,7 @@ export class MockNode {
     const parts = code.split('.');
     const keys = parts[1] === undefined ? Buffer.alloc(0) : Buffer.from(parts[1], 'base64url');
     if (parts.length !== 3 || parts[0] !== 'p1' || keys.length !== 64)
-      return err(422, 'invalid', 'Not a pairing code: it starts with p1. and comes from the phone.', 'pairing_code');
+      return err(422, 'invalid', 'Not a pairing code: it starts with p2. and comes from the phone.', 'pairing_code');
     if (createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url') !== parts[2])
       return err(422, 'invalid', "The pairing code's check does not match; retype it.", 'pairing_code');
     if (phrase.length !== 24)

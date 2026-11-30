@@ -1,6 +1,6 @@
 (* Where the node's private keys live: the macOS Keychain or the Linux Secret Service, never a plain
-   file. Stored: the device key, the mail key, and the encryption key (cached because every read needs
-   it). The identity key is never stored.
+   file. Stored: the device key, the mail key, and the encryption key and hybrid key (cached because every
+   read needs them). The identity key is never stored.
 
    Both backends are driven through their standard command-line tools with the secret on stdin, never
    on an argv: `security -i` reads its commands from stdin, and `secret-tool store` reads the secret
@@ -249,3 +249,18 @@ let get_encryption_key ks name =
 
 let put_encryption_key ks name (k : Crypto.encryption_key) =
   ks.put name (B64url.encode k.secret)
+
+(* The member's X-Wing key, stored as its 32-byte secret beside the encryption key. *)
+let get_hybrid_key ks name =
+  match ks.get name with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some v) -> (
+      match B64url.decode v with
+      | Ok s when String.length s = Xwing.secret_size ->
+          Result.map Option.some (Crypto.hybrid_key_of_secret s)
+      | _ ->
+          Error (Printf.sprintf "%s holds a malformed %s key" ks.backend name))
+
+let put_hybrid_key ks name (k : Crypto.hybrid_key) =
+  ks.put name (B64url.encode k.hybrid_secret)

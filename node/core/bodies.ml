@@ -427,41 +427,61 @@ let revoke_signature_valid r =
 
 (* card and relay *)
 
-type card = { card_name : string; agent_name : string; encryption_key : string }
+(* [hybrid_key] is the holder's X-Wing key, `xwing:<base64url>` (docs/protocol.md, Sealing), beside
+   the X25519 one. It is optional, and one that does not decode reads as absent rather than refusing
+   the card or relay message, so a fold on this release keeps every card a fold on the last one
+   keeps. *)
+let hybrid_field = function
+  | Some k -> [ ("hybrid_key", `String k) ]
+  | None -> []
 
-let make_card ~name ~agent_name ~encryption_key : Yojson.Safe.t =
+let parse_hybrid j =
+  match get "hybrid_key" j with
+  | Some (`String k) when Result.is_ok (Keys.decode_xwing k) -> Some k
+  | _ -> None
+
+type card = {
+  card_name : string;
+  agent_name : string;
+  encryption_key : string;
+  card_hybrid_key : string option;
+}
+
+let make_card ~name ~agent_name ~encryption_key ?hybrid_key () : Yojson.Safe.t =
   `Assoc
-    [
-      ("name", `String name);
-      ("agent_name", `String agent_name);
-      ("encryption_key", `String encryption_key);
-    ]
+    ([
+       ("name", `String name);
+       ("agent_name", `String agent_name);
+       ("encryption_key", `String encryption_key);
+     ]
+    @ hybrid_field hybrid_key)
 
 let parse_card j =
   let* card_name = str "name" j in
   let* agent_name = str "agent_name" j in
   let* encryption_key = str "encryption_key" j in
-  Ok { card_name; agent_name; encryption_key }
+  Ok { card_name; agent_name; encryption_key; card_hybrid_key = parse_hybrid j }
 
 type relay = {
   url : string;
   mailer : bool;
   relay_encryption_key : string option;
+  relay_hybrid_key : string option;
 }
 
-let make_relay ~url ~mailer ?encryption_key () : Yojson.Safe.t =
+let make_relay ~url ~mailer ?encryption_key ?hybrid_key () : Yojson.Safe.t =
   `Assoc
     ([ ("url", `String url); ("mailer", `Bool mailer) ]
-    @
-    match encryption_key with
-    | Some k -> [ ("encryption_key", `String k) ]
-    | None -> [])
+    @ (match encryption_key with
+      | Some k -> [ ("encryption_key", `String k) ]
+      | None -> [])
+    @ hybrid_field hybrid_key)
 
 let parse_relay j =
   let* url = str "url" j in
   let mailer = match get "mailer" j with Some (`Bool b) -> b | _ -> false in
   let* relay_encryption_key = opt_str "encryption_key" j in
-  Ok { url; mailer; relay_encryption_key }
+  Ok { url; mailer; relay_encryption_key; relay_hybrid_key = parse_hybrid j }
 
 (* retract: { "target": "sha256:<envelope hash>" } *)
 

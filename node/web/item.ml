@@ -365,7 +365,7 @@ let pick_body ~item ~keys ~option : Yojson.Safe.t =
 let open_sealed ~priv body =
   match get "sealed" body with
   | None -> None
-  | Some s -> Result.to_option (Digestif_mail.Seal.open_ ~priv s)
+  | Some s -> Result.to_option (Digestif_mail.Seal.open_with priv s)
 
 (* The item an "item" body carries, when this member can read it: every circle item, and a named
    one sealed to them. A malformed or unknown item reads as None, as one sealed to someone else. *)

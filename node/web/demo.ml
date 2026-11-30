@@ -309,7 +309,7 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   let card m h =
     write m.device ~created_at:(at h) "card"
       (Bodies.make_card ~name:m.name ~agent_name:m.agent
-         ~encryption_key:(enc_public m))
+         ~encryption_key:(enc_public m) ())
   in
   let* _ = card ada 599.9 in
   let* _ = card ben 589.9 in

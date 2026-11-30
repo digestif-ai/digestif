@@ -2435,7 +2435,8 @@ module Names = struct
         Result.bind (Node.encryption_key node) (fun enc ->
             Node.write node ~kind:"card"
               (Bodies.make_card ~name:member_name ~agent_name
-                 ~encryption_key:(Keys.encryption_public enc)))
+                 ~encryption_key:(Keys.encryption_public enc)
+                 ?hybrid_key:(Keys.hybrid_public enc) ()))
       in
       match card with
       | Error e -> Error (None, e)
@@ -3485,7 +3486,7 @@ module Inbox = struct
     | Some enc ->
         let l = log c in
         let change, fold_state = Fold_keys.change l ~config:k_fold c.fold in
-        index_pass c ~priv:enc.secret ~change ~fold_state
+        index_pass c ~priv:(Digestif_mail.Seal.opener_of enc) ~change ~fold_state
 
   let index c = catch_up c (fun () -> index_now c)
 
@@ -7381,7 +7382,7 @@ module Approvals = struct
     | None -> ()
     | Some enc ->
         let l = log c in
-        let priv = enc.secret in
+        let priv = Digestif_mail.Seal.opener_of enc in
         (* DIG-101: an approval or an answer signed by a key the fold did not know yet was kept as
            unreadable; opened again once that key's reading changes, as on a node that had the
            admission first. Only what a changed key signed is opened again (DIG-236). *)
@@ -7966,7 +7967,9 @@ module Review = struct
                   match Item.to_of b with Some (Members l) -> l | _ -> []
                 in
                 match
-                  Option.bind (Item.open_sealed ~priv:enc.secret b) R.of_json
+                  Option.bind
+                    (Item.open_sealed ~priv:(Digestif_mail.Seal.opener_of enc) b)
+                    R.of_json
                 with
                 | None -> ()
                 | Some k -> (

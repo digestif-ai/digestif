@@ -410,7 +410,7 @@ let add_members (n : Node.t) =
                  (Bodies.make_card
                     ~name:(Printf.sprintf "Guest %d" i)
                     ~agent_name:"Pax"
-                    ~encryption_key:(Keys.encryption_public enc))))
+                    ~encryption_key:(Keys.encryption_public enc) ())))
           invites)
   end
 

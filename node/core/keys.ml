@@ -2,6 +2,7 @@
 
 let ed25519_prefix = "ed25519:"
 let x25519_prefix = "x25519:"
+let xwing_prefix = "xwing:"
 let sha256_prefix = "sha256:"
 
 let strip prefix s =
@@ -24,6 +25,17 @@ let decode_32 prefix s =
 
 let decode_ed25519 = decode_32 ed25519_prefix
 let decode_x25519 = decode_32 x25519_prefix
+let encode_xwing raw = xwing_prefix ^ B64url.encode raw
+
+(* An X-Wing encapsulation key: 1216 bytes, the ML-KEM-768 key then the X25519 key. *)
+let decode_xwing s =
+  match strip xwing_prefix s with
+  | None -> Error (Printf.sprintf "expected %s<base64url>" xwing_prefix)
+  | Some b -> (
+      match B64url.decode b with
+      | Ok raw when String.length raw = Xwing.public_size -> Ok raw
+      | Ok _ -> Error "an xwing key is 1216 bytes"
+      | Error e -> Error e)
 
 (* An Ed25519 public key kept as its text: decoding is canonical, so two spellings of one key never
    both parse, and key equality is string equality. *)
@@ -37,6 +49,9 @@ let parse_ed25519 s : (public_key, string) result =
 
 let public (k : Crypto.signing_key) = encode_ed25519 k.pub
 let encryption_public (k : Crypto.encryption_key) = encode_x25519 k.public
+
+let hybrid_public (k : Crypto.encryption_key) =
+  Option.map (fun (h : Crypto.hybrid_key) -> encode_xwing h.hybrid_public) k.hybrid
 let hash_of_bytes s = sha256_prefix ^ Crypto.sha256_hex s
 
 (* A signing key written to a file is its 32-byte seed in base64url, spelled like the public half

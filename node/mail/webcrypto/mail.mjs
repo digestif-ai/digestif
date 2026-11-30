@@ -1,12 +1,15 @@
 // The mail constructions in WebCrypto alone (docs/protocol.md: Sealing, Answer links, The phone,
 // Request signing, The envelope), for the mailing relay's Worker and the phone web app. It runs unchanged in a Cloudflare Worker,
 // a browser and Node 20+. The OCaml node writes what this reads; ../test/vectors.json is the proof.
+// WebCrypto has no ML-KEM, so the hybrid construction's X-Wing is ./xwing.mjs, plain JavaScript.
+import * as xwing from "./xwing.mjs";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const subtle = globalThis.crypto.subtle;
 
 export const ALG = "x25519-hkdf-sha256-a256gcm";
+export const HYBRID_ALG = "xwing-hkdf-sha256-a256gcm";
 const CONTENT_ADATA = enc.encode("digestif-v0 sealed");
 const WRAP_INFO = enc.encode("digestif-v0 seal");
 const LINK_INFO = enc.encode("digestif-v0 link");
@@ -93,38 +96,68 @@ export function importX25519Private(privateRaw, publicRaw) {
   );
 }
 
-// Seal a JSON value to raw X25519 public keys.
+// One recipient entry: a raw 32-byte key is an X25519 recipient, a raw 1216-byte key an X-Wing one.
+async function sealEntry(recipient, contentKey) {
+  if (recipient.length === xwing.PUBLIC_SIZE) {
+    const { ss, ct } = await xwing.encapsulate(recipient);
+    const w = await hkdf(ss, concat(ct, recipient), WRAP_INFO);
+    return {
+      key: keyText("xwing", recipient),
+      encapsulation: b64url(ct),
+      wrapped: b64url(await gcm("encrypt", w, ZERO_NONCE, contentKey)),
+    };
+  }
+  if (recipient.length !== 32) throw new Error("a recipient is a 32-byte X25519 or a 1216-byte X-Wing key");
+  const eph = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const ephPublic = new Uint8Array(await subtle.exportKey("raw", eph.publicKey));
+  const shared = await x25519Shared(eph.privateKey, recipient);
+  const w = await hkdf(shared, concat(ephPublic, recipient), WRAP_INFO);
+  return {
+    key: keyText("x25519", recipient),
+    ephemeral: keyText("x25519", ephPublic),
+    wrapped: b64url(await gcm("encrypt", w, ZERO_NONCE, contentKey)),
+  };
+}
+
+// Seal a JSON value to raw public keys, each by its own construction (sealEntry). The alg is the
+// hybrid one only when every recipient is an X-Wing key, so a reader on a release that knows X25519
+// alone still opens a body sealed to it beside a hybrid recipient.
 export async function seal(recipients, plaintext) {
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await gcm("encrypt", contentKey, nonce, enc.encode(jcs(plaintext)), CONTENT_ADATA);
   const entries = [];
-  for (const recipient of recipients) {
-    const eph = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-    const ephPublic = new Uint8Array(await subtle.exportKey("raw", eph.publicKey));
-    const shared = await x25519Shared(eph.privateKey, recipient);
-    const w = await hkdf(shared, concat(ephPublic, recipient), WRAP_INFO);
-    entries.push({
-      key: keyText("x25519", recipient),
-      ephemeral: keyText("x25519", ephPublic),
-      wrapped: b64url(await gcm("encrypt", w, ZERO_NONCE, contentKey)),
-    });
-  }
-  return { alg: ALG, recipients: entries, nonce: b64url(nonce), ciphertext: b64url(ciphertext) };
+  for (const recipient of recipients) entries.push(await sealEntry(recipient, contentKey));
+  const hybrid = recipients.length > 0 && recipients.every((r) => r.length === xwing.PUBLIC_SIZE);
+  return { alg: hybrid ? HYBRID_ALG : ALG, recipients: entries, nonce: b64url(nonce), ciphertext: b64url(ciphertext) };
 }
 
-// Open a sealed value with our X25519 private CryptoKey and its raw public half.
-export async function openSealed(privateKey, publicRaw, sealed) {
-  if (sealed.alg !== ALG) throw new Error(`unknown alg ${sealed.alg}`);
-  const me = keyText("x25519", publicRaw);
-  const entry = sealed.recipients.find((r) => r.key === me);
-  if (!entry) throw new Error("not sealed to this key");
-  const ephPublic = keyRaw("x25519", entry.ephemeral);
-  const shared = await x25519Shared(privateKey, ephPublic);
-  const w = await hkdf(shared, concat(ephPublic, publicRaw), WRAP_INFO);
+// Open a sealed value with our X25519 private CryptoKey and its raw public half and, when we hold
+// one, our X-Wing key ({ secret, public }, raw bytes). An X-Wing entry for us is preferred; under the
+// hybrid alg an X25519 entry is refused, since that alg says every recipient is an X-Wing key.
+export async function openSealed(privateKey, publicRaw, sealed, hybrid) {
+  if (sealed.alg !== ALG && sealed.alg !== HYBRID_ALG) throw new Error(`unknown alg ${sealed.alg}`);
+  let w;
+  let entry = hybrid && sealed.recipients.find((r) => r.key === keyText("xwing", hybrid.public));
+  if (entry) {
+    const ct = unb64url(entry.encapsulation);
+    w = await hkdf(await xwing.decapsulate(hybrid.secret, ct), concat(ct, hybrid.public), WRAP_INFO);
+  } else {
+    entry = sealed.recipients.find((r) => r.key === keyText("x25519", publicRaw));
+    if (!entry) throw new Error("not sealed to this key");
+    if (sealed.alg === HYBRID_ALG) throw new Error("an x25519 recipient under the hybrid alg");
+    const ephPublic = keyRaw("x25519", entry.ephemeral);
+    const shared = await x25519Shared(privateKey, ephPublic);
+    w = await hkdf(shared, concat(ephPublic, publicRaw), WRAP_INFO);
+  }
   const contentKey = await gcm("decrypt", w, ZERO_NONCE, unb64url(entry.wrapped));
   const plain = await gcm("decrypt", contentKey, unb64url(sealed.nonce), unb64url(sealed.ciphertext), CONTENT_ADATA);
   return JSON.parse(dec.decode(plain));
+}
+
+// The member's or a relay's X-Wing key from its 32-byte secret: { secret, public }, raw bytes.
+export async function importHybridKey(secret) {
+  return { secret, public: await xwing.publicKey(secret) };
 }
 
 // The mailing relay's confirm page: open a link's sealed answer with the secret from its URL.
@@ -172,25 +205,35 @@ export async function checkAnswer(payload, { mailKeys, ask }) {
   return payload.signed;
 }
 
-export async function pairingCode(ed25519Raw, x25519Raw) {
-  const keys = concat(ed25519Raw, x25519Raw);
-  return `p1.${b64url(keys)}.${b64url((await sha256(keys)).slice(0, 3))}`;
+// `p2.` with the phone's X-Wing key after its Ed25519 and X25519 keys; `p1.` without one.
+export async function pairingCode(ed25519Raw, x25519Raw, xwingRaw) {
+  const keys = xwingRaw ? concat(ed25519Raw, x25519Raw, xwingRaw) : concat(ed25519Raw, x25519Raw);
+  return `${xwingRaw ? "p2" : "p1"}.${b64url(keys)}.${b64url((await sha256(keys)).slice(0, 3))}`;
 }
 
-// The phone's keys: both private halves stay non-extractable in the browser (keep the CryptoKeys
-// in IndexedDB), and the code is what the member pastes into their node.
+// The phone's keys: the Ed25519 and X25519 private halves stay non-extractable in the browser
+// (keep the CryptoKeys in IndexedDB). WebCrypto makes no X-Wing key, so that one is raw bytes the
+// phone keeps beside them. The code is what the member pastes into their node.
 export async function generatePhoneKeys() {
   const signing = await subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
   const sealing = await subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
   const ed = new Uint8Array(await subtle.exportKey("raw", signing.publicKey));
   const x = new Uint8Array(await subtle.exportKey("raw", sealing.publicKey));
-  return { signing, sealing, ed25519: ed, x25519: x, code: await pairingCode(ed, x) };
+  const hybrid = await xwing.generate();
+  return { signing, sealing, hybrid, ed25519: ed, x25519: x, code: await pairingCode(ed, x, hybrid.public) };
 }
 
-// The phone's half of enrollment: the member's encryption private key from its device body.
-export async function openEnrollment(sealingPrivateKey, sealingPublicRaw, deviceBody) {
-  const p = await openSealed(sealingPrivateKey, sealingPublicRaw, deviceBody.enrollment);
-  return { encryptionKey: unb64url(p.encryption_key), identityKey: p.identity_key, relays: p.relays };
+// The phone's half of enrollment: the member's encryption private key from its device body, and the
+// member's hybrid key (raw 32 bytes) when the enrollment carries one. [phoneHybrid] is the phone's
+// own X-Wing key, which a p2 code's enrollment is sealed to.
+export async function openEnrollment(sealingPrivateKey, sealingPublicRaw, deviceBody, phoneHybrid) {
+  const p = await openSealed(sealingPrivateKey, sealingPublicRaw, deviceBody.enrollment, phoneHybrid);
+  return {
+    encryptionKey: unb64url(p.encryption_key),
+    hybridKey: typeof p.hybrid_key === "string" ? unb64url(p.hybrid_key) : undefined,
+    identityKey: p.identity_key,
+    relays: p.relays,
+  };
 }
 
 // PKCS #8 wrappers for a raw 32-byte private key (RFC 8410): how WebCrypto imports one.
@@ -219,6 +262,8 @@ export const keyTextEd25519 = (raw) => keyText("ed25519", raw);
 export const keyRawEd25519 = (text) => keyRaw("ed25519", text);
 export const keyTextX25519 = (raw) => keyText("x25519", raw);
 export const keyRawX25519 = (text) => keyRaw("x25519", text);
+export const keyTextXwing = (raw) => keyText("xwing", raw);
+export const keyRawXwing = (text) => keyRaw("xwing", text);
 export const hashText = async (bytes) => `sha256:${hex(await sha256(bytes))}`;
 
 const sign = async (signingKey, bytes) => new Uint8Array(await subtle.sign({ name: "Ed25519" }, signingKey, bytes));

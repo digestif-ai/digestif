@@ -6,6 +6,7 @@
   mirage-crypto-ec
   mirage-crypto-rng
   mirage-crypto-rng.unix
+  mlkem
   sqlite3
   yojson
   unix

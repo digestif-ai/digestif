@@ -14,6 +14,8 @@ let contains hay needle =
   let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
   go 0
 
+let opener_x priv = { Seal.x25519 = priv; xwing = None }
+
 let x_pair () =
   let p = Mail_crypto.X25519.generate () in
   (p, Mail_crypto.X25519.public p)
@@ -171,7 +173,7 @@ let test_links () =
       Alcotest.(check bool)
         "a pick names no ask" true
         (Result.is_error (Seal.string_member "ask" body));
-      let named, option = ok (Ask.decision_of_body ~priv:member_priv body) in
+      let named, option = ok (Ask.decision_of_body ~priv:(opener_x member_priv) body) in
       Alcotest.(check string) "names the choice" item named;
       Alcotest.(check string) "option" (List.nth options i).id option;
       Alcotest.(check (result string string))
@@ -192,7 +194,7 @@ let test_links () =
     links;
   Alcotest.(check int) "one seq per option" 3 (next ());
   is_error "a decision naming an ask"
-    (Ask.decision_of_body ~priv:member_priv
+    (Ask.decision_of_body ~priv:(opener_x member_priv)
        (`Assoc
           [
             ("ask", `String item);
@@ -311,15 +313,24 @@ let test_device_bodies () =
   Alcotest.(check string) "key" (Keys.encode_ed25519 mail_pub) key;
   Alcotest.(check string) "role" "mail" role
 
+let hybrid_pair () =
+  let secret = Crypto.random 32 in
+  ok (Crypto.hybrid_key_of_secret secret)
+
 let test_phone_pairing () =
   let identity_key = Crypto.generate_signing_key () in
   let phone_ed = (Crypto.generate_signing_key ()).pub in
   let phone_x_priv, phone_x = x_pair () in
-  let encryption_priv = Mail_crypto.X25519.generate () in
-  let code = Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x in
-  let ed, x = ok (Phone.parse_pairing_code ("  " ^ code ^ "\n")) in
-  Alcotest.(check string) "ed" phone_ed ed;
-  Alcotest.(check string) "x" phone_x x;
+  let encryption =
+    ok
+      (Crypto.encryption_key_of_secret ~hybrid:(hybrid_pair ())
+         (Mail_crypto.X25519.generate ()))
+  in
+  let code = Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x () in
+  let k = ok (Phone.parse_pairing_code ("  " ^ code ^ "\n")) in
+  Alcotest.(check string) "ed" phone_ed k.ed25519;
+  Alcotest.(check string) "x" phone_x k.x25519;
+  Alcotest.(check bool) "a p1 code names no x-wing key" true (k.xwing = None);
   let broken =
     String.mapi
       (fun i c -> if i = 10 then if c = 'A' then 'B' else 'A' else c)
@@ -335,28 +346,164 @@ let test_phone_pairing () =
     "The pairing code's check does not match; retype it."
     (Phone.parse_pairing_code broken);
   refused "not a code"
-    "Not a pairing code: it starts with p1. and comes from the phone."
+    "Not a pairing code: it starts with p2. and comes from the phone."
     (Phone.parse_pairing_code "hello");
   refused "keys of the wrong length"
-    "Not a pairing code: it starts with p1. and comes from the phone."
+    "Not a pairing code: it starts with p2. and comes from the phone."
     (Phone.parse_pairing_code "p1.AAAA.AAAA");
+  refused "a p2 code with p1's keys"
+    "Not a pairing code: it starts with p2. and comes from the phone."
+    (Phone.parse_pairing_code ("p2" ^ String.sub code 2 (String.length code - 2)));
   let relays = [ "https://relay-1.example"; "https://relay-2.example" ] in
-  let body =
-    ok (Phone.device_body ~identity_key ~encryption_priv ~relays code)
-  in
+  (* A p1 code, from a phone app before the hybrid key: the enrollment is sealed to the phone's
+     X25519 key, and hands it no hybrid key. *)
+  let body = ok (Phone.device_body ~identity_key ~encryption ~relays code) in
   let _, key, role = ok (Device.verify body) in
   Alcotest.(check string) "phone key" (Keys.encode_ed25519 phone_ed) key;
   Alcotest.(check string) "role" "device" role;
-  let k, identity, rs =
+  let k, identity, rs, hybrid =
     ok (Phone.open_enrollment ~phone_x25519_priv:phone_x_priv body)
   in
-  Alcotest.(check string) "encryption key" encryption_priv k;
+  Alcotest.(check string) "encryption key" encryption.secret k;
   Alcotest.(check string) "identity" (Keys.public identity_key) identity;
   Alcotest.(check (list string)) "relays" relays rs;
+  Alcotest.(check (option string)) "no hybrid key to a p1 phone" None hybrid;
   is_error "another phone"
     (Phone.open_enrollment
        ~phone_x25519_priv:(Mail_crypto.X25519.generate ())
-       body)
+       body);
+  (* A p2 code carries the phone's X-Wing key: the enrollment is sealed to it alone and carries the
+     member's hybrid key. *)
+  let phone_hybrid = hybrid_pair () in
+  let code2 =
+    Phone.pairing_code ~xwing:phone_hybrid.hybrid_public ~ed25519:phone_ed
+      ~x25519:phone_x ()
+  in
+  Alcotest.(check string) "p2" "p2." (String.sub code2 0 3);
+  let wrapped =
+    String.concat "\n"
+      (List.init
+         ((String.length code2 + 63) / 64)
+         (fun i -> String.sub code2 (i * 64) (min 64 (String.length code2 - (i * 64)))))
+  in
+  let k2 = ok (Phone.parse_pairing_code wrapped) in
+  Alcotest.(check (option string))
+    "x-wing key" (Some phone_hybrid.hybrid_public) k2.xwing;
+  let body2 = ok (Phone.device_body ~identity_key ~encryption ~relays code2) in
+  let enrollment = ok (Seal.member "enrollment" body2) in
+  Alcotest.(check string)
+    "sealed under the hybrid alg" Seal.hybrid_alg
+    (ok (Seal.string_member "alg" enrollment));
+  is_error "the phone's X25519 key alone"
+    (Phone.open_enrollment ~phone_x25519_priv:phone_x_priv body2);
+  let k, _, _, hybrid =
+    ok
+      (Phone.open_enrollment ~phone_xwing:phone_hybrid
+         ~phone_x25519_priv:phone_x_priv body2)
+  in
+  Alcotest.(check string) "encryption key" encryption.secret k;
+  Alcotest.(check (option string))
+    "the member's hybrid key"
+    (Option.map (fun (h : Crypto.hybrid_key) -> h.hybrid_secret) encryption.hybrid)
+    hybrid
+
+let hex s =
+  String.init
+    (String.length s / 2)
+    (fun i -> Char.chr (int_of_string ("0x" ^ String.sub s (2 * i) 2)))
+
+(* The draft's own vectors (draft-connolly-cfrg-xwing-kem, Appendix C), which the WebCrypto side
+   and the conformance suite run too. *)
+let test_xwing_vectors () =
+  let vectors =
+    match Yojson.Safe.from_file "xwing_vectors.json" with
+    | `List l -> l
+    | _ -> Alcotest.fail "xwing_vectors.json is a list"
+  in
+  Alcotest.(check int) "three vectors" 3 (List.length vectors);
+  List.iter
+    (fun v ->
+      let f name = hex (ok (Seal.string_member name v)) in
+      let pk = Xwing.public (f "seed") in
+      Alcotest.(check string) "pk" (f "pk") pk;
+      let ss, ct = ok (Xwing.encapsulate_derand ~public:pk ~eseed:(f "eseed")) in
+      Alcotest.(check string) "ct" (f "ct") ct;
+      Alcotest.(check string) "ss" (f "ss") ss;
+      Alcotest.(check string)
+        "decapsulated" (f "ss")
+        (ok (Xwing.decapsulate ~secret:(f "seed") (f "ct"))))
+    vectors
+
+let test_seal_hybrid () =
+  let h1 = hybrid_pair () and h2 = hybrid_pair () in
+  let p3, k3 = x_pair () in
+  let plaintext = `Assoc [ ("q", `String "quantum") ] in
+  let opener (h : Crypto.hybrid_key) =
+    { Seal.x25519 = Mail_crypto.X25519.generate (); xwing = Some h }
+  in
+  (* Every recipient hybrid: the hybrid alg. *)
+  let sealed =
+    Seal.seal_to
+      ~recipients:[ Seal.Xwing h1.hybrid_public; Seal.Xwing h2.hybrid_public ]
+      plaintext
+  in
+  Alcotest.(check string)
+    "alg" Seal.hybrid_alg
+    (ok (Seal.string_member "alg" sealed));
+  Alcotest.check json "first opens" plaintext (ok (Seal.open_with (opener h1) sealed));
+  Alcotest.check json "second opens" plaintext (ok (Seal.open_with (opener h2) sealed));
+  is_error "an x25519 key" (Seal.open_ ~priv:p3 sealed);
+  is_error "another x-wing key" (Seal.open_with (opener (hybrid_pair ())) sealed);
+  (* A hybrid recipient beside an X25519 one: the X25519 alg, so a reader on the last release opens
+     its own entry and passes over the other. *)
+  let mixed =
+    Seal.seal_to ~recipients:[ Seal.Xwing h1.hybrid_public; Seal.X25519 k3 ] plaintext
+  in
+  Alcotest.(check string) "mixed alg" Seal.alg (ok (Seal.string_member "alg" mixed));
+  Alcotest.check json "the x25519 reader" plaintext (ok (Seal.open_ ~priv:p3 mixed));
+  Alcotest.check json "the hybrid reader" plaintext
+    (ok (Seal.open_with (opener h1) mixed));
+  (* The hybrid alg names every recipient an X-Wing key: an X25519 entry under it is refused. *)
+  let relabelled =
+    match mixed with
+    | `Assoc kvs ->
+        `Assoc
+          (List.map
+             (fun (k, v) -> if k = "alg" then (k, `String Seal.hybrid_alg) else (k, v))
+             kvs)
+    | j -> j
+  in
+  is_error "an x25519 entry under the hybrid alg" (Seal.open_ ~priv:p3 relabelled);
+  (* A tampered encapsulation opens nothing (ML-KEM's implicit rejection yields another secret). *)
+  let tampered =
+    let flip s = String.mapi (fun i c -> if i = 5 then Char.chr (Char.code c lxor 1) else c) s in
+    match sealed with
+    | `Assoc kvs ->
+        `Assoc
+          (List.map
+             (fun (k, v) ->
+               match (k, v) with
+               | "recipients", `List (`Assoc e :: rest) ->
+                   ( k,
+                     `List
+                       (`Assoc
+                          (List.map
+                             (fun (ek, ev) ->
+                               match (ek, ev) with
+                               | "encapsulation", `String c ->
+                                   let raw = ok (B64url.decode c) in
+                                   (ek, `String (B64url.encode (flip raw)))
+                               | _ -> (ek, ev))
+                             e)
+                       :: rest) )
+               | _ -> (k, v))
+             kvs)
+    | j -> j
+  in
+  is_error "a tampered encapsulation" (Seal.open_with (opener h1) tampered);
+  Alcotest.(check int)
+    "recipients_to" 2
+    (List.length (ok (Seal.recipients_to sealed)))
 
 let () =
   Ci_alcotest.run "digestif_mail"
@@ -366,6 +513,8 @@ let () =
         [
           Alcotest.test_case "two recipients" `Quick test_seal_two_recipients;
           Alcotest.test_case "tamper" `Quick test_seal_tamper;
+          Alcotest.test_case "x-wing vectors" `Quick test_xwing_vectors;
+          Alcotest.test_case "hybrid recipients" `Quick test_seal_hybrid;
         ] );
       ( "links",
         [

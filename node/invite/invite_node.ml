@@ -396,6 +396,7 @@ let write_card (node : Node.t) ~name ~agent_name =
   let body =
     Bodies.make_card ~name ~agent_name
       ~encryption_key:(Keys.encryption_public enc)
+      ?hybrid_key:(Keys.hybrid_public enc) ()
   in
   Result.map fst (Node.write node ~kind:"card" body)
 

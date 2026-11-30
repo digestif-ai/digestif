@@ -91,7 +91,7 @@ let with_decisions (node : Node.t) (fold : Fold.t) (asks : Asks.t list) =
       let awaited = List.filter_map (fun (a : Asks.t) -> a.envelope) asks in
       let decisions =
         if awaited = [] then []
-        else decisions_of node fold ~identity ~priv:enc.secret ~awaited
+        else decisions_of node fold ~identity ~priv:(Seal.opener_of enc) ~awaited
       in
       Ok
         (List.map
