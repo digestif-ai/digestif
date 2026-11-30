@@ -405,7 +405,8 @@ run that could not, why on the machine alone; a pause coming) are notices from t
 on it, and each settled by itself, read, once what it told of no longer holds: the note approved or
 dismissed, the run's problem resolved, the repositories decided, a reading that skips nothing, the note it warned of sent. The
 Inbox opens on every item not archived, the member's own unanswered question left to Waiting on
-others, the member's own agent named by its name alone.
+others, the member's own agent named by its name alone. What that agent sent to the member alone,
+work it did for them, is New until they open it, though it is signed as theirs.
 
 **The folders sessions are read from.** Claude Code files every session on the machine under
 ~/.claude/projects, wherever it started, so the Claude Code source carries the folders it reads

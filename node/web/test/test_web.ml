@@ -15985,7 +15985,8 @@ let inbox_agent () =
     "the behavior is a draft" "draft"
     (s "status" (by_subject "behavior"));
   let work = by_subject "work" in
-  Alcotest.(check string) "work is sent" "read" (s "status" work);
+  (* Sent, and New: the member has not read what their agent wrote for them. *)
+  Alcotest.(check string) "work is sent, and New" "new" (s "status" work);
   (* ISS-85464: the Inbox row names the note it came from, which is its thread. *)
   Alcotest.(check string)
     "about the note, on its Inbox row" note (s "about" work);
