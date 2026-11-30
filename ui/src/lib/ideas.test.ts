@@ -1,7 +1,21 @@
 import { IdeaSort, MemberStatus, type IdeaRow } from '#generated/ai-digestif-digestif-node.ts';
 import { describe, expect, it } from 'vitest';
 import { href } from './href.ts';
-import { ideaCount, ideaFilter, ideaFiltersOn, ideaMeta, ideaParams, ideaPeople, ideaRetracted, ideaView, ideaYouAdopted } from './ideas.ts';
+import {
+  IDEA_NO_ADOPTION,
+  ideaAdoptedBy,
+  ideaCount,
+  ideaFilter,
+  ideaFiltersOn,
+  ideaHow,
+  ideaMeta,
+  ideaNoteHeld,
+  ideaParams,
+  ideaPeople,
+  ideaRetracted,
+  ideaView,
+  ideaYouAdopted
+} from './ideas.ts';
 
 const row: IdeaRow = {
   key: 'abcdefghij0123456789',
@@ -35,6 +49,27 @@ describe('ideas row words', () => {
   it('badges a retracted row with the retracted wording', () => {
     expect(ideaRetracted({ ...row, source_retracted: true })).toEqual({ label: 'Retracted', tone: 'neutral' });
     expect(ideaRetracted(row)).toBeUndefined();
+  });
+});
+
+describe('ideas detail words', () => {
+  it('ideas how words', () => {
+    expect(ideaHow('as_work')).toBe('Filed on their tracker');
+    expect(ideaHow('as_how_agent_works')).toBe('Took it into how their agent works');
+    expect(ideaHow('something_new')).toBe('something_new');
+  });
+
+  it('heads the adopters with their count and says when there are none', () => {
+    expect(ideaAdoptedBy(0)).toBe('Adopted by (0)');
+    expect(ideaAdoptedBy(3)).toBe('Adopted by (3)');
+    expect(IDEA_NO_ADOPTION).toBe('No one has adopted this idea yet.');
+  });
+
+  it('holds the note only when its text was found and the source was not retracted', () => {
+    const source = { before: 'a ', quote: 'b', after: ' c' };
+    expect(ideaNoteHeld({ source, source_retracted: false })).toBe(true);
+    expect(ideaNoteHeld({ source: undefined, source_retracted: false })).toBe(false);
+    expect(ideaNoteHeld({ source, source_retracted: true })).toBe(false);
   });
 });
 

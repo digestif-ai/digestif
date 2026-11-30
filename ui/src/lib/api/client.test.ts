@@ -50,6 +50,15 @@ describe('client', () => {
     expect(seen[1]?.searchParams.get('cursor')).toBe('c1');
   });
 
+  it('reads one idea from GET /ideas/:key, the key as one path segment', async () => {
+    const node = new MockNode();
+    const { fetch, seen } = mockFetch(node);
+    const key = node.ideas[0]?.key ?? '';
+    const response = await createClient(fetch).idea(key);
+    expect(isApiError(response)).toBe(false);
+    expect(new URL(seen[0]?.url ?? '').pathname).toBe('/api/v0/ideas/' + key);
+  });
+
   it('answers errors rather than throwing', async () => {
     const { fetch } = mockFetch(new MockNode());
     const response = await createClient(fetch).message('sha256:nope');

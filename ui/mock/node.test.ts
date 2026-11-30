@@ -18,6 +18,7 @@ import type {
   Suggestion,
   SuggestionSummary
 } from '#generated/ai-digestif-digestif-node.ts';
+import type { IdeaDetail } from '#lib/ideas.ts';
 import { MockNode } from './node.ts';
 
 const body = <T>(node: MockNode, method: string, path: string, payload?: unknown): T =>
@@ -435,6 +436,70 @@ describe('mock node', () => {
       expect(refused(node, 'cursor=zz')[0]?.field).toBe('cursor');
       expect(refused(node, 'sort=most_adopted&cursor=' + enc(first[0]!.cursor))[0]?.field).toBe('cursor');
       expect(list(node, 'author=&adopter=&sort=&cursor=&limit=')).toEqual(first);
+    });
+  });
+
+  describe('GET /ideas/:key (DIG-817)', () => {
+    const detail = (node: MockNode, key: string): IdeaDetail => body<IdeaDetail>(node, 'GET', 'ideas/' + key);
+
+    it('mock idea detail', () => {
+      const node = new MockNode();
+      const me = node.store.self;
+      const mockOf = (key: string) => node.ideas.find((x) => x.key === key)!;
+      const byAuthor = node.ideas.find((x) => x.author.identity === me && x.adopters.length > 0 && x.source_held && !x.source_retracted)!;
+      const byAdopter = node.ideas.find((x) => x.author.identity !== me && x.adopters.includes(me) && !x.source_retracted)!;
+      const byThird = node.ideas.find((x) => x.author.identity !== me && !x.adopters.includes(me) && x.adopters.length > 0 && !x.source_retracted)!;
+
+      // The author: every adopter with how and when, the tracker link on the work ones only, no agent record.
+      const a = detail(node, byAuthor.key);
+      expect(a.key).toBe(byAuthor.key);
+      expect(a.adoptions.map((x) => x.member.identity)).toEqual(byAuthor.adopters);
+      expect(a.adoptions.every((x) => x.how === 'as_work' || x.how === 'as_how_agent_works')).toBe(true);
+      expect(a.adoptions.some((x) => x.link !== undefined)).toBe(true);
+      expect(a.adoptions.every((x) => (x.link !== undefined) === (x.how === 'as_work'))).toBe(true);
+      expect(a.adoptions.every((x) => x.at !== '' && x.credit_item_id !== undefined)).toBe(true);
+      expect(a.your_agent).toBeUndefined();
+      expect(a.you_adopted).toBe(false);
+      expect(a.source?.quote).toBe(a.quote);
+      expect(a.quote).toBe(byAuthor.title);
+
+      // An adopter: the same adopters, no link anywhere, and their own agent record, the same how and time as their row.
+      const b = detail(node, byAdopter.key);
+      expect(b.you_adopted).toBe(true);
+      expect(b.adoptions.map((x) => x.member.identity)).toEqual(byAdopter.adopters);
+      expect(b.adoptions.every((x) => x.link === undefined)).toBe(true);
+      expect(b.your_agent?.link).toBeUndefined();
+      const own = b.adoptions.find((x) => x.member.identity === me)!;
+      expect({ how: b.your_agent?.how, at: b.your_agent?.at }).toEqual({ how: own.how, at: own.at });
+
+      // A third reader: the same blocks without a link and without the agent record.
+      const c = detail(node, byThird.key);
+      expect(c.adoptions.length).toBe(byThird.adopters.length);
+      expect(c.adoptions.every((x) => x.link === undefined)).toBe(true);
+      expect(c.your_agent).toBeUndefined();
+
+      // Related: the other ideas of the same note, each naming the other; none for an idea alone on its note.
+      const [first, second] = [node.ideas[0]!, node.ideas[1]!];
+      expect(detail(node, first.key).related).toEqual([second.key]);
+      expect(detail(node, second.key).related).toEqual([first.key]);
+      expect(a.related).toEqual([]);
+
+      // A retracted source has no title, quote or paragraph; a note not held has none either but keeps its title and quote.
+      const retracted = detail(node, node.ideas.find((x) => x.source_retracted)!.key);
+      expect(retracted.source_retracted).toBe(true);
+      expect([retracted.title, retracted.quote, retracted.source]).toEqual(['', undefined, undefined]);
+      expect(retracted.adoptions.length).toBeGreaterThan(0);
+      const unheld = mockOf(node.ideas.find((x) => !x.source_held)!.key);
+      const u = detail(node, unheld.key);
+      expect([u.source, u.title, u.quote]).toEqual([undefined, unheld.title, unheld.title]);
+
+      // No counted adoption: an idea with no adopters answers an empty list.
+      expect(detail(node, node.ideas.find((x) => x.adopters.length === 0)!.key).adoptions).toEqual([]);
+
+      // An unknown key is the same 404 as the node's.
+      const missing = node.handle('GET', '/api/v0/ideas/NOSUCHKEY');
+      expect(missing.status).toBe(404);
+      expect((missing.body as NodeError[])[0]?.code).toBe('not_found');
     });
   });
 
