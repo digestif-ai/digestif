@@ -53,7 +53,8 @@ describe('client', () => {
   it('reads one idea from GET /ideas/:key, the key as one path segment', async () => {
     const node = new MockNode();
     const { fetch, seen } = mockFetch(node);
-    const key = node.ideas[0]?.key ?? '';
+    // An idea nobody adopted is the node's 404, so read one with an adoption.
+    const key = node.ideas.find((x) => x.adopters.length > 0)?.key ?? '';
     const response = await createClient(fetch).idea(key);
     expect(isApiError(response)).toBe(false);
     expect(new URL(seen[0]?.url ?? '').pathname).toBe('/api/v0/ideas/' + key);

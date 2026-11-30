@@ -61,6 +61,13 @@ export function seedIdeas(now: Date, members: Member[], self: string): MockIdea[
   // The second and third come from one note, both adopted, so each lists the other as related; the fourth's note is one this node does not hold.
   ideas[2]!.about = ideas[1]!.about;
   ideas[3]!.source_held = false;
+  // With five members the ring makes every idea the viewer wrote one nobody adopted, so the seventh, adopted by one member, is the
+  // viewer's: the author's detail (the tracker link) has an idea to show.
+  const viewer = live.find((m) => m.identity === self);
+  if (viewer !== undefined) {
+    ideas[6]!.author = ref(viewer);
+    ideas[6]!.adopters = ideas[6]!.adopters.filter((id) => id !== self);
+  }
   // One the viewer adopted, from someone else, and one from a member who is gone, its source retracted.
   const other = ideas.find((x) => x.author.identity !== self && !x.adopters.includes(self) && x.adopters.length > 0);
   if (other !== undefined) other.adopters.push(self);

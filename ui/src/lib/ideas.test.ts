@@ -68,7 +68,7 @@ describe('ideas detail words', () => {
   it('holds the note only when its text was found and the source was not retracted', () => {
     const source = { before: 'a ', quote: 'b', after: ' c' };
     expect(ideaNoteHeld({ source, source_retracted: false })).toBe(true);
-    expect(ideaNoteHeld({ source: undefined, source_retracted: false })).toBe(false);
+    expect(ideaNoteHeld({ source_retracted: false })).toBe(false);
     expect(ideaNoteHeld({ source, source_retracted: true })).toBe(false);
   });
 });
