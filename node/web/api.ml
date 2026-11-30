@@ -8744,21 +8744,109 @@ end
    Reads only. An idea is listed when its source is held and readable by the member and it has a
    counted adoption (Ideas.count); one known only from the member's own unsigned records is not. *)
 module Idea_list = struct
+  let summary_fields c ~me ~retracted (l : Ideas.listed) =
+    [
+      ("key", str Ideas.(l.idea.key));
+      ("title", str Ideas.(l.idea.title));
+      ("author", member_ref c Ideas.(l.writer));
+      ("about", str Ideas.(l.idea.about));
+      ("appeared_at", str Ideas.(l.appeared_at));
+      ("you_adopted", `Bool (List.mem me Ideas.(l.idea.adopters)));
+      ("source_retracted", `Bool retracted);
+    ]
+
   let row_json c ~me ~sort (l : Ideas.listed) : Yojson.Safe.t =
+    (* A retracted source is not held for this purpose (Store.Items.shown), so no listed row has a
+       retracted source. *)
     `Assoc
-      [
-        ("key", str Ideas.(l.idea.key));
-        ("title", str Ideas.(l.idea.title));
-        ("author", member_ref c Ideas.(l.writer));
-        ("about", str Ideas.(l.idea.about));
-        ("appeared_at", str Ideas.(l.appeared_at));
-        ("adoptions", `Int Ideas.(l.idea.count));
-        ("you_adopted", `Bool (List.mem me Ideas.(l.idea.adopters)));
-        (* A retracted source is not held for this purpose (Store.Items.shown), so no listed row has
-           a retracted source. *)
-        ("source_retracted", `Bool false);
-        ("cursor", str (Ideas.cursor_of sort l));
-      ]
+      (summary_fields c ~me ~retracted:false l
+      @ [
+          ("adoptions", `Int Ideas.(l.idea.count));
+          ("cursor", str (Ideas.cursor_of sort l));
+        ])
+
+  (* One adoption's fields: how, when, the credit item the viewer can open, and, for the idea's
+     author alone, the link read from the credit they hold. A credit counts only when it is a credit
+     by the adopter. *)
+  let record_fields c ~me ~writer (a : Ideas.adoption) =
+    let credit =
+      Option.bind a.credit (fun h ->
+          match Store.Items.by_hash (log c) ~now:c.now h with
+          | Some (r : Store.Items.row)
+            when r.item.subject = Some "credit" && r.author = a.adopter ->
+              Some r
+          | _ -> None)
+    in
+    [ ("how", str a.how) ]
+    @ (if me = writer then
+         opt "link" (Option.bind credit (fun (r : Store.Items.row) -> r.item.link))
+       else [])
+    @ [ ("at", str a.at) ]
+    @ opt "credit_item_id"
+        (Option.map (fun (r : Store.Items.row) -> r.id) credit)
+
+  (* GET /ideas/:key (DIG-812): the idea, its source, who adopted it how, the viewer's own
+     adoption and the other ideas of the same source. An unknown key, a source the viewer cannot
+     read and a key with no adoption the viewer may see are the one 404. *)
+  let get c key =
+    Inbox.index c;
+    match self_identity c with
+    | None -> not_found ()
+    | Some me -> (
+        let ctx : Ideas.ctx =
+          {
+            fold = c.fold;
+            log = log c;
+            now = c.now;
+            identity_of = identity_of c;
+          }
+        in
+        match Ideas.detail ctx ~me key with
+        | None -> not_found ()
+        | Some d ->
+            let l : Ideas.listed =
+              { idea = d.row; writer = d.writer; appeared_at = d.appeared_at }
+            in
+            let source =
+              match (d.retracted, d.row.quote) with
+              | false, Some quote ->
+                  Option.bind (Inbox.message_text c d.row.about) (fun text ->
+                      Source.find ~quote text)
+              | _ -> None
+            in
+            ok
+              (`Assoc
+                 (summary_fields c ~me ~retracted:d.retracted l
+                 @ (match (d.retracted, d.row.quote) with
+                   | false, Some q -> [ ("quote", str q) ]
+                   | _ -> [])
+                 @ (match source with
+                   | Some sp -> [ ("source", Source.to_json sp) ]
+                   | None -> [])
+                 @ [
+                     ( "adoptions",
+                       `List
+                         (List.map
+                            (fun (a : Ideas.adoption) ->
+                              `Assoc
+                                (("member", member_ref c a.adopter)
+                                :: record_fields c ~me ~writer:d.writer a))
+                            d.adoptions) );
+                   ]
+                 @ (match
+                      List.find_opt
+                        (fun (a : Ideas.adoption) -> a.adopter = me)
+                        d.adoptions
+                    with
+                   | Some a ->
+                       [
+                         ( "your_agent",
+                           `Assoc (record_fields c ~me ~writer:d.writer a) );
+                       ]
+                   | None -> [])
+                 @ [
+                     ("related", `List (List.map str d.related));
+                   ])))
 
   let list c query =
     Inbox.index c;
@@ -8955,6 +9043,7 @@ let route c ~meth ~path ~query ~body =
       Inbox.list c query
   | "GET", [ "questions" ] -> Inbox.questions c query
   | "GET", [ "ideas" ] -> Idea_list.list c query
+  | "GET", [ "ideas"; key ] -> Idea_list.get c key
   | "GET", [ "items"; "threads"; key ] -> Inbox.thread c key
   | "POST", [ "items"; id; "ask-agent" ] -> Ask_agent.ask c id
   | "POST", [ "items"; id; "retry-filing" ] -> Inbox.retry_filing c id

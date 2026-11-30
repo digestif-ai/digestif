@@ -266,7 +266,7 @@ type row = {
 (* The records that count, as (source, adopter, idea): not a tombstone, by an admitted author who
    reads the source and is not its author, signed inside that author's cutoff, of a source this
    node holds. The credit a record names is not looked at. *)
-let counted c =
+let counted_records ?(src = source) c =
   Store.Items.select c.log ~now:c.now "WHERE subject = 'adoption'" []
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
          compare (a.created_at, a.hash) (b.created_at, b.hash))
@@ -282,15 +282,19 @@ let counted c =
                         ~hash
                  then None
                  else
-                   match source c about with
-                   | Some src when is_reader src r.author ->
+                   match src c about with
+                   | Some s when is_reader s r.author ->
                        Some
                          ( about,
                            r.author,
-                           ({ title = r.item.title; quote = r.item.quote } : idea) )
+                           ({ title = r.item.title; quote = r.item.quote } : idea),
+                           r )
                    | _ -> None)
              | _ -> None)
          | _ -> None)
+
+let counted ?src c =
+  List.map (fun (a, b, i, _) -> (a, b, i)) (counted_records ?src c)
 
 (* One row per key, with the distinct adopters: the first record's words stand for the idea. *)
 let rows_of (l : (string * string * idea) list) =
@@ -321,11 +325,11 @@ let rows_of (l : (string * string * idea) list) =
     !order
 
 (* The adoption count of every idea of the source [about], or of every source when none is named. *)
-let count ?about c =
+let count ?src ?about c =
   rows_of
     (List.filter
        (fun (a, _, _) -> match about with None -> true | Some x -> x = a)
-       (counted c))
+       (counted ?src c))
 
 (* ---- the list (DIG-811) ---- *)
 
@@ -357,6 +361,98 @@ let listed c ~me =
           Some { idea = r; writer = (s : source).author; appeared_at = at }
       | _ -> None)
     (count c)
+
+(* ---- one idea (DIG-812) ---- *)
+
+(* [source_at], and also a source whose envelope was retracted: its author, readers and time are
+   still known. The bool says it was retracted. *)
+let source_any c about : (source * string * bool) option =
+  match source_at c about with
+  | Some (s, at) -> Some (s, at, false)
+  | None -> (
+      match Log.find c.log about with
+      | Some (row : Log.row) when row.retracted_by <> None ->
+          let e = row.signed.envelope in
+          if e.kind = "summary" then
+            Some
+              ( {
+                  author = Option.value (c.identity_of e.author) ~default:e.author;
+                  readers = Item.Circle;
+                },
+                e.created_at,
+                true )
+          else
+            Option.map
+              (fun (r : Store.Items.row) ->
+                ({ author = r.author; readers = r.to_ }, r.created_at, true))
+              (Store.Items.by_hash_retracted c.log about)
+      | _ -> None)
+
+(* One member's adoption of an idea: the first record they signed of it. [credit] is the hash of
+   the credit envelope the record names. *)
+type adoption = {
+  adopter : string;  (** identity *)
+  how : string;
+  at : string;
+  credit : string option;
+}
+
+type detail = {
+  row : row;
+  writer : string;
+  appeared_at : string;
+  retracted : bool;  (** the source was retracted *)
+  adoptions : adoption list;  (** by time, then adopter *)
+  related : string list;  (** the other keys of the same source *)
+}
+
+(* The idea [key] as [me] may read it: None when no counted adoption makes that key, or its source
+   is not one [me] reads. The two cases are not told apart. A retracted source is kept. *)
+let detail c ~me wanted =
+  let key_of = key in
+  let src c about = Option.map (fun (s, _, _) -> s) (source_any c about) in
+  let rows = count ~src c in
+  match List.find_opt (fun (r : row) -> r.key = wanted) rows with
+  | None -> None
+  | Some r -> (
+      match source_any c r.about with
+      | Some (s, at, retracted) when readable s me ->
+          let firsts =
+            List.fold_left
+              (fun acc (about, adopter, i, (rec_ : Store.Items.row)) ->
+                if
+                  about = r.about
+                  && key_of ~about i = wanted
+                  && not (List.exists (fun a -> a.adopter = adopter) acc)
+                then
+                  {
+                    adopter;
+                    how = Option.value rec_.item.adopted ~default:"as_work";
+                    at = rec_.created_at;
+                    credit = rec_.item.credit;
+                  }
+                  :: acc
+                else acc)
+              [] (counted_records ~src c)
+          in
+          Some
+            {
+              row = r;
+              writer = s.author;
+              appeared_at = at;
+              retracted;
+              adoptions =
+                List.sort
+                  (fun a b -> compare (a.at, a.adopter) (b.at, b.adopter))
+                  firsts;
+              related =
+                List.filter_map
+                  (fun (x : row) ->
+                    if x.about = r.about && x.key <> wanted then Some x.key
+                    else None)
+                  rows;
+            }
+      | _ -> None)
 
 (* The cursor is hex of a tag and the last row's sort tuple, one part per line: "n" with
    (appeared_at, key) for newest, "m" with (adoptions, appeared_at, key) for most adopted. *)

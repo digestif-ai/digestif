@@ -10871,6 +10871,192 @@ let ideas_list_leaves_out () =
     "and the circle's notes are his" true
     (List.mem "Idea A" (titles_for (id rory)))
 
+(* DIG-812: GET /ideas/:key. A note by Pia (or by the node's member, for [`Author]) holding the
+   idea "Back off retries" and a second idea, "Test the read ceiling". Quinn adopted the first as
+   work, naming a credit that carries a link; for [`Adopter] the node's member adopted it too, as
+   how the agent works, naming a credit of their own. *)
+let idea_credit ~about ~link title : Item.t =
+  {
+    (question title) with
+    kind = "notice";
+    subject = Some "credit";
+    about;
+    adopted = Some "as_work";
+    link = Some link;
+  }
+
+let idea_link = "https://example.test/work/1"
+let idea_quote = "Back off retries"
+let idea_text = "Back off retries before anything else"
+
+let idea_scene role =
+  let n = demo () in
+  let c = session n in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let own item =
+    fst
+      (ok (Node.write n ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] item)))
+  in
+  let src =
+    match role with
+    | `Author -> own (question idea_text)
+    | _ -> peer_item n pia (question idea_text)
+  in
+  let credit =
+    peer_item n quinn
+      ~to_:
+        (match role with
+        | `Author -> `Members ([ me ], [ raw_key my_key ])
+        | _ -> `Circle)
+      (idea_credit ~about:(Some src) ~link:idea_link "Quinn adopts")
+  in
+  let adopt title =
+    ignore
+      (peer_item n quinn
+         (adoption ~about:(Some src) ~credit:(Some credit) ~quote:title title))
+  in
+  adopt idea_quote;
+  adopt "Test the read ceiling";
+  let my_credit =
+    if role = `Adopter then (
+      let mine =
+        own (idea_credit ~about:(Some src) ~link:idea_link "I adopt")
+      in
+      ignore
+        (own
+           {
+             (adoption ~about:(Some src) ~credit:(Some mine) ~quote:idea_quote
+                idea_quote)
+             with
+             adopted = Some "as_how_agent_works";
+           });
+      Some mine)
+    else None
+  in
+  let key = Ideas.key ~about:src { Ideas.title = idea_quote; quote = Some idea_quote } in
+  (n, c, me, pia, quinn, src, key, credit, my_credit)
+
+let idea_other_key src =
+  Ideas.key ~about:src
+    { Ideas.title = "Test the read ceiling"; quote = Some "Test the read ceiling" }
+
+let idea_detail_author_gets_link () =
+  let n, c, _, _, quinn, src, key, credit, _ = idea_scene `Author in
+  let st, r = call n c ("ideas/" ^ key) in
+  Alcotest.(check int) "answers" 200 st;
+  Alcotest.(check string) "key" key (s "key" r);
+  Alcotest.(check string) "about" src (s "about" r);
+  Alcotest.(check string) "quote" idea_quote (s "quote" r);
+  Alcotest.(check string)
+    "the quote in its paragraph" idea_quote
+    (s "quote" (member "source" r));
+  Alcotest.(check string)
+    "after the quote" " before anything else"
+    (s "after" (member "source" r));
+  Alcotest.(check bool) "not retracted" true (member "source_retracted" r = `Bool false);
+  (match list (member "adoptions" r) with
+  | [ a ] ->
+      Alcotest.(check string)
+        "who" (Keys.public quinn.p_identity)
+        (s "identity" (member "member" a));
+      Alcotest.(check string) "how" "as_work" (s "how" a);
+      Alcotest.(check string) "link, to the author" idea_link (s "link" a);
+      Alcotest.(check string) "credit item" credit (s "credit_item_id" a);
+      Alcotest.(check bool) "at" true (s "at" a <> "")
+  | l -> Alcotest.failf "one adoption, not %d" (List.length l));
+  Alcotest.(check bool) "no your_agent" true (member "your_agent" r = `Null);
+  Alcotest.(check (list string))
+    "related" [ idea_other_key src ]
+    (List.map (function `String k -> k | _ -> "") (list (member "related" r)))
+
+let idea_detail_third_reader () =
+  let n, c, _, _, _, _, key, credit, _ = idea_scene `Third in
+  let st, r = call n c ("ideas/" ^ key) in
+  Alcotest.(check int) "answers" 200 st;
+  (match list (member "adoptions" r) with
+  | [ a ] ->
+      Alcotest.(check bool) "no link" true (member "link" a = `Null);
+      Alcotest.(check string)
+        "a credit the reader can open" credit (s "credit_item_id" a);
+      Alcotest.(check string) "how" "as_work" (s "how" a)
+  | l -> Alcotest.failf "one adoption, not %d" (List.length l));
+  Alcotest.(check bool) "no your_agent" true (member "your_agent" r = `Null)
+
+let idea_detail_adopter () =
+  let n, c, _, _, quinn, _, key, _, my_credit = idea_scene `Adopter in
+  let st, r = call n c ("ideas/" ^ key) in
+  Alcotest.(check int) "answers" 200 st;
+  let rows = list (member "adoptions" r) in
+  Alcotest.(check int) "two adopters" 2 (List.length rows);
+  List.iter
+    (fun a -> Alcotest.(check bool) "no link for a non-author" true (member "link" a = `Null))
+    rows;
+  let mine = member "your_agent" r in
+  Alcotest.(check string)
+    "your how, not Quinn's" "as_how_agent_works" (s "how" mine);
+  Alcotest.(check string)
+    "your credit" (Option.get my_credit) (s "credit_item_id" mine);
+  Alcotest.(check bool) "no link" true (member "link" mine = `Null);
+  let row_of_me =
+    List.find (fun a -> s "identity" (member "member" a) <> Keys.public quinn.p_identity) rows
+  in
+  Alcotest.(check string) "the same time" (s "at" row_of_me) (s "at" mine)
+
+(* The author, an adopter and a third reader see the same adopters, hows and times. *)
+let idea_detail_same_for_every_viewer () =
+  let n, _, me, pia, quinn, _, key, _, _ = idea_scene `Adopter in
+  let ctx = ideas_ctx n in
+  let seen who =
+    match Ideas.detail ctx ~me:who key with
+    | Some d ->
+        List.map (fun (a : Ideas.adoption) -> (a.adopter, a.how, a.at)) d.adoptions
+    | None -> Alcotest.failf "no detail for %s" who
+  in
+  let by_author = seen (Keys.public pia.p_identity) in
+  Alcotest.(check int) "two adopters" 2 (List.length by_author);
+  Alcotest.(check bool) "an adopter" true (seen (Keys.public quinn.p_identity) = by_author);
+  Alcotest.(check bool) "a third reader" true (seen me = by_author)
+
+let idea_detail_404s () =
+  let n, c, me, pia, quinn, _, _, _, _ = idea_scene `Third in
+  let id p = Keys.public p.p_identity in
+  let get key = call n c ("ideas/" ^ key) in
+  let unknown = get "aaaaaaaaaaaaaaaaaaaa" in
+  Alcotest.(check int) "unknown key" 404 (fst unknown);
+  (* A record sealed to Pia alone, as for a member who joined after it was written. *)
+  let note = peer_item n pia (question "Another note") in
+  let rory = join_peer n "Rory Vale" in
+  ignore
+    (peer_item n rory
+       ~to_:(`Members ([ id pia ], [ pia.p_enc.public ]))
+       (adoption ~about:(Some note) ~quote:"Idea L" "Idea L"));
+  let later = Ideas.key ~about:note { Ideas.title = "Idea L"; quote = Some "Idea L" } in
+  (* A note sealed to Quinn alone, which the member cannot read, adopted in the open. *)
+  let private_ =
+    peer_item n pia ~to_:(`Members ([ id quinn ], [ quinn.p_enc.public ])) (question "Private")
+  in
+  ignore (peer_item n quinn (adoption ~about:(Some private_) ~quote:"Idea P" "Idea P"));
+  let hidden = Ideas.key ~about:private_ { Ideas.title = "Idea P"; quote = Some "Idea P" } in
+  ignore me;
+  Alcotest.(check bool) "a later joiner's key is the same 404" true (get later = unknown);
+  Alcotest.(check bool) "an unreadable key is the same 404" true (get hidden = unknown)
+
+let idea_detail_retracted_source () =
+  let n, c, _, pia, _, src, key, _, _ = idea_scene `Third in
+  ignore pia;
+  let r = peer_write n pia "retract" (Bodies.make_retract ~target:src) in
+  Log.drop_body n.log ~hash:src ~retracted_by:r;
+  let st, r = call n c ("ideas/" ^ key) in
+  Alcotest.(check int) "the row is kept" 200 st;
+  Alcotest.(check bool) "source_retracted" true (member "source_retracted" r = `Bool true);
+  Alcotest.(check bool) "no quote" true (member "quote" r = `Null);
+  Alcotest.(check bool) "no source text" true (member "source" r = `Null);
+  Alcotest.(check int) "its adopters" 1 (List.length (list (member "adoptions" r)));
+  Alcotest.(check string) "its title" idea_quote (s "title" r)
+
 (* 5,000 credits: 100 notes, each with 25 ideas adopted by two members. *)
 let ideas_list_scale () =
   let n = demo () in
@@ -18930,6 +19116,17 @@ let () =
           Alcotest.test_case "ideas list 422" `Quick ideas_list_422;
           Alcotest.test_case "ideas list leaves out" `Quick
             ideas_list_leaves_out;
+          Alcotest.test_case "idea detail: the author gets the link" `Quick
+            idea_detail_author_gets_link;
+          Alcotest.test_case "idea detail: a third reader" `Quick
+            idea_detail_third_reader;
+          Alcotest.test_case "idea detail: an adopter's your_agent" `Quick
+            idea_detail_adopter;
+          Alcotest.test_case "idea detail: the same adopters for every viewer"
+            `Quick idea_detail_same_for_every_viewer;
+          Alcotest.test_case "idea detail: one 404" `Quick idea_detail_404s;
+          Alcotest.test_case "idea detail: a retracted source" `Quick
+            idea_detail_retracted_source;
           Alcotest.test_case "ideas list scale" `Slow ideas_list_scale;
           Alcotest.test_case "grouped and single credit one row" `Quick
             grouped_and_single_credit_one_row;

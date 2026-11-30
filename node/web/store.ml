@@ -3148,6 +3148,17 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     | r :: _ -> Some r
     | [] -> None
 
+  (* DIG-812: the row of [hash] even when its envelope was retracted, which [by_hash] leaves out. *)
+  let by_hash_retracted (log : Log.t) hash =
+    Log.rows log
+      ("SELECT " ^ columns ^ ", " ^ status_sql
+     ^ " AS status FROM ui_items WHERE kind IS NOT NULL AND hash = ?1")
+      [ Log.s hash ]
+    |> List.filter_map row_of
+    |> function
+    | r :: _ -> Some r
+    | [] -> None
+
   let to_columns = function
     | Item.Circle -> (Log.i 1, Log.s "[]")
     | Members l -> (Log.i 0, Log.s (json_strings l))
