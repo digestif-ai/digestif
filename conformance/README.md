@@ -13,6 +13,8 @@ TypeScript with no runtime dependencies: Node 23.6 or later runs the `.ts` files
 | `src/fold.ts` | The admission fold both of the above share, importable by a relay or node outside Node |
 | `src/crypto.ts` | The injectable Ed25519 and SHA-256 primitives every signature and hash goes through |
 | `src/node-crypto.ts` | The `node:crypto` implementation of them, installed by default on Node |
+| `src/sealing.ts` | The sealing construction on `node:crypto`, X-Wing included, for the node cases and the reference node |
+| `fixtures/xwing-vectors.json` | X-Wing's own test vectors (draft-connolly-cfrg-xwing-kem, Appendix C), which `test/xwing.test.ts` runs; `node/mail/test/xwing_vectors.json` is the same file, for the node and the WebCrypto reference |
 
 ## Importing the fold
 
@@ -85,7 +87,7 @@ Without `--node` it runs the reference node.
 The suite runs the command it is given with these arguments appended:
 
 ```
-sync --home <empty directory> --device-seed-file <file> [--encryption-seed-file <file>] --relay <url> [--relay <url>...]
+sync --home <empty directory> --device-seed-file <file> [--encryption-seed-file <file>] [--hybrid-seed-file <file>] --relay <url> [--relay <url>...]
 ```
 
 The node starts from the empty home, signs its relay requests with the device key whose 32-byte
@@ -93,7 +95,9 @@ Ed25519 seed is in the file (base64url, no padding, one line), reads every relay
 prints one JSON object on stdout and exits 0. The device key is the test circle's host device, so it
 reads everything. With `--encryption-seed-file`, the node holds the X25519 key whose 32-byte secret is
 in that file (base64url, no padding, one line) as its own encryption key, and opens with it every
-sealed body sealed to it. The object:
+sealed body sealed to it. With `--hybrid-seed-file`, it holds beside it the X-Wing key whose 32-byte
+secret is in that file, in the same form, and opens with it every body sealed to that key
+(docs/protocol.md, Sealing). The object:
 
 ```json
 {

@@ -98,6 +98,12 @@ Secrets, set with `wrangler secret put`, required when `MAILER` is `"1"` and unr
 | `RELAY_SEALING_KEY` | The mailing relay's X25519 private key, raw 32 bytes, base64url. Its public half is the `mailer` key in the `relay` body the operator's node posts; digests and mail requests are sealed to it. |
 | `RESEND_API_KEY` | Resend's API key; the Worker sends through `https://api.resend.com/emails` and nothing else. |
 
+`RELAY_HYBRID_KEY` is optional beside them: the mailing relay's X-Wing secret, raw 32 bytes,
+base64url (`node scripts/keygen.mjs --hybrid` prints a fresh one and its `xwing:` public half). With
+it set, the relay opens a digest or mail request sealed to its X-Wing key and `GET /v0/relay` reports
+the public half as `hybrid_key`, which a founding node writes into the circle's `relay` message
+(docs/protocol.md, Sealing). Without it, everything is sealed to `RELAY_SEALING_KEY` as before.
+
 The D1 binding is `DB`, database `digestif-relay`, which holds what spans circles (the hosted
 circles and the invite index, `migrations/0006_hosted_circles.sql`) and the home circle's tables
 until it has moved; `CIRCLE_STORE` binds each circle's store; the assets binding is `ASSETS`,

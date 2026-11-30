@@ -19,7 +19,7 @@ import { envelopeHash, isCircleState, verifyEnvelope, type Envelope, type Stored
 import { Fold, type FoldBreak } from "./fold.ts";
 import { Signer } from "./keys.ts";
 import { RelayClient } from "./request.ts";
-import { openSealed, type EncryptionKey } from "./sealing.ts";
+import { openSealed, type EncryptionKey, type HybridKey } from "./sealing.ts";
 
 /** What `<node> sync` prints, one JSON object on stdout. Every list is sorted, so two states compare as text. */
 export interface NodeState {
@@ -66,7 +66,8 @@ export type NodeBreak =
   | "replicate"
   | "join-floor"
   | "keep-admin"
-  | "keep-at";
+  | "keep-at"
+  | "hybrid";
 
 interface Held {
   hash: string;
@@ -224,7 +225,12 @@ function firstServed(floor: number, chain: Map<number, Held[]>): number | undefi
  * is bound to a key of the set the fold held at the Keep's created_at, the last applied whose
  * envelope is dated at or before it.
  */
-function honouredKeeps({ fold, folded, seats }: Folded, encryption: EncryptionKey | undefined, breaks: ReadonlySet<NodeBreak>): string[] {
+function honouredKeeps(
+  { fold, folded, seats }: Folded,
+  encryption: EncryptionKey | undefined,
+  breaks: ReadonlySet<NodeBreak>,
+  hybrid?: HybridKey,
+): string[] {
   if (encryption === undefined) return [];
   const seatedAt = (at: string, identity: string): boolean => {
     const held = breaks.has("keep-at") ? seats[seats.length - 1] : [...seats].reverse().find((s) => s.at <= at);
@@ -234,7 +240,7 @@ function honouredKeeps({ fold, folded, seats }: Folded, encryption: EncryptionKe
   for (const held of folded) {
     const body = held.body;
     if (held.envelope.kind !== "keep" || typeof body !== "object" || body === null || Array.isArray(body)) continue;
-    const keep = verifiedKeep(openSealed(body["sealed"], encryption));
+    const keep = verifiedKeep(openSealed(body["sealed"], encryption, breaks.has("hybrid") ? undefined : hybrid));
     if (keep === undefined) continue;
     const by = fold.keys.get(keep.by);
     if (by?.role !== "device" || by.identity === keep.member) continue;
@@ -251,6 +257,7 @@ export function computeState(
   reader: string,
   breaks: ReadonlySet<NodeBreak> = new Set(),
   encryption?: EncryptionKey,
+  hybrid?: HybridKey,
 ): NodeState {
   const result = foldUnion(root, envelopes, breaks);
   const { fold, folded } = result;
@@ -302,7 +309,7 @@ export function computeState(
     feed,
     faults: faults.sort((a, b) => (`${a.author}/${a.seq}/${a.kind}` < `${b.author}/${b.seq}/${b.kind}` ? -1 : 1)),
     gaps: gaps.sort((a, b) => (a.author < b.author ? -1 : 1)),
-    keeps: honouredKeeps(result, encryption, breaks),
+    keeps: honouredKeeps(result, encryption, breaks, hybrid),
   };
 }
 
@@ -335,7 +342,13 @@ async function replicate(device: Signer, relays: string[], pages: StoredEnvelope
  * Reads every relay as `device`, replicates to each what it lacks of the admitted set, and computes
  * the state. The circle root is what the relays report.
  */
-export async function sync(device: Signer, relays: string[], breaks: ReadonlySet<NodeBreak> = new Set(), encryption?: EncryptionKey): Promise<NodeState> {
+export async function sync(
+  device: Signer,
+  relays: string[],
+  breaks: ReadonlySet<NodeBreak> = new Set(),
+  encryption?: EncryptionKey,
+  hybrid?: HybridKey,
+): Promise<NodeState> {
   const pages: StoredEnvelope[][] = [];
   let root: string | undefined;
   for (const url of relays) {
@@ -350,5 +363,5 @@ export async function sync(device: Signer, relays: string[], breaks: ReadonlySet
   if (root === undefined) throw new Error("no relays");
   const { envelopes, invalid } = union(pages, breaks);
   if (!breaks.has("replicate")) await replicate(device, relays, pages, foldUnion(root, envelopes, breaks).folded);
-  return computeState(root, envelopes, invalid, device.key, breaks, encryption);
+  return computeState(root, envelopes, invalid, device.key, breaks, encryption, hybrid);
 }

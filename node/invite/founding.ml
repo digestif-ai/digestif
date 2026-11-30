@@ -156,19 +156,25 @@ let hosted answers =
     answers
 
 (* The relay message for the circle's address on a relay that hosts it, written as today's: whether
-   the relay mails and its sealing key's public half, read from GET /v0/relay. A url no other node
+   the relay mails and its sealing keys' public halves, read from GET /v0/relay. A url no other node
    would take (Relay_url.from_circle: a relay under development) gets none. *)
 let relay_message ?(transport = Relay_client.curl) (node : Node.t) ~address =
   if not (Relay_url.from_circle address) then Ok None
   else
-    let mailer, encryption_key =
+    let mailer, encryption_key, hybrid_key =
       match Relay_client.relay_info transport ~base:address with
-      | Ok i -> (i.mailer && i.encryption_key <> None, i.encryption_key)
-      | Error _ -> (false, None)
+      | Ok i ->
+          (i.mailer && i.encryption_key <> None, i.encryption_key, i.hybrid_key)
+      | Error _ -> (false, None, None)
     in
     let encryption_key = if mailer then encryption_key else None in
+    let hybrid_key =
+      match hybrid_key with
+      | Some k when mailer && Result.is_ok (Keys.decode_xwing k) -> Some k
+      | _ -> None
+    in
     let* hash, _ =
       Node.write node ~kind:"relay"
-        (Bodies.make_relay ~url:address ~mailer ?encryption_key ())
+        (Bodies.make_relay ~url:address ~mailer ?encryption_key ?hybrid_key ())
     in
     Ok (Some hash)

@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { b64url, importEncryptionKey, jcs, keyTextEd25519, keyTextX25519, openSealed, seal, signEnvelope, type Json } from '#lib/mail.ts';
-import { denyLayer, items, itemClosed, itemDone, pausedSince, view, type PhoneItem } from './circle.ts';
+import {
+  b64url,
+  generatePhoneKeys,
+  importEncryptionKey,
+  importHybridKey,
+  jcs,
+  keyTextEd25519,
+  keyTextX25519,
+  openSealed,
+  seal,
+  signEnvelope,
+  type Json
+} from '#lib/mail.ts';
+import { denyLayer, findEnrollment, items, itemClosed, itemDone, pausedSince, view, type PhoneItem } from './circle.ts';
 import { extend } from './log.ts';
 import type { Enrollment } from './keystore.ts';
 import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody } from './phone.ts';
@@ -89,6 +101,45 @@ const find = (all: PhoneItem[], title: string): PhoneItem => {
   if (i === undefined) throw new Error('no ' + title);
   return i;
 };
+
+describe("the member's hybrid key (docs/protocol.md, Sealing)", () => {
+  it('opens an item sealed to the member under the hybrid alg once the enrollment handed the phone the hybrid key', async () => {
+    const { me, log, e } = await circle();
+    const hybrid = await importHybridKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+    const body = await sealed([hybrid.public], choice('After quantum?', { subject: 'join' }));
+    expect((body as { alg: string }).alg).toBe('xwing-hkdf-sha256-a256gcm');
+    await log.write(me, 'item', { to: [me.identity], sealed: body });
+    expect((await items(e, log.all)).find((i) => i.title === 'After quantum?')).toBeUndefined();
+    expect(find(await items({ ...e, hybrid }, log.all), 'After quantum?')).toMatchObject({ kind: 'choice' });
+  });
+
+  it("takes the member's hybrid key from a p2 enrollment sealed to the phone's X-Wing key", async () => {
+    const { me, log } = await circle();
+    const k = await generatePhoneKeys();
+    expect(k.code.startsWith('p2.')).toBe(true);
+    const member = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    const memberHybrid = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    const triple = { identity_key: me.identity, key: keyTextEd25519(k.ed25519), role: 'device' };
+    const signature = new Uint8Array(
+      await subtle.sign({ name: 'Ed25519' }, me.identityPair.privateKey, new TextEncoder().encode(jcs(triple)))
+    );
+    const enrollment = await sealed([k.hybrid.public], {
+      encryption_key: b64url(member),
+      hybrid_key: b64url(memberHybrid),
+      identity_key: me.identity,
+      relays: ['https://relay-1.example']
+    });
+    await log.write(me, 'device', { ...triple, signature: b64url(signature), enrollment });
+    const keys = { signing: k.signing.privateKey, sealing: k.sealing.privateKey, hybrid: k.hybrid, ed25519: k.ed25519, x25519: k.x25519, code: k.code };
+    const got = await findEnrollment(keys, log.all);
+    expect(got?.identity).toBe(me.identity);
+    expect(got?.hybrid?.secret).toEqual(memberHybrid);
+    expect(got?.hybrid?.public).toEqual((await importHybridKey(memberHybrid)).public);
+    // A phone without its X-Wing key cannot open it.
+    const { hybrid: _, ...withoutHybrid } = keys;
+    expect(await findEnrollment(withoutHybrid, log.all)).toBeUndefined();
+  });
+});
 
 describe('the phone reads the choices and notices sealed to the member', () => {
   it("reads the node's own choice and the member's first pick on it", async () => {

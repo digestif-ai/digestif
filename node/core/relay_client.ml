@@ -271,6 +271,7 @@ type relay_info = {
   relay_version : string option;
   mailer : bool;
   encryption_key : string option;
+  hybrid_key : string option;
   hosting : bool;
   home : string option;
   last_unprefixed_at : string option;
@@ -291,6 +292,7 @@ let relay_info transport ~base =
                   relay_version = to_str (field "relay_version" j);
                   mailer = field "mailer" j = Some (`Bool true);
                   encryption_key = to_str (field "encryption_key" j);
+                  hybrid_key = to_str (field "hybrid_key" j);
                   hosting;
                   home = to_str (field "home" j);
                   last_unprefixed_at = to_str (field "last_unprefixed_at" j);

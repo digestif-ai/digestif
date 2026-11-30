@@ -35,6 +35,7 @@ declare global {
     MAILER?: string;
     /** Secret: the mailing relay's X25519 private key, raw 32 bytes, base64url. */
     RELAY_SEALING_KEY?: string;
+    RELAY_HYBRID_KEY?: string;
     /** Secret: Resend's API key. */
     RESEND_API_KEY?: string;
     /** The From header of the digest email. */

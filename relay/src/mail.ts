@@ -49,7 +49,7 @@ function parseMailRequest(raw: string): MailRequest {
 export async function openOrRefuse(mailer: Mailer, sealed: unknown, what: string): Promise<Json> {
   if (!isSealed(sealed)) throw new Refusal(422, "malformed", `${what} is not a sealed value`);
   try {
-    return await openSealed(mailer.sealing.privateKey, mailer.sealing.publicRaw, sealed);
+    return await openSealed(mailer.sealing.privateKey, mailer.sealing.publicRaw, sealed, mailer.hybrid);
   } catch {
     throw new Refusal(422, "malformed", `${what} is not sealed to this relay's key`);
   }

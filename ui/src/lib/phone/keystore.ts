@@ -1,14 +1,17 @@
 // The phone's keys, in IndexedDB (docs/protocol.md, The phone). Both private halves are CryptoKeys
 // generated non-extractable, and the member's encryption key is imported non-extractable from the
 // enrollment, so no script on this origin can read any of them out, only use them. IndexedDB keeps
-// a CryptoKey as itself; localStorage could only keep bytes. Beside them, the relay's log as the
+// a CryptoKey as itself; localStorage could only keep bytes. WebCrypto makes no X-Wing key, so the
+// phone's own X-Wing key and the member's hybrid key are raw bytes beside them. Beside them, the relay's log as the
 // phone last read it (log.ts), so a load reads only what is newer.
-import { generatePhoneKeys } from '#lib/mail.ts';
+import { generatePhoneKeys, type HybridKey } from '#lib/mail.ts';
 import type { Held } from './log.ts';
 
 export interface PhoneKeys {
   signing: CryptoKey;
   sealing: CryptoKey;
+  /** The phone's X-Wing key, which a p2 code carries; absent on a phone made before it. */
+  hybrid?: HybridKey;
   ed25519: Uint8Array<ArrayBuffer>;
   x25519: Uint8Array<ArrayBuffer>;
   code: string;
@@ -17,6 +20,8 @@ export interface PhoneKeys {
 export interface Enrollment {
   encryption: CryptoKey;
   encryptionPublic: Uint8Array<ArrayBuffer>;
+  /** The member's hybrid key, when the enrollment handed one over (a p2 code's). */
+  hybrid?: HybridKey;
   identity: string;
   relays: string[];
 }
@@ -63,14 +68,18 @@ async function tx<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequ
 const get = <T>(name: string): Promise<T | undefined> => tx<T | undefined>('readonly', (s) => s.get(name));
 const put = (name: string, value: unknown): Promise<unknown> => tx('readwrite', (s) => s.put(value, name));
 
-/** This phone's keys, made the first time they are asked for. */
+/**
+ * This phone's keys, made the first time they are asked for. Keys made before the X-Wing key, on a
+ * phone not paired yet, are made again, so the code it shows is a p2 code.
+ */
 export async function phoneKeys(): Promise<PhoneKeys> {
   const held = await get<PhoneKeys>('phone');
-  if (held !== undefined) return held;
+  if (held !== undefined && (held.hybrid !== undefined || (await enrollment()) !== undefined)) return held;
   const k = await generatePhoneKeys();
   const keys: PhoneKeys = {
     signing: k.signing.privateKey,
     sealing: k.sealing.privateKey,
+    hybrid: k.hybrid,
     ed25519: k.ed25519,
     x25519: k.x25519,
     code: k.code

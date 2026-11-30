@@ -4316,12 +4316,16 @@ let conformance_sync =
       & opt (some string) None
       & info [ "encryption-seed-file" ] ~docv:"FILE")
   in
+  let hybrid_file =
+    Arg.(
+      value & opt (some string) None & info [ "hybrid-seed-file" ] ~docv:"FILE")
+  in
   cmd "sync"
     "Sync a throwaway node holding the given device seed, and the encryption \
-     key it opens sealed bodies with, and print its fold, feed, faults, gaps \
-     and honoured Keeps as JSON."
+     and hybrid keys it opens sealed bodies with, and print its fold, feed, \
+     faults, gaps and honoured Keeps as JSON."
     Term.(
-      const (fun home seed_file relays root encryption_file ->
+      const (fun home seed_file relays root encryption_file hybrid_file ->
           let seed =
             String.trim
               (In_channel.with_open_bin seed_file In_channel.input_all)
@@ -4348,6 +4352,20 @@ let conformance_sync =
               | _ -> die "%s does not hold a base64url 32-byte secret" file)
             encryption_file;
           let n = Node.open_ ~keystore:ks home in
+          Option.iter
+            (fun file ->
+              match
+                B64url.decode
+                  (String.trim
+                     (In_channel.with_open_bin file In_channel.input_all))
+              with
+              | Ok s when String.length s = Xwing.secret_size ->
+                  let h = ok_or_die (Crypto.hybrid_key_of_secret s) in
+                  ok_or_die (Keystore.put_hybrid_key ks "hybrid" h);
+                  Log.set_config n.log Node.k_hybrid
+                    (Keys.encode_xwing h.hybrid_public)
+              | _ -> die "%s does not hold a base64url 32-byte secret" file)
+            hybrid_file;
           Log.set_config n.log Node.k_device (Keys.public key);
           List.iter (Log.add_relay n.log) relays;
           (match (root, Node.root n) with
@@ -4413,7 +4431,7 @@ let conformance_sync =
                            (conformance_keeps n fold)) );
                   ]));
           Node.close n)
-      $ home $ seed_file $ relays $ root $ encryption_file)
+      $ home $ seed_file $ relays $ root $ encryption_file $ hybrid_file)
 
 let main =
   Cmd.group

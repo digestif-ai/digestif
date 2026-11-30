@@ -449,6 +449,7 @@ module Relay_info = struct
     relay_version : string option;
     mailer : bool;
     encryption_key : string option;
+    hybrid_key : string option;
     hosting : bool;
     home : string option;
     last_unprefixed_at : Ptime.t option;
@@ -459,12 +460,13 @@ module Relay_info = struct
     let* relay_version = optional c "relay_version" string j in
     let* mailer = required c "mailer" bool j in
     let* encryption_key = optional c "encryption_key" string j in
+    let* hybrid_key = optional c "hybrid_key" string j in
     let* hosting = required c "hosting" bool j in
     let* home = optional c "home" string j in
     let* last_unprefixed_at = optional c "last_unprefixed_at" date_time_iso8601 j in
-    Stdlib.Ok { relay_version; mailer; encryption_key; hosting; home; last_unprefixed_at }
+    Stdlib.Ok { relay_version; mailer; encryption_key; hybrid_key; hosting; home; last_unprefixed_at }
 
-  let make ?relay_version ~mailer ?encryption_key ~hosting ?home ?last_unprefixed_at () : t = { relay_version; mailer; encryption_key; hosting; home; last_unprefixed_at }
+  let make ?relay_version ~mailer ?encryption_key ?hybrid_key ~hosting ?home ?last_unprefixed_at () : t = { relay_version; mailer; encryption_key; hybrid_key; hosting; home; last_unprefixed_at }
 
   let to_yojson (t : t) : Yojson.Safe.t =
     `Assoc
@@ -473,6 +475,7 @@ module Relay_info = struct
         enc_optional_field "relay_version" enc_string t.relay_version;
         [ ("mailer", enc_bool t.mailer) ];
         enc_optional_field "encryption_key" enc_string t.encryption_key;
+        enc_optional_field "hybrid_key" enc_string t.hybrid_key;
         [ ("hosting", enc_bool t.hosting) ];
         enc_optional_field "home" enc_string t.home;
         enc_optional_field "last_unprefixed_at" enc_date_time t.last_unprefixed_at;

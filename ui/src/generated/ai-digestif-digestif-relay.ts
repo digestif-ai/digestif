@@ -245,6 +245,8 @@ export interface RelayInfo {
   mailer: boolean;
   /** The mailing relay's sealing key, x25519:<base64url>, present when mailer is true: a founding node writes it into the circle's relay message. */
   encryption_key?: string;
+  /** The mailing relay's X-Wing key, xwing:<base64url>, present when mailer is true and its operator set one (docs/protocol.md, Sealing): a founding node writes it into the circle's relay message beside encryption_key. */
+  hybrid_key?: string;
   /** Whether the relay opens a new circle now: its operator has hosting on and another circle's share fits. */
   hosting: boolean;
   /** The home circle's root, sha256:<hex>; absent or null on a relay with no home, which hosts nothing. */

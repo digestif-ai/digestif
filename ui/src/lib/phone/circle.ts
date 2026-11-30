@@ -6,6 +6,7 @@
 // signature and every device body's identity signature before trusting it.
 import {
   importEncryptionKey,
+  importHybridKey,
   jcs,
   keyRawEd25519,
   keyTextEd25519,
@@ -147,10 +148,22 @@ export async function findEnrollment(keys: PhoneKeys, envelopes: Stored[]): Prom
     if (s.envelope.kind !== 'device' || b === undefined || str(b['key']) !== me || b['enrollment'] === undefined) continue;
     try {
       if (!(await verifyDevice(b as unknown as Parameters<typeof verifyDevice>[0]))) continue;
-      const e = await openEnrollment(keys.sealing, keys.x25519, { enrollment: b['enrollment'] as unknown as Sealed });
+      const e = await openEnrollment(
+        keys.sealing,
+        keys.x25519,
+        { enrollment: b['enrollment'] as unknown as Sealed },
+        keys.hybrid
+      );
       if (e.identityKey !== str(b['identity_key'])) continue;
       const k = await importEncryptionKey(e.encryptionKey);
-      return { encryption: k.privateKey, encryptionPublic: k.publicRaw, identity: e.identityKey, relays: e.relays };
+      const hybrid = e.hybridKey === undefined ? undefined : await importHybridKey(e.hybridKey);
+      return {
+        encryption: k.privateKey,
+        encryptionPublic: k.publicRaw,
+        ...(hybrid === undefined ? {} : { hybrid }),
+        identity: e.identityKey,
+        relays: e.relays
+      };
     } catch {
       // sealed to another phone, or damaged
     }
@@ -401,7 +414,7 @@ function cards(keys: Keys, envelopes: Stored[]): Map<string, Card> {
 
 async function open(e: Enrollment, sealed: Json | undefined): Promise<Obj | undefined> {
   try {
-    return obj(await openSealed(e.encryption, e.encryptionPublic, sealed as unknown as Sealed));
+    return obj(await openSealed(e.encryption, e.encryptionPublic, sealed as unknown as Sealed, e.hybrid));
   } catch {
     return undefined;
   }

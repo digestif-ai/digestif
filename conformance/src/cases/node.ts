@@ -8,7 +8,7 @@ import { accepted, check, equal, type Case } from "../harness.ts";
 import { Signer } from "../keys.ts";
 import type { NodeRunner } from "../node-runner.ts";
 import type { NodeState } from "../reference-node.ts";
-import { EncryptionKey, seal } from "../sealing.ts";
+import { EncryptionKey, HybridKey, seal } from "../sealing.ts";
 import type { Member, World } from "../world.ts";
 import { LINES } from "./lines.ts";
 
@@ -422,6 +422,30 @@ export const nodeCases: Case<NodeContext>[] = [
       for (const [author, keep] of [[first, early], [first, byAdmin], [bystander, byBystander]] as const) await post(author, keep);
       const state = await context.node.sync(world.host.device.signer, [a], reader);
       equal(state.keeps, [keepId(byAdmin)], "the Keeps the node honours: the admin's, dated after the signer_set that seats them");
+    },
+  },
+  {
+    id: "node.keep.hybrid",
+    covers: LINES.sealing,
+    title:
+      "A Keep sealed to the node's X-Wing key under the hybrid alg is honoured, and so is one sealed to its X25519 key beside another member's X-Wing key",
+    async run(context) {
+      const { world, a } = await context.ownCircle();
+      const [first, second, member] = await world.members(["hybrid admin", "other hybrid admin", "member in hybrid review"], [a]);
+      const reader = EncryptionKey.random();
+      const hybrid = HybridKey.random();
+      const other = HybridKey.random();
+      const to = [first!, second!, member!].map((m) => m.identity.key).sort();
+      const post = (keep: Keep, recipients: Uint8Array[]) =>
+        world.post(first!.device, "", [a], "keep", { to, sealed: seal({ member: keep.member, created_at: keep.created_at, by: keep.by, signature: keep.signature }, recipients) });
+      await world.bindAdmins([first!, second!], [a]);
+      const later = new Date(Date.now() + 1000);
+      const hybridKeep = signKeep(first!.device.signer, member!.identity.key, later);
+      const mixedKeep = signKeep(first!.device.signer, member!.identity.key, new Date(later.getTime() + 1000));
+      await post(hybridKeep, [hybrid.raw, other.raw]);
+      await post(mixedKeep, [other.raw, reader.raw]);
+      const state = await context.node.sync(world.host.device.signer, [a], reader, hybrid);
+      equal(state.keeps, [keepId(hybridKeep), keepId(mixedKeep)].sort(), "the Keeps the node honours: the one sealed to its X-Wing key and the one sealed to its X25519 key");
     },
   },
   {
