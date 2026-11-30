@@ -63,11 +63,21 @@ let () =
   let mixed_sealed =
     Seal.seal_to_with ~content_key:(bytes 32 0x18) ~nonce:(bytes 12 0x19)
       ~ephemerals:[ bytes 64 0x1a; bytes 32 0x1b ]
-      ~recipients:[ Seal.Xwing (Xwing.public h1); Seal.X25519 (Mail_crypto.X25519.public r1) ]
+      ~recipients:
+        [
+          Seal.Xwing (Xwing.public h1);
+          Seal.X25519 (Mail_crypto.X25519.public r1);
+        ]
       plaintext
   in
   let phone_xwing = Xwing.public (bytes 32 0x1c) in
-  let h priv = `Assoc [ ("private", `String (b64 priv)); ("public", `String (b64 (Xwing.public priv))) ] in
+  let h priv =
+    `Assoc
+      [
+        ("private", `String (b64 priv));
+        ("public", `String (b64 (Xwing.public priv)));
+      ]
+  in
   let x priv =
     `Assoc
       [
@@ -131,8 +141,8 @@ let () =
               ("ed25519", `String (b64 phone_ed));
               ("x25519", `String (b64 phone_x));
               ( "code",
-                `String (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x ())
-              );
+                `String
+                  (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x ()) );
               ("xwing", `String (b64 phone_xwing));
               ( "code_p2",
                 `String

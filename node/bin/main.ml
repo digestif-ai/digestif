@@ -1182,8 +1182,7 @@ let question_list =
                    (`List
                       (match recent with
                       | None -> Digestif_web.Api.Questions.open_answered c
-                      | Some days ->
-                          Digestif_web.Api.Questions.recent c ~days)))))
+                      | Some days -> Digestif_web.Api.Questions.recent c ~days)))))
       $ data_dir
       $ Arg.(
           value
@@ -4251,7 +4250,8 @@ let conformance_keeps (n : Node.t) fold =
                  match
                    Option.bind
                      (Digestif_web.Item.open_sealed
-                        ~priv:(Digestif_mail.Seal.opener_of enc) b)
+                        ~priv:(Digestif_mail.Seal.opener_of enc)
+                        b)
                      Digestif_web.Member_review.of_json
                  with
                  | Some k

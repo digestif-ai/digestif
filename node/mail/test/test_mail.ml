@@ -173,7 +173,9 @@ let test_links () =
       Alcotest.(check bool)
         "a pick names no ask" true
         (Result.is_error (Seal.string_member "ask" body));
-      let named, option = ok (Ask.decision_of_body ~priv:(opener_x member_priv) body) in
+      let named, option =
+        ok (Ask.decision_of_body ~priv:(opener_x member_priv) body)
+      in
       Alcotest.(check string) "names the choice" item named;
       Alcotest.(check string) "option" (List.nth options i).id option;
       Alcotest.(check (result string string))
@@ -353,7 +355,8 @@ let test_phone_pairing () =
     (Phone.parse_pairing_code "p1.AAAA.AAAA");
   refused "a p2 code with p1's keys"
     "Not a pairing code: it starts with p2. and comes from the phone."
-    (Phone.parse_pairing_code ("p2" ^ String.sub code 2 (String.length code - 2)));
+    (Phone.parse_pairing_code
+       ("p2" ^ String.sub code 2 (String.length code - 2)));
   let relays = [ "https://relay-1.example"; "https://relay-2.example" ] in
   (* A p1 code, from a phone app before the hybrid key: the enrollment is sealed to the phone's
      X25519 key, and hands it no hybrid key. *)
@@ -384,7 +387,8 @@ let test_phone_pairing () =
     String.concat "\n"
       (List.init
          ((String.length code2 + 63) / 64)
-         (fun i -> String.sub code2 (i * 64) (min 64 (String.length code2 - (i * 64)))))
+         (fun i ->
+           String.sub code2 (i * 64) (min 64 (String.length code2 - (i * 64)))))
   in
   let k2 = ok (Phone.parse_pairing_code wrapped) in
   Alcotest.(check (option string))
@@ -404,7 +408,9 @@ let test_phone_pairing () =
   Alcotest.(check string) "encryption key" encryption.secret k;
   Alcotest.(check (option string))
     "the member's hybrid key"
-    (Option.map (fun (h : Crypto.hybrid_key) -> h.hybrid_secret) encryption.hybrid)
+    (Option.map
+       (fun (h : Crypto.hybrid_key) -> h.hybrid_secret)
+       encryption.hybrid)
     hybrid
 
 let hex s =
@@ -426,7 +432,9 @@ let test_xwing_vectors () =
       let f name = hex (ok (Seal.string_member name v)) in
       let pk = Xwing.public (f "seed") in
       Alcotest.(check string) "pk" (f "pk") pk;
-      let ss, ct = ok (Xwing.encapsulate_derand ~public:pk ~eseed:(f "eseed")) in
+      let ss, ct =
+        ok (Xwing.encapsulate_derand ~public:pk ~eseed:(f "eseed"))
+      in
       Alcotest.(check string) "ct" (f "ct") ct;
       Alcotest.(check string) "ss" (f "ss") ss;
       Alcotest.(check string)
@@ -450,17 +458,25 @@ let test_seal_hybrid () =
   Alcotest.(check string)
     "alg" Seal.hybrid_alg
     (ok (Seal.string_member "alg" sealed));
-  Alcotest.check json "first opens" plaintext (ok (Seal.open_with (opener h1) sealed));
-  Alcotest.check json "second opens" plaintext (ok (Seal.open_with (opener h2) sealed));
+  Alcotest.check json "first opens" plaintext
+    (ok (Seal.open_with (opener h1) sealed));
+  Alcotest.check json "second opens" plaintext
+    (ok (Seal.open_with (opener h2) sealed));
   is_error "an x25519 key" (Seal.open_ ~priv:p3 sealed);
-  is_error "another x-wing key" (Seal.open_with (opener (hybrid_pair ())) sealed);
+  is_error "another x-wing key"
+    (Seal.open_with (opener (hybrid_pair ())) sealed);
   (* A hybrid recipient beside an X25519 one: the X25519 alg, so a reader on the last release opens
      its own entry and passes over the other. *)
   let mixed =
-    Seal.seal_to ~recipients:[ Seal.Xwing h1.hybrid_public; Seal.X25519 k3 ] plaintext
+    Seal.seal_to
+      ~recipients:[ Seal.Xwing h1.hybrid_public; Seal.X25519 k3 ]
+      plaintext
   in
-  Alcotest.(check string) "mixed alg" Seal.alg (ok (Seal.string_member "alg" mixed));
-  Alcotest.check json "the x25519 reader" plaintext (ok (Seal.open_ ~priv:p3 mixed));
+  Alcotest.(check string)
+    "mixed alg" Seal.alg
+    (ok (Seal.string_member "alg" mixed));
+  Alcotest.check json "the x25519 reader" plaintext
+    (ok (Seal.open_ ~priv:p3 mixed));
   Alcotest.check json "the hybrid reader" plaintext
     (ok (Seal.open_with (opener h1) mixed));
   (* The hybrid alg names every recipient an X-Wing key: an X25519 entry under it is refused. *)
@@ -469,14 +485,20 @@ let test_seal_hybrid () =
     | `Assoc kvs ->
         `Assoc
           (List.map
-             (fun (k, v) -> if k = "alg" then (k, `String Seal.hybrid_alg) else (k, v))
+             (fun (k, v) ->
+               if k = "alg" then (k, `String Seal.hybrid_alg) else (k, v))
              kvs)
     | j -> j
   in
-  is_error "an x25519 entry under the hybrid alg" (Seal.open_ ~priv:p3 relabelled);
+  is_error "an x25519 entry under the hybrid alg"
+    (Seal.open_ ~priv:p3 relabelled);
   (* A tampered encapsulation opens nothing (ML-KEM's implicit rejection yields another secret). *)
   let tampered =
-    let flip s = String.mapi (fun i c -> if i = 5 then Char.chr (Char.code c lxor 1) else c) s in
+    let flip s =
+      String.mapi
+        (fun i c -> if i = 5 then Char.chr (Char.code c lxor 1) else c)
+        s
+    in
     match sealed with
     | `Assoc kvs ->
         `Assoc

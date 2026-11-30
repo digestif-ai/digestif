@@ -36,7 +36,9 @@ let newest (node : Node.t) fold ~me ~(enc : Crypto.encryption_key) =
       | None -> None
       | Some sealed ->
           Result.to_option
-            (Digestif_mail.Seal.open_with (Digestif_mail.Seal.opener_of enc) sealed))
+            (Digestif_mail.Seal.open_with
+               (Digestif_mail.Seal.opener_of enc)
+               sealed))
 
 (* Write the deny list when it differs from the one the phone would read; [Ok None] when it does not
    or when this node is not an admitted member yet. *)

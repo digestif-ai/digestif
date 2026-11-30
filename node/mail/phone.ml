@@ -63,7 +63,8 @@ let parse_pairing_code code =
       | Ok raw -> (
           match keys_of version raw with
           | None -> Error not_a_code
-          | Some k -> if check_of raw <> check then Error check_mismatch else Ok k)
+          | Some k ->
+              if check_of raw <> check then Error check_mismatch else Ok k)
       | Error _ -> Error not_a_code)
   | _ -> Error not_a_code
 

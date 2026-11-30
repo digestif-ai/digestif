@@ -23,8 +23,8 @@ let wanted (node : Node.t) =
         when c.card_hybrid_key <> Some hybrid ->
           Some
             (Bodies.make_card ~name:c.card_name ~agent_name:c.agent_name
-               ~encryption_key:(Keys.encryption_public enc) ~hybrid_key:hybrid
-               ())
+               ~encryption_key:(Keys.encryption_public enc)
+               ~hybrid_key:hybrid ())
       | _ -> None)
   | _ -> None
 

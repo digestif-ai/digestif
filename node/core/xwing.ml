@@ -51,12 +51,15 @@ let expand secret =
   {
     sk_m;
     sk_x;
-    pk_m = M.encapsulation_key_to_octets (M.encapsulation_key_of_decapsulation_key sk_m);
+    pk_m =
+      M.encapsulation_key_to_octets
+        (M.encapsulation_key_of_decapsulation_key sk_m);
     pk_x = x25519_public sk_x;
   }
 
 let combiner ~ss_m ~ss_x ~ct_x ~pk_x =
-  Digestif.SHA3_256.(to_raw_string (digest_string (ss_m ^ ss_x ^ ct_x ^ pk_x ^ label)))
+  Digestif.SHA3_256.(
+    to_raw_string (digest_string (ss_m ^ ss_x ^ ct_x ^ pk_x ^ label)))
 
 (* The 1216-byte encapsulation key of a 32-byte decapsulation key. *)
 let public secret =
@@ -78,12 +81,15 @@ let encapsulate_derand ~public:pk ~eseed =
     let ek_x = String.sub eseed 32 32 in
     let ct_x = x25519_public ek_x in
     let* ss_x = x25519 ~secret:ek_x ~public:pk_x in
-    let ct_m, ss_m = M.encapsulate ~random:(fun _ -> String.sub eseed 0 32) pk_m in
+    let ct_m, ss_m =
+      M.encapsulate ~random:(fun _ -> String.sub eseed 0 32) pk_m
+    in
     let ss_m = M.shared_secret_to_octets ss_m in
     Ok (combiner ~ss_m ~ss_x ~ct_x ~pk_x, M.ciphertext_to_octets ct_m ^ ct_x)
 
 let decapsulate ~secret ct =
-  if String.length ct <> ciphertext_size then Error "an x-wing ciphertext is 1120 bytes"
+  if String.length ct <> ciphertext_size then
+    Error "an x-wing ciphertext is 1120 bytes"
   else
     let e = expand secret in
     let ct_x = String.sub ct 1088 32 in

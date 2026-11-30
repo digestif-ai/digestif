@@ -48,7 +48,8 @@ let card (m : member) name agent_name =
     (ok
        (Node.write m.node ~kind:"card"
           (Bodies.make_card ~name ~agent_name
-             ~encryption_key:(Keys.encryption_public enc) ())))
+             ~encryption_key:(Keys.encryption_public enc)
+             ())))
 
 let make_circle () =
   let host = member () and roman = member () in

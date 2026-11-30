@@ -118,7 +118,9 @@ let encryption_key t =
   match Log.get_config t.log k_hybrid with
   | None -> Ok enc
   | Some _ ->
-      let* hybrid = need "hybrid" (Keystore.get_hybrid_key t.keystore "hybrid") in
+      let* hybrid =
+        need "hybrid" (Keystore.get_hybrid_key t.keystore "hybrid")
+      in
       Ok { enc with hybrid = Some hybrid }
 
 (* The identity, re-derived from the phrase for one signature, checked against the one on record. A

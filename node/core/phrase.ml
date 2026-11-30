@@ -117,8 +117,8 @@ let derive phrase =
       let* hybrid = Crypto.hybrid_key_of_secret (part "digestif-v0 hybrid") in
       match
         ( Crypto.signing_key_of_seed (part "digestif-v0 identity"),
-          Crypto.encryption_key_of_secret ~hybrid (part "digestif-v0 encryption")
-        )
+          Crypto.encryption_key_of_secret ~hybrid
+            (part "digestif-v0 encryption") )
       with
       | Ok identity, Ok encryption -> Ok { identity; encryption }
       | Error e, _ | _, Error e -> Error e)

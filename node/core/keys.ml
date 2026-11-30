@@ -51,7 +51,10 @@ let public (k : Crypto.signing_key) = encode_ed25519 k.pub
 let encryption_public (k : Crypto.encryption_key) = encode_x25519 k.public
 
 let hybrid_public (k : Crypto.encryption_key) =
-  Option.map (fun (h : Crypto.hybrid_key) -> encode_xwing h.hybrid_public) k.hybrid
+  Option.map
+    (fun (h : Crypto.hybrid_key) -> encode_xwing h.hybrid_public)
+    k.hybrid
+
 let hash_of_bytes s = sha256_prefix ^ Crypto.sha256_hex s
 
 (* A signing key written to a file is its 32-byte seed in base64url, spelled like the public half

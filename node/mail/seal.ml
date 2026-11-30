@@ -21,9 +21,11 @@ type recipient = X25519 of string | Xwing of string
 (* The keys a reader opens with: its X25519 private key and, when it holds one, its X-Wing key. *)
 type opener = { x25519 : string; xwing : Crypto.hybrid_key option }
 
-let opener_of (k : Crypto.encryption_key) = { x25519 = k.secret; xwing = k.hybrid }
+let opener_of (k : Crypto.encryption_key) =
+  { x25519 = k.secret; xwing = k.hybrid }
 
-let wrap_key ~shared ~salt = Mail_crypto.hkdf ~salt ~info:wrap_info ~ikm:shared 32
+let wrap_key ~shared ~salt =
+  Mail_crypto.hkdf ~salt ~info:wrap_info ~ikm:shared 32
 
 let wrapped ~w content_key =
   B64url.encode
@@ -57,8 +59,8 @@ let entry ~content_key recipient eph =
               ("key", `String (Keys.encode_xwing r));
               ("encapsulation", `String (B64url.encode ct));
               ( "wrapped",
-                `String (wrapped ~w:(wrap_key ~shared ~salt:(ct ^ r)) content_key)
-              );
+                `String
+                  (wrapped ~w:(wrap_key ~shared ~salt:(ct ^ r)) content_key) );
             ])
 
 let alg_of recipients =
@@ -94,8 +96,8 @@ let draw = function
 (* Seal [plaintext] to [recipients], each by its own construction. *)
 let seal_to ~recipients plaintext =
   seal_to_with ~content_key:(Mail_crypto.random 32)
-    ~nonce:(Mail_crypto.random 12)
-    ~ephemerals:(List.map draw recipients) ~recipients plaintext
+    ~nonce:(Mail_crypto.random 12) ~ephemerals:(List.map draw recipients)
+    ~recipients plaintext
 
 let seal_with ~content_key ~nonce ~ephemerals ~recipients plaintext =
   seal_to_with ~content_key ~nonce ~ephemerals
@@ -206,4 +208,5 @@ let open_with (o : opener) sealed =
   with Yojson.Json_error e -> Error e
 
 (* Open [sealed] with the raw X25519 private key [priv] and, when given, the X-Wing key [hybrid]. *)
-let open_ ?hybrid ~priv sealed = open_with { x25519 = priv; xwing = hybrid } sealed
+let open_ ?hybrid ~priv sealed =
+  open_with { x25519 = priv; xwing = hybrid } sealed
