@@ -297,12 +297,13 @@ missing_assets() {
 # that fails $read_failure_limit polls in a row ends the wait with gh's words (ISS-215089): v0.3.20
 # and v0.3.21 waited out the hour on runners whose gh could not read the runs at all.
 wait_for_run() {
-  local tag="$1" deadline line status conclusion url id attempt verdict errors last_error="" failures=0
+  local tag="$1" deadline line status conclusion url id attempt verdict errors gh_version last_error="" failures=0
   deadline=$((SECONDS + wait_minutes * 60))
   errors="$(mktemp "${TMPDIR:-/tmp}/release-runs.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -f '$errors'" RETURN
-  echo "release.sh: reading the Release runs of $(repo) with $(command -v gh || echo 'no gh on PATH') ($(gh --version 2>/dev/null | head -n 1 || true))" >&2
+  gh_version="$(gh --version 2>/dev/null || true)"
+  echo "release.sh: reading the Release runs of $(repo) with $(command -v gh || echo 'no gh on PATH') (${gh_version%%$'\n'*})" >&2
   while :; do
     if line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$tag" \
       --limit 1 --json status,conclusion,url,databaseId,attempt \
