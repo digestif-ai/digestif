@@ -70,11 +70,11 @@ let xml_escape s =
    [launcher], when the node has installed one (Launcher), is the program launchd starts, with the
    node's command as its arguments: macOS keys a privacy grant to the program launchd starts, and
    the launcher sits at one path its bytes rarely leave. DIG-492 *)
-let launchd_plist ?launcher ?(command = [ "run" ]) ?(env = []) ~exe ~dir
-    ~log_dir ~path () =
-  let args =
-    Option.to_list launcher @ (exe :: command) @ [ "--data-dir"; dir ]
-  in
+let launchd_arguments ?launcher ?(command = [ "run" ]) ~exe ~dir () =
+  Option.to_list launcher @ (exe :: command) @ [ "--data-dir"; dir ]
+
+let launchd_plist ?launcher ?command ?(env = []) ~exe ~dir ~log_dir ~path () =
+  let args = launchd_arguments ?launcher ?command ~exe ~dir () in
   String.concat "\n"
     ([
        {|<?xml version="1.0" encoding="UTF-8"?>|};
@@ -193,6 +193,8 @@ let runs_dir ~contents dir =
 type plan = {
   path : string;
   contents : string;
+  arguments : string list;
+      (* The program and arguments the file names, which the service manager starts. *)
   load : string array list;
   unload : string array list;
   loaded : string array list;
@@ -225,6 +227,7 @@ let launchd_plan ?launcher ?command ?env ~exe ~dir ~path () =
     path = file;
     contents =
       launchd_plist ?launcher ?command ?env ~exe ~dir ~log_dir:dir ~path ();
+    arguments = launchd_arguments ?launcher ?command ~exe ~dir ();
     load = [ [| "/bin/launchctl"; "bootstrap"; domain; file |] ];
     unload = List.map bootout (old @ [ name ]);
     loaded = List.map probe (old @ [ name ]);
@@ -238,6 +241,8 @@ let systemd_plan ?command ?env ~exe ~dir ~path () =
   {
     path = systemd_path name;
     contents = systemd_unit ?command ?env ~exe ~dir ~path ();
+    arguments =
+      (exe :: Option.value command ~default:[ "run" ]) @ [ "--data-dir"; dir ];
     load =
       [
         [| "systemctl"; "--user"; "daemon-reload" |];
@@ -324,6 +329,139 @@ let refresh p =
         Out_channel.with_open_bin p.path (fun oc -> output_string oc p.contents);
         Ok true
       with Sys_error e -> Error e)
+
+(* The program and arguments launchd holds for a job, read from `launchctl print <target>`: the
+   lines of its `arguments = { ... }` block, each one argument. launchd reads a plist only when
+   it loads the job, so what it holds can differ from the file until the next load. None when the
+   output has no such block. DIG-625 *)
+let held_arguments print_output =
+  let lines = List.map String.trim (String.split_on_char '\n' print_output) in
+  let rec find = function
+    | [] -> None
+    | "arguments = {" :: rest -> collect [] rest
+    | _ :: rest -> find rest
+  and collect acc = function
+    | [] -> None
+    | "}" :: _ -> Some (List.rev acc)
+    | l :: rest -> collect (l :: acc) rest
+  in
+  find lines
+
+(* A one-shot launchd job that loads a job's rewritten plist (DIG-625). launchd reads a plist
+   only at a load, and a Mac that stays logged in never loads its agents again, so a node that
+   rewrote its plist asks launchd for the load itself. It cannot do that from inside the job: a
+   bootout ends every process of the job, the one asking included, before the bootstrap. So the
+   node bootstraps this helper, a job of its own that the bootout leaves alone, and the helper
+   boots the job out, waits for it to be gone and bootstraps the file again, then boots itself
+   out.
+
+   A failure leaves the job running as it is: the helper checks the file parses before it touches
+   the job, and a bootout launchd refuses leaves the job loaded with the definition it held. Only
+   a bootstrap that keeps failing after a bootout succeeded leaves the job unloaded, tried ten
+   times a second apart; launchd loads the file at the next login whatever happens here. *)
+type reload = {
+  helper_label : string;
+  helper_path : string;  (** The helper's plist, beside the node's data. *)
+  helper_contents : string;
+  start : string array list;  (** Run in order: load the helper, which runs at once. *)
+  clear : string array list;
+      (** Unloads a helper an earlier reload left loaded, whatever it answers. *)
+}
+
+let reload_script =
+  String.concat "\n"
+    [
+      {|say() { echo "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) service: $*"; }|};
+      {|/bin/sleep 2|};
+      {|if ! /usr/bin/plutil -lint "$3" >/dev/null 2>&1; then|};
+      {|  say "the plist $3 does not parse; launchd keeps the job it holds"|};
+      {|elif ! /bin/launchctl bootout "$1"; then|};
+      {|  say "launchd refused to unload $1; it keeps the job it holds"|};
+      {|else|};
+      {|  i=0|};
+      {|  while /bin/launchctl print "$1" >/dev/null 2>&1 && [ $i -lt 200 ]; do /bin/sleep 0.1; i=$((i+1)); done|};
+      {|  n=0|};
+      {|  until /bin/launchctl bootstrap "$2" "$3"; do|};
+      {|    n=$((n+1))|};
+      {|    if [ $n -ge 10 ]; then say "$1 not loaded again after 10 tries; it loads at the next login"; break; fi|};
+      {|    /bin/sleep 1|};
+      {|  done|};
+      {|  [ $n -lt 10 ] && say "launchd loaded $3 again"|};
+      {|fi|};
+      {|/bin/launchctl bootout "$4"|};
+    ]
+
+let reload ~dir ~log_dir p =
+  let job = label_of dir in
+  let helper_label = job ^ ".reload" in
+  let domain = "gui/" ^ string_of_int (Unix.getuid ()) in
+  let helper_path = Filename.concat dir "service-reload.plist" in
+  let args =
+    [
+      "/bin/sh";
+      "-c";
+      reload_script;
+      "sh";
+      domain ^ "/" ^ job;
+      domain;
+      p.path;
+      domain ^ "/" ^ helper_label;
+    ]
+  in
+  let log = xml_escape (Filename.concat log_dir "digestif.log") in
+  let helper_contents =
+    String.concat "\n"
+      ([
+         {|<?xml version="1.0" encoding="UTF-8"?>|};
+         {|<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">|};
+         {|<plist version="1.0">|};
+         "<dict>";
+         "  <key>Label</key>";
+         "  <string>" ^ xml_escape helper_label ^ "</string>";
+         "  <key>ProgramArguments</key>";
+         "  <array>";
+       ]
+      @ List.map (fun a -> "    <string>" ^ xml_escape a ^ "</string>") args
+      @ [
+          "  </array>";
+          "  <key>RunAtLoad</key>";
+          "  <true/>";
+          "  <key>StandardOutPath</key>";
+          "  <string>" ^ log ^ "</string>";
+          "  <key>StandardErrorPath</key>";
+          "  <string>" ^ log ^ "</string>";
+          "</dict>";
+          "</plist>";
+          "";
+        ])
+  in
+  {
+    helper_label;
+    helper_path;
+    helper_contents;
+    start = [ [| "/bin/launchctl"; "bootstrap"; domain; helper_path |] ];
+    clear =
+      [ [| "/bin/launchctl"; "bootout"; domain ^ "/" ^ helper_label |] ];
+  }
+
+(* Whether launchd should load the plan's file again: the file on disk is the plan's (refresh wrote
+   it), launchd holds arguments for the job and they are not the file's, and no reload was
+   already asked for these contents ([asked], the digest recorded when one was), so a reload that
+   leaves launchd holding something else is never asked for twice. *)
+let reload_wanted ~on_disk ~held ~asked p =
+  on_disk = Some p.contents
+  && (match held with Some a -> a <> p.arguments | None -> false)
+  && asked <> Some (Crypto.sha256_hex p.contents)
+
+(* Load the helper (reload), clearing one an earlier reload left behind first. *)
+let start_reload r =
+  run_each r.clear;
+  match
+    Out_channel.with_open_bin r.helper_path (fun oc ->
+        output_string oc r.helper_contents)
+  with
+  | exception Sys_error e -> Error e
+  | () -> run_all r.start
 
 (* The plan's own job answers for the uninstall; a retired one is unloaded too, whatever it says. *)
 let uninstall p =
