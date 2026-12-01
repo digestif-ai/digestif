@@ -112,6 +112,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 wait_minutes="${DIGESTIF_RELEASE_WAIT_MINUTES:-60}"
 poll_seconds=60
+# A read of the Release runs that fails this many polls in a row ends the wait (ISS-215089): a gh that
+# cannot read the runs at all is not a run still to come, and an hour of polling only hides it.
+read_failure_limit="${DIGESTIF_RELEASE_READ_FAILURES:-5}"
 relay_version_url="${DIGESTIF_RELAY_VERSION_URL:-https://dinners.digestif.io/v0/version}"
 
 die() {
@@ -289,21 +292,30 @@ missing_assets() {
 # poll, and the deadline's failure names the last one, so a release that cannot read GitHub says why
 # instead of waiting out the hour in silence. The fields are joined with `|`, not a tab: bash's read
 # collapses adjacent tabs, so an empty conclusion (a run in progress) shifted the url into its place.
+#
+# The gh it reads with and the repository it names are said once before the first poll, and a read
+# that fails $read_failure_limit polls in a row ends the wait with gh's words (ISS-215089): v0.3.20
+# and v0.3.21 waited out the hour on runners whose gh could not read the runs at all.
 wait_for_run() {
-  local tag="$1" deadline line status conclusion url id attempt verdict errors last_error=""
+  local tag="$1" deadline line status conclusion url id attempt verdict errors last_error="" failures=0
   deadline=$((SECONDS + wait_minutes * 60))
   errors="$(mktemp "${TMPDIR:-/tmp}/release-runs.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -f '$errors'" RETURN
+  echo "release.sh: reading the Release runs of $(repo) with $(command -v gh || echo 'no gh on PATH') ($(gh --version 2>/dev/null | head -n 1 || true))" >&2
   while :; do
     if line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$tag" \
       --limit 1 --json status,conclusion,url,databaseId,attempt \
       --jq '.[] | [.status, .conclusion, .url, .databaseId, .attempt] | map(tostring) | join("|")' \
       2>"$errors")"; then
       last_error=""
+      failures=0
     else
       last_error="$(tr '\n' ' ' <"$errors" | sed 's/  */ /g; s/ $//')"
+      failures=$((failures + 1))
       echo "release.sh: could not read the Release runs on $tag: ${last_error:-gh exited without saying why}" >&2
+      [ "$failures" -lt "$read_failure_limit" ] ||
+        die "the Release runs on $tag could not be read on $failures polls in a row; gh said: ${last_error:-nothing}"
       line=""
     fi
     if [ -n "$line" ]; then
