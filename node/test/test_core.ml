@@ -2323,6 +2323,122 @@ let service_refresh () =
   Alcotest.(check (result bool string))
     "a current file is left alone" (Ok false) (Service.refresh p)
 
+(* What launchd holds for a job is read from launchctl print's arguments block, one argument a
+   line, spaces kept; output without the block holds nothing. DIG-625 *)
+let service_held_arguments () =
+  let out =
+    String.concat "\n"
+      [
+        "gui/501/com.digestif.node = {";
+        "\tactive count = 1";
+        "\tprogram = /Users/m/Library/Application \
+         Support/Digestif/good/bin/digestif";
+        "\targuments = {";
+        "\t\t/Users/m/Library/Application Support/Digestif/good/bin/digestif";
+        "\t\tsupervise";
+        "\t\t--data-dir";
+        "\t\t/Users/m/Library/Application Support/Digestif";
+        "\t}";
+        "\tenvironment = {";
+        "\t\tPATH => /bin";
+        "\t}";
+        "}";
+      ]
+  in
+  Alcotest.(check (option (list string)))
+    "the arguments block"
+    (Some
+       [
+         "/Users/m/Library/Application Support/Digestif/good/bin/digestif";
+         "supervise";
+         "--data-dir";
+         "/Users/m/Library/Application Support/Digestif";
+       ])
+    (Service.held_arguments out);
+  Alcotest.(check (option (list string)))
+    "no block" None
+    (Service.held_arguments "Could not find service")
+
+(* A reload is wanted once the file on disk names the launcher and launchd still holds the job
+   it loaded without it, and is asked for once per file. DIG-625 *)
+let service_reload_wanted () =
+  let p =
+    Service.launchd_plan ~launcher:"/d/launcher/Digestif"
+      ~exe:"/d/good/bin/digestif" ~command:[ "supervise" ] ~dir:"/d"
+      ~path:"/bin" ()
+  in
+  let old = [ "/d/good/bin/digestif"; "supervise"; "--data-dir"; "/d" ] in
+  Alcotest.(check (list string))
+    "the plan's arguments start at the launcher"
+    ("/d/launcher/Digestif" :: old)
+    p.arguments;
+  let on_disk = Some p.contents in
+  let wanted = Service.reload_wanted ~on_disk ~held:(Some old) ~asked:None p in
+  Alcotest.(check bool) "launchd holds the older job" true wanted;
+  Alcotest.(check bool)
+    "launchd holds the file's job" false
+    (Service.reload_wanted ~on_disk ~held:(Some p.arguments) ~asked:None p);
+  Alcotest.(check bool)
+    "launchd's job unread" false
+    (Service.reload_wanted ~on_disk ~held:None ~asked:None p);
+  Alcotest.(check bool)
+    "the file is not yet the plan's" false
+    (Service.reload_wanted ~on_disk:(Some "old") ~held:(Some old) ~asked:None p);
+  Alcotest.(check bool)
+    "already asked for these contents" false
+    (Service.reload_wanted ~on_disk ~held:(Some old)
+       ~asked:(Some (Crypto.sha256_hex p.contents))
+       p);
+  Alcotest.(check bool)
+    "asked for other contents" true
+    (Service.reload_wanted ~on_disk ~held:(Some old) ~asked:(Some "abc") p)
+
+(* The helper is a job of its own beside the node's data, which reloads the node's job from its
+   file and then unloads itself; the bootout of the node's job leaves it alone. DIG-625 *)
+let service_reload_helper () =
+  let p =
+    Service.launchd_plan ~launcher:"/d/launcher/Digestif"
+      ~exe:"/d/good/bin/digestif" ~command:[ "supervise" ] ~dir:"/d"
+      ~path:"/bin" ()
+  in
+  let r = Service.reload ~dir:"/d" ~log_dir:"/d" p in
+  let uid = string_of_int (Unix.getuid ()) in
+  let job = Service.label_of "/d" in
+  check_str "its own label" (job ^ ".reload") r.helper_label;
+  check_str "beside the data" "/d/service-reload.plist" r.helper_path;
+  let has s =
+    Alcotest.(check bool) s true (Service.contains r.helper_contents s)
+  in
+  has ("<string>gui/" ^ uid ^ "/" ^ job ^ "</string>");
+  has ("<string>" ^ p.path ^ "</string>");
+  has ("<string>gui/" ^ uid ^ "/" ^ job ^ ".reload</string>");
+  has "<key>RunAtLoad</key>";
+  Alcotest.(check bool)
+    "it is never kept alive" false
+    (Service.contains r.helper_contents "KeepAlive");
+  Alcotest.(check (list (array string)))
+    "loading it starts it"
+    [
+      [|
+        "/bin/launchctl"; "bootstrap"; "gui/" ^ uid; "/d/service-reload.plist";
+      |];
+    ]
+    r.start;
+  Alcotest.(check int)
+    "its script parses" 0
+    (Sys.command
+       (Filename.quote_command "/bin/sh" [ "-n"; "-c"; Service.reload_script ]));
+  if Sys.file_exists "/usr/bin/plutil" then begin
+    let f = Filename.temp_file "reload" ".plist" in
+    Out_channel.with_open_bin f (fun oc -> output_string oc r.helper_contents);
+    Alcotest.(check int)
+      "its plist parses" 0
+      (Sys.command
+         (Filename.quote_command "/usr/bin/plutil" ~stdout:"/dev/null"
+            [ "-lint"; f ]));
+    Sys.remove f
+  end
+
 (* A second node on the machine gets a service, a unit and a UI port of its own, derived from its
    data directory; the standard node keeps the fixed ones. DIG-264 *)
 let service_per_data_directory () =
@@ -3150,6 +3266,12 @@ let () =
           Alcotest.test_case "a reopened log" `Quick log_reopen;
           Alcotest.test_case "service files" `Quick service_files;
           Alcotest.test_case "service refresh" `Quick service_refresh;
+          Alcotest.test_case "service held arguments" `Quick
+            service_held_arguments;
+          Alcotest.test_case "service reload wanted" `Quick
+            service_reload_wanted;
+          Alcotest.test_case "service reload helper" `Quick
+            service_reload_helper;
           Alcotest.test_case "service through its launcher" `Quick
             service_through_launcher;
           Alcotest.test_case "service per data directory" `Quick

@@ -521,9 +521,21 @@ The launcher is written by the supervisor when it starts, always a release that 
 release on trial never writes it. An update restarts the node and not the supervisor, so the node's
 write is the one that reaches a machine updated into a release carrying the launcher (DIG-498). The
 plist names it once it is there: `service install` loads the new plist at once, and a node launchd
-started rewrites its plist to name it (DIG-323), when it starts and when it writes the launcher,
-which launchd reads at the next load (the next login). A launcher that cannot
-be written leaves the job starting the supervisor directly. Linux has no such decision and runs the
+started rewrites its plist to name it (DIG-323), when it starts and when it writes the launcher.
+
+launchd reads a plist only when it loads the job, and a Mac that stays logged in never loads its
+agents again, so the node gets launchd to load the rewritten file itself (DIG-625). The machine's
+own node, a `good` release launchd started, compares the file with what `launchctl print` says
+launchd holds for the job, between passes and with no behavior running. When they differ it
+bootstraps a one-shot helper job, `<label>.reload` from `<data dir>/service-reload.plist`: a job
+of its own, so the bootout of the node's job leaves it running. The helper checks the plist parses,
+boots the node's job out, waits for it to be gone, bootstraps the plist (ten tries, a second
+apart), logs the outcome to `digestif.log` and boots itself out; launchd then starts the launcher
+and the supervisor beneath it. The node records the digest of the file it asked for in
+`service-reload.sha256` and asks once per file, whatever the reload does. A failure leaves the job
+running as it is: a plist that does not parse or a bootout launchd refuses is never followed by a
+bootstrap, and only a bootstrap that keeps failing after the bootout leaves the job unloaded until
+the next login. A launcher that cannot be written leaves the job starting the supervisor directly. Linux has no such decision and runs the
 supervisor directly. DIG-492
 
 ## Cutting a release

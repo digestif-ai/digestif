@@ -3006,7 +3006,8 @@ let refresh_service dir =
    supervisor: a node an update brought to a release carrying the launcher runs on under a
    supervisor that never wrote one until its next login. So the node launchd started writes it
    too, once its own release is good, and names it in the plist (refresh_service), which launchd
-   reads at the next load. [done_] keeps it to once per process. DIG-498 *)
+   reads at the next load, which reload_service asks for. [done_] keeps it to once per process.
+   DIG-498 *)
 let launcher_once_good ~done_ machine =
   if
     (not !done_)
@@ -3017,6 +3018,72 @@ let launcher_once_good ~done_ machine =
     ensure_launcher machine;
     refresh_service (Some machine)
   end
+
+(* launchd reads a plist only when it loads the job, and a Mac that stays logged in never loads
+   its agents again: the plist refresh_service rewrote, naming the launcher, would wait for the
+   next login while launchd went on starting the supervisor directly. So the machine's own node,
+   launchd's job, a release that is good (no trial in flight), between passes and with no
+   behavior running, asks launchd to load the file again when what launchd holds differs from it
+   (Service.reload). That ends this process and the supervisor, and launchd starts both again from
+   the file. The digest of the contents it asked for is kept in [reload_marker], so it asks once
+   per file whatever the reload does. DIG-625 *)
+let reload_marker machine = Filename.concat machine "service-reload.sha256"
+
+let reload_service ~checked ~busy machine =
+  let read p =
+    match In_channel.with_open_bin p In_channel.input_all with
+    | s -> Some (String.trim s)
+    | exception Sys_error _ -> None
+  in
+  if
+    Keystore.is_macos ()
+    && Sys.getenv_opt U.Supervisor.node_var = None
+    && Sys.getenv_opt "XPC_SERVICE_NAME" = Some (Service.label_of machine)
+    && U.Launcher.runs_good ~exe:(exe ()) machine
+    && not (busy ())
+  then
+    let p = service_plan (Some machine) in
+    let on_disk =
+      match In_channel.with_open_bin p.path In_channel.input_all with
+      | s -> Some s
+      | exception Sys_error _ -> None
+    in
+    let held () =
+      let target =
+        Printf.sprintf "gui/%d/%s" (Unix.getuid ()) (Service.label_of machine)
+      in
+      match Proc.run [| "/bin/launchctl"; "print"; target |] with
+      | Ok { code = 0; stdout; _ } -> Service.held_arguments stdout
+      | _ -> None
+    in
+    let asked = read (reload_marker machine) in
+    if
+      on_disk = Some p.contents && !checked <> on_disk
+      && asked <> Some (Crypto.sha256_hex p.contents)
+      &&
+      (checked := on_disk;
+       Service.reload_wanted ~on_disk ~held:(held ()) ~asked p)
+    then begin
+      (try
+         Fs.write_atomic ~perm:0o644 (reload_marker machine)
+           (Crypto.sha256_hex p.contents ^ "\n")
+       with Sys_error _ | Unix.Unix_error _ -> ());
+      match
+        Service.start_reload (Service.reload ~dir:machine ~log_dir:machine p)
+      with
+      | Ok () ->
+          Printf.printf
+            "%s service: launchd holds an older definition of the job; asked \
+             it to load %s again\n\
+             %!"
+            (Time_fmt.now ()) p.path
+      | Error e ->
+          Printf.eprintf
+            "%s service: launchd not asked to load the plist again (%s); the \
+             job runs as it is until the next login\n\
+             %!"
+            (Time_fmt.now ()) e
+    end
 
 (* A 5-second sleep that took longer than this means the machine slept. *)
 let wake_threshold = 60.
@@ -3349,6 +3416,7 @@ let run =
              now and look for a release. *)
           let last = ref (Unix.gettimeofday ()) in
           let launcher_done = ref false in
+          let reload_checked = ref None in
           while not !stop do
             (* Measured across the sleep alone: a long pass or update check before it is not a
                wake. *)
@@ -3374,6 +3442,10 @@ let run =
             end;
             report_finished (B.reap behaviors);
             launcher_once_good ~done_:launcher_done machine;
+            if not !stop then
+              reload_service ~checked:reload_checked
+                ~busy:(fun () -> B.busy behaviors)
+                machine;
             if not !stop then self_update ~woke
           done;
           Thread.join watcher;
