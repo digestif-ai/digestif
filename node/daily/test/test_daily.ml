@@ -487,25 +487,30 @@ let hybrid_relay_republished () =
   let relay_hybrid (m : member) =
     (Hashtbl.find (Node.fold m.node).relays mailing).relay_hybrid_key
   in
+  (* The pass asks each relay once per UTC day, so the clock is pinned to noon
+     UTC: reading the wall clock per call straddles midnight now and then. *)
+  let t0 = 1_700_000_000. in
+  let t0 = t0 -. Float.rem t0 86400. +. 43200. in
   Alcotest.(check (option string)) "lacks it" None (relay_hybrid c.host);
   Alcotest.(check int)
     "a member who does not operate the relay writes nothing" 0
-    (List.length (Hybrid_relay.publish ~transport:(info ()) c.roman.node));
+    (List.length
+       (Hybrid_relay.publish ~transport:(info ()) ~now:t0 c.roman.node));
   Alcotest.(check int) "nor asks it" 0 !asked;
   Alcotest.(check int)
     "a relay reporting another X25519 key is not written" 0
     (List.length
        (Hybrid_relay.publish
           ~transport:(info ~enc:(Keys.encode_x25519 (String.make 32 'k')) ())
-          c.host.node));
+          ~now:t0 c.host.node));
   Alcotest.(check int)
     "asked once a day" 0
-    (List.length (Hybrid_relay.publish ~transport:(info ()) c.host.node));
+    (List.length
+       (Hybrid_relay.publish ~transport:(info ()) ~now:t0 c.host.node));
   Alcotest.(check int)
     "the operator writes it the next day" 1
     (List.length
-       (Hybrid_relay.publish ~transport:(info ())
-          ~now:(Unix.gettimeofday () +. 86400.)
+       (Hybrid_relay.publish ~transport:(info ()) ~now:(t0 +. 86400.)
           c.host.node));
   Alcotest.(check (option string))
     "names it" (Some hybrid) (relay_hybrid c.host);
@@ -514,7 +519,7 @@ let hybrid_relay_republished () =
     "nothing left to write" 0
     (List.length
        (Hybrid_relay.publish ~transport:(info ())
-          ~now:(Unix.gettimeofday () +. (2. *. 86400.))
+          ~now:(t0 +. (2. *. 86400.))
           c.host.node));
   Alcotest.(check int) "and nothing asked" 2 !asked
 
