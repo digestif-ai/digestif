@@ -47,8 +47,8 @@ let wanted transport ~url (r : Bodies.relay) =
       | _ -> None)
   | _ -> None
 
-(* Write each relay message [wanted] says to, asking each relay once on a given UTC day. Answers the
-   hashes written. *)
+(* Write each relay message [wanted] says to, asking each relay once on a given UTC day and stamping
+   it [now], so the fold orders it after the relay message it replaces. Answers the hashes written. *)
 let publish ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
     (node : Node.t) =
   let day = today now in
@@ -60,7 +60,10 @@ let publish ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
         match wanted transport ~url r with
         | None -> None
         | Some body -> (
-            match Node.write node ~kind:"relay" body with
+            match
+              Node.write node ~created_at:(Time_fmt.of_unix now) ~kind:"relay"
+                body
+            with
             | Ok (h, _) -> Some h
             | Error e ->
                 Printf.eprintf "%s relay %s: hybrid key: %s\n" (Time_fmt.now ())

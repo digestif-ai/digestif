@@ -459,9 +459,17 @@ let hybrid_relay_republished () =
   let c = make_circle () in
   let x25519 = Keys.encode_x25519 (Mail_crypto.X25519.public c.mailer_priv) in
   let hybrid = Keys.encode_xwing c.mailer_hybrid.hybrid_public in
+  (* The pass asks each relay once per UTC day, so the clock is pinned to noon
+     UTC: reading the wall clock per call straddles midnight now and then. The
+     fold keeps the relay message with the latest created_at, so the original
+     is stamped at the pinned clock, after the founding's relay message and a
+     day before its republication: two wall-clock stamps can share a
+     millisecond, and then the hash decides. *)
+  let now = Unix.gettimeofday () in
+  let t0 = now -. Float.rem now 86400. +. 86400. +. 43200. in
   ignore
     (ok
-       (Node.write c.host.node ~kind:"relay"
+       (Node.write c.host.node ~created_at:(Time_fmt.of_unix t0) ~kind:"relay"
           (Bodies.make_relay ~url:mailing ~mailer:true ~encryption_key:x25519 ())));
   let asked = ref 0 in
   let info ?(enc = x25519) () : Relay_client.transport =
@@ -487,10 +495,6 @@ let hybrid_relay_republished () =
   let relay_hybrid (m : member) =
     (Hashtbl.find (Node.fold m.node).relays mailing).relay_hybrid_key
   in
-  (* The pass asks each relay once per UTC day, so the clock is pinned to noon
-     UTC: reading the wall clock per call straddles midnight now and then. *)
-  let t0 = 1_700_000_000. in
-  let t0 = t0 -. Float.rem t0 86400. +. 43200. in
   Alcotest.(check (option string)) "lacks it" None (relay_hybrid c.host);
   Alcotest.(check int)
     "a member who does not operate the relay writes nothing" 0
