@@ -562,6 +562,30 @@ export interface FeedItem {
   review?: string;
 }
 
+/**
+ * One idea the member can read that members have adopted: named by its source note and its anchor (its quote when it has one, else its title).
+ */
+export interface IdeaRow {
+  /** The idea's key: base32 of the SHA-256 of its source's hash and its anchor, the first 20 characters. */
+  key: string;
+  /** The title of the first adoption record that counted for it. */
+  title: string;
+  /** Who wrote the source. */
+  author: MemberRef;
+  /** The hash of the source note. */
+  about: string;
+  /** When the source was created. */
+  appeared_at: ISODateTimeString;
+  /** How many members adopted it, each once, by the rules of the adoption count. */
+  adoptions: number;
+  /** Whether the member is one of them. */
+  you_adopted: boolean;
+  /** Whether the source was retracted. A retracted source is not held, so a listed row has false. */
+  source_retracted: boolean;
+  /** Opaque. Give it as the cursor, with the same sort, to get the page that starts after this row. */
+  cursor: string;
+}
+
 export interface InboxAgentAnswerForm {
   /** The envelope hash of the question, or of another member's note, whose answer is a reply to it in the circle. */
   item: string;
@@ -704,30 +728,6 @@ export interface InboxRunForm {
   answers?: InboxAgentAnswerForm[];
   items?: InboxAgentItemForm[];
   practices?: InboxAgentPracticeForm[];
-}
-
-/**
- * One idea the member can read that members have adopted: named by its source note and its anchor (its quote when it has one, else its title).
- */
-export interface IdeaRow {
-  /** The idea's key: base32 of the SHA-256 of its source's hash and its anchor, the first 20 characters. */
-  key: string;
-  /** The title of the first adoption record that counted for it. */
-  title: string;
-  /** Who wrote the source. */
-  author: MemberRef;
-  /** The hash of the source note. */
-  about: string;
-  /** When the source was created. */
-  appeared_at: ISODateTimeString;
-  /** How many members adopted it, each once, by the rules of the adoption count. */
-  adoptions: number;
-  /** Whether the member is one of them. */
-  you_adopted: boolean;
-  /** Whether the source was retracted. A retracted source is not held, so a listed row has false. */
-  source_retracted: boolean;
-  /** Opaque. Give it as the cursor, with the same sort, to get the page that starts after this row. */
-  cursor: string;
 }
 
 /**
@@ -1846,10 +1846,12 @@ export const parameterBounds = {
   getCircleApprovals: { limit: { minimum: 1, maximum: 50 } },
   getDenyEntries: { limit: { minimum: 1, maximum: 200 } },
   getFeedItems: { limit: { minimum: 1, maximum: 200 } },
+  getIdeaRows: { limit: { minimum: 1, maximum: 200 } },
   getItems: { limit: { minimum: 1, maximum: 200 } },
   getMembers: { limit: { minimum: 1, maximum: 200 } },
   getNotes: { limit: { minimum: 1, maximum: 200 } },
   getOrganizations: { limit: { minimum: 1, maximum: 200 } },
+  getQuestionSummaries: { limit: { minimum: 1, maximum: 200 } },
   getRepositories: { limit: { minimum: 1, maximum: 200 }, offset: { minimum: 0 } },
   getSearchResults: { limit: { minimum: 1, maximum: 200 } },
   getSources: { limit: { minimum: 1, maximum: 200 } },
@@ -2031,6 +2033,15 @@ export interface GetFeedItemsThreadsByKeyOptions {
   signal?: AbortSignal;
 }
 
+export interface GetIdeaRowsOptions {
+  sort?: IdeaSort;
+  author?: string;
+  adopter?: string;
+  cursor?: string;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
 export interface GetInboxAgentLogOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -2059,15 +2070,6 @@ export interface DeleteInboxPromptOptions {
 
 export interface CreateInboxRunOptions {
   body: InboxRunForm;
-  headers?: Record<string, string>;
-  signal?: AbortSignal;
-}
-
-export interface GetIdeasOptions {
-  sort?: IdeaSort;
-  author?: string;
-  adopter?: string;
-  cursor?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -2378,7 +2380,7 @@ export interface CreateProblemRetryByIdOptions {
   signal?: AbortSignal;
 }
 
-export interface GetQuestionsOptions {
+export interface GetQuestionSummariesOptions {
   asker?: string[];
   voice?: Voice[];
   answerer?: string[];
@@ -3284,6 +3286,48 @@ export class ApiClient {
     });
   }
 
+  async getIdeaRows(context: CallContext, limit: number, options?: GetIdeaRowsOptions): Promise<IdeaRow[]> {
+    return context.recorder.call(context, 'GET /api/v0/ideas', async (note) => {
+      const queryParts: string[] = [];
+      if (options?.sort !== undefined && options?.sort !== null) {
+        queryParts.push(`sort=${encodeURIComponent(options?.sort)}`);
+      }
+      if (options?.author !== undefined && options?.author !== null) {
+        queryParts.push(`author=${encodeURIComponent(options?.author)}`);
+      }
+      if (options?.adopter !== undefined && options?.adopter !== null) {
+        queryParts.push(`adopter=${encodeURIComponent(options?.adopter)}`);
+      }
+      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+      if (options?.cursor !== undefined && options?.cursor !== null) {
+        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+      }
+      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+      const url = `${this.baseUrl}/api/v0/ideas${queryString}`;
+
+      const response = await this.request(
+        url,
+        {
+          method: 'GET'
+        },
+        'application/json',
+        { ...note.headers(url), ...options?.headers },
+        options?.signal
+      );
+      note.response(response);
+
+      if (response.status === 200) {
+        return await Util.mustParseArray<IdeaRow>(response, 'IdeaRow');
+      }
+
+      if (response.status === 422) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      throw new ApiException(response, `Request failed with status ${response.status}`);
+    });
+  }
+
   async getInboxAgentLog(context: CallContext, params?: GetInboxAgentLogOptions): Promise<InboxAgentLog> {
     return context.recorder.call(context, 'GET /api/v0/settings/inbox_agent/log', async (note) => {
       const url = `${this.baseUrl}/api/v0/settings/inbox_agent/log`;
@@ -3509,48 +3553,6 @@ export class ApiClient {
 
       if (response.status === 200) {
         return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
-      }
-
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
-
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
-  }
-
-  async getIdeas(context: CallContext, limit: number, options?: GetIdeasOptions): Promise<IdeaRow[]> {
-    return context.recorder.call(context, 'GET /api/v0/ideas', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.sort !== undefined && options?.sort !== null) {
-        queryParts.push(`sort=${encodeURIComponent(String(options?.sort))}`);
-      }
-      if (options?.author !== undefined && options?.author !== null) {
-        queryParts.push(`author=${encodeURIComponent(options?.author)}`);
-      }
-      if (options?.adopter !== undefined && options?.adopter !== null) {
-        queryParts.push(`adopter=${encodeURIComponent(options?.adopter)}`);
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/ideas${queryString}`;
-
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
-
-      if (response.status === 200) {
-        return await Util.mustParseArray<IdeaRow>(response, 'IdeaRow');
       }
 
       if (response.status === 422) {
@@ -5059,23 +5061,23 @@ export class ApiClient {
     });
   }
 
-  async getQuestions(context: CallContext, limit: number, options?: GetQuestionsOptions): Promise<QuestionSummary[]> {
+  async getQuestionSummaries(context: CallContext, limit: number, options?: GetQuestionSummariesOptions): Promise<QuestionSummary[]> {
     return context.recorder.call(context, 'GET /api/v0/questions', async (note) => {
       const queryParts: string[] = [];
       if (options?.asker !== undefined && options?.asker !== null) {
-        options?.asker.forEach((value) => queryParts.push(`asker=${encodeURIComponent(String(value))}`));
+        options?.asker.forEach((value) => queryParts.push(`asker=${encodeURIComponent(value)}`));
       }
       if (options?.voice !== undefined && options?.voice !== null) {
         options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
       }
       if (options?.answerer !== undefined && options?.answerer !== null) {
-        options?.answerer.forEach((value) => queryParts.push(`answerer=${encodeURIComponent(String(value))}`));
+        options?.answerer.forEach((value) => queryParts.push(`answerer=${encodeURIComponent(value)}`));
       }
       if (options?.since !== undefined && options?.since !== null) {
-        queryParts.push(`since=${encodeURIComponent(options?.since)}`);
+        queryParts.push(`since=${encodeURIComponent(String(options?.since))}`);
       }
       if (options?.until !== undefined && options?.until !== null) {
-        queryParts.push(`until=${encodeURIComponent(options?.until)}`);
+        queryParts.push(`until=${encodeURIComponent(String(options?.until))}`);
       }
       queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
       if (options?.cursor !== undefined && options?.cursor !== null) {

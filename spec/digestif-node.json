@@ -5925,7 +5925,7 @@
         }
       ]
     },
-    "question": {
+    "question_summary": {
       "path": "/api/v0/questions",
       "operations": [
         {
@@ -5989,7 +5989,7 @@
         }
       ]
     },
-    "idea": {
+    "idea_row": {
       "path": "/api/v0/ideas",
       "operations": [
         {

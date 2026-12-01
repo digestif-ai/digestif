@@ -110,7 +110,7 @@ export async function request<T>(fetchFn: Fetch, method: string, url: string, bo
 }
 
 /**
- * The questions list's filters as the node reads them (GetQuestionsOptions): askers and answerers by identity, the
+ * The questions list's filters as the node reads them (GetQuestionSummariesOptions): askers and answerers by identity, the
  * voices asked in, and a range of `since` (in) to `until` (out) as instants (DIG-802).
  */
 export interface QuestionFilter {
@@ -127,7 +127,7 @@ export interface ItemFilter {
   voices?: Voice[];
 }
 
-/** The Ideas list's sort and filters as the node reads them (GetIdeasOptions). */
+/** The Ideas list's sort and filters as the node reads them (GetIdeaRowsOptions). */
 export interface IdeaFilter {
   sort?: IdeaSort | undefined;
   author?: string | undefined;
