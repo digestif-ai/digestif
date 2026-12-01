@@ -2331,7 +2331,8 @@ let service_held_arguments () =
       [
         "gui/501/com.digestif.node = {";
         "\tactive count = 1";
-        "\tprogram = /Users/m/Library/Application Support/Digestif/good/bin/digestif";
+        "\tprogram = /Users/m/Library/Application \
+         Support/Digestif/good/bin/digestif";
         "\targuments = {";
         "\t\t/Users/m/Library/Application Support/Digestif/good/bin/digestif";
         "\t\tsupervise";
@@ -2382,8 +2383,7 @@ let service_reload_wanted () =
     (Service.reload_wanted ~on_disk ~held:None ~asked:None p);
   Alcotest.(check bool)
     "the file is not yet the plan's" false
-    (Service.reload_wanted ~on_disk:(Some "old") ~held:(Some old) ~asked:None
-       p);
+    (Service.reload_wanted ~on_disk:(Some "old") ~held:(Some old) ~asked:None p);
   Alcotest.(check bool)
     "already asked for these contents" false
     (Service.reload_wanted ~on_disk ~held:(Some old)
@@ -2418,7 +2418,11 @@ let service_reload_helper () =
     (Service.contains r.helper_contents "KeepAlive");
   Alcotest.(check (list (array string)))
     "loading it starts it"
-    [ [| "/bin/launchctl"; "bootstrap"; "gui/" ^ uid; "/d/service-reload.plist" |] ]
+    [
+      [|
+        "/bin/launchctl"; "bootstrap"; "gui/" ^ uid; "/d/service-reload.plist";
+      |];
+    ]
     r.start;
   Alcotest.(check int)
     "its script parses" 0

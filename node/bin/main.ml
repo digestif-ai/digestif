@@ -3058,17 +3058,19 @@ let reload_service ~checked ~busy machine =
     in
     let asked = read (reload_marker machine) in
     if
-      on_disk = Some p.contents
-      && !checked <> on_disk
+      on_disk = Some p.contents && !checked <> on_disk
       && asked <> Some (Crypto.sha256_hex p.contents)
-      && (checked := on_disk;
-          Service.reload_wanted ~on_disk ~held:(held ()) ~asked p)
+      &&
+      (checked := on_disk;
+       Service.reload_wanted ~on_disk ~held:(held ()) ~asked p)
     then begin
       (try
          Fs.write_atomic ~perm:0o644 (reload_marker machine)
            (Crypto.sha256_hex p.contents ^ "\n")
        with Sys_error _ | Unix.Unix_error _ -> ());
-      match Service.start_reload (Service.reload ~dir:machine ~log_dir:machine p) with
+      match
+        Service.start_reload (Service.reload ~dir:machine ~log_dir:machine p)
+      with
       | Ok () ->
           Printf.printf
             "%s service: launchd holds an older definition of the job; asked \

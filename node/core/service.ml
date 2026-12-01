@@ -363,9 +363,11 @@ type reload = {
   helper_label : string;
   helper_path : string;  (** The helper's plist, beside the node's data. *)
   helper_contents : string;
-  start : string array list;  (** Run in order: load the helper, which runs at once. *)
+  start : string array list;
+      (** Run in order: load the helper, which runs at once. *)
   clear : string array list;
-      (** Unloads a helper an earlier reload left loaded, whatever it answers. *)
+      (** Unloads a helper an earlier reload left loaded, whatever it answers.
+      *)
 }
 
 let reload_script =
@@ -440,8 +442,7 @@ let reload ~dir ~log_dir p =
     helper_path;
     helper_contents;
     start = [ [| "/bin/launchctl"; "bootstrap"; domain; helper_path |] ];
-    clear =
-      [ [| "/bin/launchctl"; "bootout"; domain ^ "/" ^ helper_label |] ];
+    clear = [ [| "/bin/launchctl"; "bootout"; domain ^ "/" ^ helper_label |] ];
   }
 
 (* Whether launchd should load the plan's file again: the file on disk is the plan's (refresh wrote
