@@ -152,7 +152,7 @@ Any one signer revokes a key with their own release key, read as `recall` reads 
 
 It writes `revocations/<key>.json` (the key without its `ed25519:` prefix) beside its
 `.sig.json`, listed under `revocations` in `index.json`, through the same channel writer as a
-recall: one commit to `release/` on main and one to the `channel` branch, with the signer's own
+recall: one commit to `release/` on main and one to the `channel` branch while it exists, with the signer's own
 `gh` login. The document is written once, and a second signer revoking the same key signs the
 bytes already there. It then prints the line that posts the same revocation on the circle from a
 machine running a node; `--channel DIR` writes into a checkout on disk and commits nothing.
@@ -216,9 +216,11 @@ release), and every take-back is a signer's own act, written by `digestif-update
 writer with the signer's own `gh` login: `recall` (A recall), `revoke` (Revoking a release key) and
 `sign --next`, which before it signs a version publishes every `digestif-signers-v0` its node holds
 and the channel lacks, so the channel and `ci/release.sh`'s check hold the new set before the next
-release ships. The writer clones `release/` of main, shallow and sparse, and the `channel` branch,
-writes into each, and pushes one commit to each it changed, starting again from new clones when a
-push loses a race. A commit that touches only `release/` is no new code: `release/` is in neither
+release ships. The writer clones `release/` of main, shallow and sparse, and the `channel` branch
+while the repository holds one, writes into each, and pushes one commit to each it changed, starting
+again from new clones when a push loses a race. A repository with no `channel` branch is no address
+to write (`git ls-remote --exit-code` answers 2, as `ci/release.sh`'s `branch_read` reads it), so a
+take-back always reaches main. A commit that touches only `release/` is no new code: `release/` is in neither
 `ci/release-paths` nor `ci/relay-release-paths`, so its rollout tags nothing, and the Release
 workflow ignores a push to main touching only `release/`.
 
@@ -228,17 +230,22 @@ Every version before the first one that reads `release/` on main reads the root 
 `channel` branch (`https://raw.githubusercontent.com/digestif-ai/digestif/channel/`), which keeps its
 old layout: `index.json`, `<version>/manifest.json` and `<version>/manifest.sig.json`, and the same
 `revocations/`, `recalls/` and `signers/`. An installed node reads the branch until it runs a
-version that reads main, so the branch carries those stragglers to main:
+version that reads main, so the branch carries those stragglers to main while it exists. The
+repository holds no `channel` branch: a node older than the first version that reads main has
+nothing to read and stays on its version until it is reinstalled (`https://digestif.io/install.sh`).
+Restoring the branch is the signers' call, a push of its last head
+(`dab5b7647f407a4302e72e696992898e0e856052`) to `refs/heads/channel`; every writer and reader below
+treats an absent branch as holding nothing:
 
 - **A publish lists a version on the branch only when no version the branch names that reads main
   is unrecalled.** A version reads main when its tag holds `release/index.json`. So the first
-  version that reads main is listed on both, every later publish writes only `release/`, and the
-  branch is left in place and readable, its index naming a version that reads main. A node older
+  version that reads main is listed on both, and every later publish writes only `release/`,
+  leaving the branch's index naming a version that reads main. A node older
   than that takes it from the branch and reads main from its next pass. A recall of that hop
   version makes the next publish list on the branch again, so a straggler is never stranded on its
   old version. No member's node reads the branch for anything else.
 - **Every recall, revocation and signer-set change is written to both**, by `digestif-update`'s
-  channel writer, for as long as the branch is readable. A `digestif-update` older than the move
+  channel writer, while the branch exists, and to `release/` on main alone when it does not. A `digestif-update` older than the move
   still writes the branch alone, so `ci/release.sh` reads the take-backs as one set before it checks
   anything (`channel_read`): main's `release/` with every take-back the branch holds that main lacks
   (a recall only while main lists its version, so a trimmed recall is not brought back, and the

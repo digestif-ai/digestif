@@ -213,7 +213,7 @@ let git ?cwd args =
 
 (* The channel's two addresses (docs/releases.md, The channel): release/ on main, which every node
    from the first main-reading version reads, and the root of the `channel` branch, which an older
-   node reads until it updates. *)
+   node reads until it updates, while the branch exists. *)
 let channel_dir = "release"
 let channel_branch = "channel"
 
@@ -243,6 +243,24 @@ let clone_address ~repo ~branch checkout =
     git
       [ "clone"; "--quiet"; "--depth"; "1"; "--branch"; branch; url; checkout ]
 
+(* Whether [repo] holds [branch]: Ok false when the remote answers and has no such branch (git
+   ls-remote --exit-code exits 2), Error when it could not be asked. ci/release.sh's branch_read
+   reads the same answer the same way. *)
+let remote_has_branch ~repo ~branch =
+  let url = "https://github.com/" ^ repo ^ ".git" in
+  match
+    Proc.run ~timeout:120.
+      (Array.of_list
+         (("git" :: git_with_gh)
+         @ [ "ls-remote"; "--exit-code"; "--heads"; url; branch ]))
+  with
+  | Ok { code = 0; _ } -> Ok true
+  | Ok { code = 2; _ } -> Ok false
+  | Ok { code; stderr; _ } ->
+      Error
+        (Printf.sprintf "git ls-remote exited %d: %s" code (String.trim stderr))
+  | Error e -> Error e
+
 (* Commit and push what the checkout at [checkout] holds changed, as one commit on [branch]. Answers
    whether it pushed a commit; Error when the push lost a race or failed. *)
 let push_if_changed ~branch ~message checkout =
@@ -264,10 +282,11 @@ let push_if_changed ~branch ~message checkout =
   | Error e -> Error e
 
 (* THE ONE CHANNEL WRITER: [write] is handed the channel directory of a fresh clone of each address,
-   release/ of main and the branch's root, and what it writes is pushed as one commit to each that
-   it changed. A push that loses a race (main or the branch moved since the clone) starts again from
-   new clones, where the address already pushed takes no second commit since the write finds it
-   done. Answers what [write] answered and whether any address took a commit. *)
+   release/ of main and the branch's root ([None] while the repository holds no `channel` branch,
+   which is then no address to write), and what it writes is pushed as one commit to each that it
+   changed, so a take-back always reaches main whether or not the branch exists. A push that loses
+   a race (main or the branch moved since the clone) starts again from new clones, where the address
+   already pushed takes no second commit since the write finds it done. Answers what [write] answered and whether any address took a commit. *)
 let commit_to_channel ~repo ~message write =
   let ( let* ) = Result.bind in
   let rec attempt n =
@@ -277,14 +296,23 @@ let commit_to_channel ~repo ~message write =
         ~finally:(fun () -> try Stage.remove_tree dir with _ -> ())
         (fun () ->
           let main = Filename.concat dir "main" in
-          let branch = Filename.concat dir channel_branch in
           let* () = clone_address ~repo ~branch:"main" main in
-          let* () = clone_address ~repo ~branch:channel_branch branch in
+          let* has_branch = remote_has_branch ~repo ~branch:channel_branch in
+          let* branch =
+            if has_branch then
+              let branch = Filename.concat dir channel_branch in
+              Result.map
+                (fun () -> Some branch)
+                (clone_address ~repo ~branch:channel_branch branch)
+            else Ok None
+          in
           let release = Filename.concat main channel_dir in
           let* written = write ~main:release ~branch in
           let on_main = push_if_changed ~branch:"main" ~message main in
           let on_branch =
-            push_if_changed ~branch:channel_branch ~message branch
+            match branch with
+            | Some b -> push_if_changed ~branch:channel_branch ~message b
+            | None -> Ok false
           in
           match (on_main, on_branch) with
           | Ok a, Ok b -> Ok (`Done (written, a || b))
@@ -348,7 +376,11 @@ let publish_signer_sets ~timer () =
               (fun ~main ~branch ->
                 let ( let* ) = Result.bind in
                 let* on_main = Signers_channel.write_sets ~dir:main held in
-                let* on_branch = Signers_channel.write_sets ~dir:branch held in
+                let* on_branch =
+                  match branch with
+                  | Some dir -> Signers_channel.write_sets ~dir held
+                  | None -> Ok []
+                in
                 Ok
                   (on_main
                   @ List.filter
@@ -532,7 +564,8 @@ let takeback_channel_arg =
     & info [ "channel" ] ~docv:"DIR"
         ~doc:
           "Write into this checkout of the channel and commit nothing, instead \
-           of committing to release/ on main and to the channel branch.")
+           of committing to release/ on main and to the channel branch while \
+           it exists.")
 
 let takeback_repo_arg =
   Arg.(
@@ -551,14 +584,15 @@ let write_takeback ~channel ~repo ~message write =
   | None ->
       Result.map fst
         (commit_to_channel ~repo ~message (fun ~main ~branch ->
-             write [ main; branch ]))
+             write (main :: Option.to_list branch)))
 
 let where ~channel ~repo =
   match channel with
   | Some d -> d
   | None ->
-      Printf.sprintf "%s's channel (release/ on main and the %s branch)" repo
-        channel_branch
+      Printf.sprintf
+        "%s's channel (release/ on main, and the %s branch while it exists)"
+        repo channel_branch
 
 let recall_cmd =
   let version =
