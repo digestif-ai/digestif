@@ -9597,6 +9597,45 @@ let questions_recent_window () =
     ( List.length (list (member "answers" last)),
       List.length (list (member "note_replies" last)) )
 
+(* DIG-949: a question in the Questions part of the member's own note is note text, not an item; the
+   recent list holds it too, with the note's date, and holds a sent note's question once, as the item. *)
+let questions_recent_from_notes () =
+  let n = demo () in
+  Alcotest.(check int)
+    "a node with no question item lists none" 0
+    (List.length (Api.Questions.recent (Api.ctx_of n) ~days:14));
+  let _unsent =
+    ok
+      (Api.submit_note_text n
+         "Worked on: x.\nQuestions:\n- How do you check a UI change with no browser?")
+  in
+  let recent = Api.Questions.recent (Api.ctx_of n) ~days:14 in
+  Alcotest.(check (list string))
+    "the unsent note's question, from the note" [ "How do you check a UI change with no browser?" ]
+    (List.map (s "title") recent);
+  Alcotest.(check (list string))
+    "open, with a date and no answer" [ "open" ]
+    (List.map (s "state") recent);
+  Alcotest.(check bool)
+    "dated" true
+    (List.for_all (fun q -> s "asked_at" q <> "") recent);
+  let _sent =
+    ok
+      (Api.submit_note_text ~approve:true n
+         "Worked on: y.\nQuestions:\n- Which relay region answers fastest?")
+  in
+  Api.send_notes n;
+  let titles =
+    List.map (s "title") (Api.Questions.recent (Api.ctx_of n) ~days:14)
+  in
+  Alcotest.(check (list string))
+    "the sent note's question once (the item), the unsent one from its note"
+    [
+      "How do you check a UI change with no browser?";
+      "Which relay region answers fastest?";
+    ]
+    (List.sort compare titles)
+
 (* ISS-83154: the Inbox agent answers a note as well as a question: within the brief, a reply in
    the circle in the agent's voice; else a draft reply the member reads on the work notice about the
    note and on the note, and sends as their own. The member asks for one on demand, and a read run
@@ -19452,6 +19491,8 @@ let () =
             note_reply_is_a_candidate_answer;
           Alcotest.test_case "the recent questions of the window" `Quick
             questions_recent_window;
+          Alcotest.test_case "the recent questions include the member's notes'"
+            `Quick questions_recent_from_notes;
           Alcotest.test_case "the Inbox: the node's items and the digest" `Quick
             inbox_node_items_and_digest;
           Alcotest.test_case "the Inbox: the node's notices clear themselves"

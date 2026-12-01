@@ -61,6 +61,39 @@ test("a Questions part left empty reads Nothing, and a note with no repeat is un
   assert.equal(dropRepeatedQuestions("Worked on: x.\n", [asked]).note, "Worked on: x.\n");
 });
 
+const uiQuestion: RecentQuestion = {
+  id: "note:n1:0",
+  title: "How do you verify UI changes by an agent whose sandbox has no browser?",
+  detail: "",
+  asked_at: "2026-11-25T10:00:00Z",
+  state: "open",
+  answers: [],
+  note_replies: [],
+};
+
+test("a paraphrase of an unanswered earlier question is dropped, a new question stays (DIG-949)", () => {
+  const note = "Questions:\n- How can an agent without a browser check UI changes?\n- Which relay region answers fastest?\n";
+  const r = dropRepeatedQuestions(note, [uiQuestion]);
+  assert.equal(r.note, "Questions:\n- Which relay region answers fastest?\n");
+  assert.deepEqual(r.dropped, ["How can an agent without a browser check UI changes?"]);
+  const only = "Questions:\n- How can an agent without a browser check UI changes?\n";
+  assert.equal(dropRepeatedQuestions(only, [uiQuestion]).note, "Questions:\nNothing.\n");
+});
+
+test("a paraphrase of an answered question may be asked again, and a question with no word in common stays (DIG-949)", () => {
+  const note = "Questions:\n- How can an agent without a browser check UI changes?\n";
+  const answered = { ...uiQuestion, note_replies: [{ hash: "h", author: { name: "Pia Gale" }, text: "Use a headless renderer.", created_at: "2026-11-26T10:00:00Z" }] };
+  assert.equal(dropRepeatedQuestions(note, [answered]).note, note);
+  const unrelated = "Questions:\n- Who owns the release calendar?\n";
+  assert.equal(dropRepeatedQuestions(unrelated, [uiQuestion]).note, unrelated);
+});
+
+test("three earlier questions from notes, with no question item, are listed with their dates (DIG-949)", () => {
+  const three = ["2026-11-25", "2026-11-26", "2026-11-27"].map((d, i) => ({ ...uiQuestion, id: `note:n${i}:0`, title: `Question ${i}?`, asked_at: `${d}T10:00:00Z` }));
+  const text = earlierQuestionsText(three);
+  for (const [i, d] of ["2026-11-25", "2026-11-26", "2026-11-27"].entries()) assert.ok(text.includes(`Asked ${d}, open: Question ${i}?`));
+});
+
 test("the placeholder takes the list, and a prompt without it gets the section appended", () => {
   const withHolder = buildSystemPrompt("{{always_on_rules}}\nEarlier:\n{{earlier_questions}}\n", "", "", "", "- Asked 2026-11-20, open: Q?");
   assert.ok(withHolder.includes("Earlier:\n- Asked 2026-11-20, open: Q?") && !withHolder.includes(EARLIER_SECTION_INTRO));

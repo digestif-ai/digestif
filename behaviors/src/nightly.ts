@@ -773,11 +773,12 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     }
   }
   const earlierQuestions = earlier === undefined ? undefined : earlierQuestionsText(earlier);
+  if (earlier !== undefined) await log(`the writer is shown ${earlier.length} earlier question${earlier.length === 1 ? "" : "s"} of the last ${EARLIER_QUESTION_DAYS} days`);
   /** The agent's note without a question already asked in the window: code, not the prompt. */
   const withoutRepeats = async (note: string): Promise<string> => {
     if (earlier === undefined) return note;
     const r = dropRepeatedQuestions(note, earlier);
-    if (r.dropped.length > 0) await log(`dropped ${r.dropped.length} question${r.dropped.length === 1 ? "" : "s"} already asked in the last ${EARLIER_QUESTION_DAYS} days`);
+    if (r.dropped.length > 0) await log(`dropped ${r.dropped.length} question${r.dropped.length === 1 ? "" : "s"} already asked in the last ${EARLIER_QUESTION_DAYS} days: ${r.dropped.map((q) => `"${q.replace(/\s+/g, " ")}"`).join("; ")}`);
     return r.note;
   };
 
