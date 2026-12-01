@@ -284,16 +284,30 @@ missing_assets() {
 # Waits for the Release workflow's run on the tag; fails unless it concludes success. A failed
 # attempt that .github/workflows/release-retry.yml re-runs (ci/release-retry.sh: every failure a job
 # no hosted runner took) is waited through, since the run goes on under its next attempt.
+#
+# A read of the runs that FAILS is not "no run yet" (ISS-214533): gh's own error is printed on each
+# poll, and the deadline's failure names the last one, so a release that cannot read GitHub says why
+# instead of waiting out the hour in silence. The fields are joined with `|`, not a tab: bash's read
+# collapses adjacent tabs, so an empty conclusion (a run in progress) shifted the url into its place.
 wait_for_run() {
-  local tag="$1" deadline line status conclusion url id attempt verdict
+  local tag="$1" deadline line status conclusion url id attempt verdict errors last_error=""
   deadline=$((SECONDS + wait_minutes * 60))
+  errors="$(mktemp "${TMPDIR:-/tmp}/release-runs.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -f '$errors'" RETURN
   while :; do
-    line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$tag" \
+    if line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$tag" \
       --limit 1 --json status,conclusion,url,databaseId,attempt \
-      --jq '.[0] | [.status, .conclusion, .url, .databaseId, .attempt] | @tsv' \
-      2>/dev/null || true)"
+      --jq '.[] | [.status, .conclusion, .url, .databaseId, .attempt] | map(tostring) | join("|")' \
+      2>"$errors")"; then
+      last_error=""
+    else
+      last_error="$(tr '\n' ' ' <"$errors" | sed 's/  */ /g; s/ $//')"
+      echo "release.sh: could not read the Release runs on $tag: ${last_error:-gh exited without saying why}" >&2
+      line=""
+    fi
     if [ -n "$line" ]; then
-      IFS=$'\t' read -r status conclusion url id attempt <<<"$line"
+      IFS='|' read -r status conclusion url id attempt <<<"$line"
       if [ "$status" = completed ] && [ "$conclusion" = failure ]; then
         verdict="$(bash "$root/ci/release-retry.sh" decide "$(repo)" "$id" "$attempt" 2>/dev/null || true)"
         if [ "${verdict%%:*}" = retry ]; then
@@ -307,10 +321,14 @@ wait_for_run() {
         return
       fi
       [ "$status" = retrying ] || echo "release.sh: the Release run on $tag is $status: $url" >&2
-    else
+    elif [ -z "$last_error" ]; then
       echo "release.sh: no Release run on $tag yet" >&2
     fi
-    [ "$SECONDS" -lt "$deadline" ] || die "the Release run on $tag did not finish in $wait_minutes minutes"
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      [ -z "$last_error" ] ||
+        die "the Release runs on $tag could not be read for $wait_minutes minutes; gh said: $last_error"
+      die "the Release run on $tag did not finish in $wait_minutes minutes"
+    fi
     sleep "$poll_seconds"
   done
 }

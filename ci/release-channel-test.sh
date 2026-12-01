@@ -48,8 +48,10 @@ case "$1 $2" in
           *) echo "${GH_VIEW:-prerelease}" ;;
         esac
         ;;
-      *assets*) printf '%s\n' manifest.json manifest.sig.json digestif-linux-x86_64.tar.gz \
-        digestif-update-linux-x86_64 ;;
+      *assets*)
+        [ "${GH_ASSETS:-}" != absent ] || { echo "release not found" >&2; exit 1; }
+        printf '%s\n' manifest.json manifest.sig.json digestif-linux-x86_64.tar.gz \
+          digestif-update-linux-x86_64 ;;
       *) exit 1 ;;
     esac
     ;;
@@ -67,6 +69,24 @@ case "$1 $2" in
     printf '{"signatures":[]}\n' >"$dir/manifest.sig.json"
     ;;
   "release edit") ;;
+  "run list")
+    # The Release run on a tag, as GH_RUNS says: `none`, `fail` (gh's own error), `running` or
+    # `passed`, each answered through the caller's own --jq, as gh does.
+    case "${GH_RUNS:-none}" in
+      fail) echo "HTTP 401: Bad credentials (https://api.github.com/repos/o/r/actions/runs)" >&2; exit 1 ;;
+      none) runs='[]' ;;
+      running) runs='[{"status":"in_progress","conclusion":"","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
+      passed) runs='[{"status":"completed","conclusion":"success","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
+    esac
+    jq_filter=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --jq) jq_filter="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    jq -r "$jq_filter" <<<"$runs"
+    ;;
   *)
     echo "gh stub: unexpected $*" >&2
     exit 1
@@ -299,5 +319,32 @@ if GH_VIEW=absent release publish --version 0.2.9 >/dev/null; then
   fail "publish went on for an absent release"
 fi
 grep -q 'the release v0.2.9 is gone' "$tmp/stderr" || fail "publish does not say the release is gone"
+
+# build waits for the Release run on its tag (ISS-214533). A read of the runs that fails is said,
+# with gh's own words, and is never "no Release run yet"; the deadline's failure names it. With no
+# wait the deadline is the first poll, so nothing here sleeps.
+build_wait() {
+  : >"$tmp/stderr"
+  GH_ASSETS=absent GH_RUNS="$1" DIGESTIF_RELEASE_WAIT_MINUTES=0 release build --version 0.2.10 >/dev/null
+}
+if build_wait fail; then fail "build went on with the Release runs unreadable"; fi
+grep -q 'could not read the Release runs on v0.2.10: HTTP 401: Bad credentials' "$tmp/stderr" ||
+  fail "a failed read of the runs is not said: $(cat "$tmp/stderr")"
+grep -q 'no Release run on v0.2.10 yet' "$tmp/stderr" &&
+  fail "a failed read of the runs is said as no run yet: $(cat "$tmp/stderr")"
+grep -q 'could not be read for 0 minutes; gh said: HTTP 401: Bad credentials' "$tmp/stderr" ||
+  fail "the deadline does not name the failed read: $(cat "$tmp/stderr")"
+if build_wait none; then fail "build went on with no Release run"; fi
+grep -q 'no Release run on v0.2.10 yet' "$tmp/stderr" || fail "no run is not said: $(cat "$tmp/stderr")"
+grep -q 'did not finish in 0 minutes' "$tmp/stderr" || fail "the deadline is not said: $(cat "$tmp/stderr")"
+# A run in progress keeps its fields in place, though its conclusion is empty.
+if build_wait running; then fail "build went on with the Release run in progress"; fi
+grep -q 'the Release run on v0.2.10 is in_progress: https://example.invalid/runs/7' "$tmp/stderr" ||
+  fail "a run in progress is misread: $(cat "$tmp/stderr")"
+# A run that passed ends the wait; the release this stub serves is still absent, which build says.
+if build_wait passed; then fail "build went on with the release lacking its assets"; fi
+grep -q 'the Release run on v0.2.10 passed: https://example.invalid/runs/7' "$tmp/stderr" ||
+  fail "a passed run is not said: $(cat "$tmp/stderr")"
+grep -q 'the release v0.2.10 lacks' "$tmp/stderr" || fail "the absent release is not said: $(cat "$tmp/stderr")"
 
 echo "release-channel-test.sh: ok"
