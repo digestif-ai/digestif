@@ -685,6 +685,23 @@ let session_filter folders =
    files usually are: never proposed as a folder to read, though a member may choose one. *)
 let protected_folders = [ "Documents"; "Desktop"; "Downloads" ]
 
+(* DIG-628: whether opening [p] would open a protected folder the member never pointed a source
+   into: [p] is at or under one of [protected_folders] of the home directory, and none of the chosen
+   [folders] (absolute or with ~) lies at or under that protected folder. macOS asks the member for
+   a protected folder the first time the node, or any process it starts (git, a reader), opens a
+   path inside it, so a path this answers true for is never handed to anything that opens it. A
+   clone a scan found before discovery read only the chosen folders (DIG-513) keeps its path in the
+   store (Store.Repositories.apply_scan), so every reader of a stored clone path asks this first. *)
+let outside_chosen_protected ?(home = home ()) ~folders p =
+  let p = strip_slash (untilde p) in
+  let folders = List.map (fun f -> strip_slash (untilde f)) folders in
+  List.exists
+    (fun name ->
+      let d = Filename.concat home name in
+      under_any p [ d ]
+      && not (List.exists (fun f -> under_any f [ d ]) folders))
+    protected_folders
+
 (* The folders directly under the home directory that Claude Code sessions were started in, from
    the project directories' [names] and one listing of the home directory: each name is the
    longest encoded folder it is under. No folder below the home directory is opened. *)
@@ -727,6 +744,12 @@ let session_folders ?paths (log : Log.t) =
   match Store.session_folders log with
   | Some l -> l
   | None -> default_session_folders (project_names ?paths ())
+
+(* DIG-628: [outside_chosen_protected] for the folders the node reads now, the Claude Code source's
+   (session_folders), which are also the only folders discovery decodes projects into. *)
+let keeps_out (log : Log.t) =
+  let folders = session_folders log in
+  fun p -> outside_chosen_protected ~folders p
 
 (* A node that never chose any folders (one set up before they were a setting) keeps the default
    the first time its sources are offered, so it is a setting the member can see and change rather
@@ -779,7 +802,9 @@ let lines s =
    member approved, and a repository left with none of its clones is not read at all (DIG-464):
    discovery stops offering such a clone, but the repository keeps its row, its choice and its
    recorded point (Store.Repositories.apply_scan). A clone that is gone or could not be judged keeps
-   its path here: the scan's verdict, never its absence, leaves one out. *)
+   its path here: the scan's verdict, never its absence, leaves one out. A clone inside a protected
+   folder no chosen folder lies in ([keeps_out], DIG-628) is left out like a financial one, so
+   neither reader of the record opens it. *)
 type repository = {
   repo_id : string;
   repo_name : string;
@@ -798,9 +823,12 @@ let repositories (log : Log.t) (s : Store.source) =
       | Some (c : Store.Scan_index.clone) -> c.financial
       | None -> false
     in
+    let keeps_out = keeps_out log in
     List.filter_map
       (fun (r : R.repository) ->
-        match List.filter (fun p -> not (financial p)) r.r_paths with
+        match
+          List.filter (fun p -> not (financial p || keeps_out p)) r.r_paths
+        with
         | [] when r.r_paths <> [] -> None
         | paths ->
             Some

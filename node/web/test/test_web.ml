@@ -3941,6 +3941,169 @@ let discovery_chosen_folders () =
       Alcotest.(check int)
         "a folder the member chooses is read" 2 (List.length repos))
 
+(* DIG-628: a clone a scan found before discovery read only the chosen folders keeps its path in the
+   store, and no process the node starts opens it unless a chosen folder lies in its protected
+   folder: not the work run's read of own commits, not the commit-author proposal, not the git
+   source's reading here, not the paths the read behavior is handed. Every git the node runs is a
+   wrapper on PATH that logs its arguments, so the test sees what would open a folder. With the
+   default folders, and with a choice holding no protected folder, nothing under ~/Desktop,
+   ~/Documents or ~/Downloads is opened; a member who chooses ~/Desktop/projects reads it again. *)
+let protected_folders_unopened () =
+  let home = fixture () in
+  let real_git =
+    String.split_on_char ':' (Option.value (Sys.getenv_opt "PATH") ~default:"")
+    |> List.map (fun d -> Filename.concat d "git")
+    |> List.find Sys.file_exists
+  in
+  let git repo args =
+    let cmd =
+      Filename.quote_command real_git
+        ([ "-C"; repo; "-c"; "user.name=t"; "-c"; "user.email=t@example.com" ]
+        @ args)
+      ^ " >/dev/null 2>&1"
+    in
+    Alcotest.(check int) ("git " ^ String.concat " " args) 0 (Sys.command cmd)
+  in
+  let repo p =
+    let d = Filename.concat home p in
+    Fs.mkdir_p d;
+    git d [ "init"; "-q" ];
+    git d
+      [
+        "remote"; "add"; "origin"; "https://github.com/o/" ^ Filename.basename p;
+      ];
+    git d [ "commit"; "-q"; "--allow-empty"; "-m"; "Work in " ^ p ];
+    Fs.mkdir_p
+      (Filename.concat home (".claude/projects/" ^ Sources.encode_segment d));
+    d
+  in
+  let chosen = repo "work/fetcher" in
+  let athena = repo "Desktop/projects/athena" in
+  let notes = repo "Documents/notes" in
+  let _tool = repo "Downloads/tool" in
+  let protected =
+    List.map (Filename.concat home) [ "Desktop"; "Documents"; "Downloads" ]
+  in
+  let bin = fixture () and calls = Filename.concat (fixture ()) "git.log" in
+  let wrapper = Filename.concat bin "git" in
+  write_file wrapper
+    [
+      "#!/bin/sh";
+      "printf '%s\\n' \"$*\" >> " ^ Filename.quote calls;
+      "exec " ^ Filename.quote real_git ^ " \"$@\"";
+    ];
+  Unix.chmod wrapper 0o755;
+  let saved_home = Sys.getenv_opt "HOME"
+  and saved_path = Sys.getenv_opt "PATH" in
+  Unix.putenv "HOME" home;
+  Unix.putenv "PATH" (bin ^ ":" ^ Option.value saved_path ~default:"");
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter (Unix.putenv "HOME") saved_home;
+      Option.iter (Unix.putenv "PATH") saved_path)
+    (fun () ->
+      let n = Node.open_ ~keystore:(Keystore.memory ()) (tmpdir ()) in
+      let log = n.Node.log in
+      Store.init log;
+      let judging () =
+        {
+          (Sources.default_judging ()) with
+          Sources.temp_roots = [];
+          system_roots = [];
+        }
+      in
+      let global () = Some ("t@example.com", Some "t") in
+      let now = Unix.gettimeofday () in
+      let scan () =
+        let repos, found, _ =
+          Machine_scan.discover_indexed ~judging:(judging ()) log
+        in
+        Store.set_offered log (Sources.offered repos);
+        let at = Time_fmt.of_unix now in
+        Store.Repositories.apply_scan log ~at found;
+        (repos, at)
+      in
+      (* A scan of every folder, as one made before DIG-513 was: all four are stored, approved. *)
+      Store.set_session_folders log
+        [ "~/work"; "~/Desktop/projects"; "~/Documents"; "~/Downloads" ];
+      let repos, _ = scan () in
+      Alcotest.(check int)
+        "the earlier scan stores all four" 4 (List.length repos);
+      let module R = Store.Repositories in
+      (* One protected clone waits undecided, so the own-commit read would ask it. *)
+      List.iter
+        (fun (r : R.repository) ->
+          if List.mem (Sources.tilde notes) r.r_paths then
+            R.set_status log r.r_id "undecided")
+        (R.repositories ~limit:max_int ~offset:0 log);
+      let opened () =
+        (match In_channel.with_open_bin calls In_channel.input_all with
+          | s -> String.split_on_char '\n' s
+          | exception Sys_error _ -> [])
+        |> List.filter (fun l -> List.exists (fun d -> contains l d) protected)
+      in
+      let read what =
+        (try Sys.remove calls with Sys_error _ -> ());
+        let repos, at = scan () in
+        ignore (Machine_scan.read_own_commits ~global ~work_run:true ~at log);
+        ignore (Machine_scan.author_proposal ~global:(global ()) ~now log);
+        let git = { (Sources.git_source repos) with selected = true } in
+        let lines = Sources.extract ~now log [ git ] in
+        let fields =
+          Yojson.Safe.to_string
+            (`Assoc (Behaviors.source_record_fields log ~now git))
+        in
+        Alcotest.(check (list string)) (what ^ ": offered") [ chosen ] repos;
+        Alcotest.(check bool)
+          (what ^ ": the store still holds the Desktop clone")
+          true
+          (List.exists
+             (fun (r : R.repository) ->
+               List.mem (Sources.tilde athena) r.r_paths)
+             (R.repositories ~limit:max_int ~offset:0 log));
+        Alcotest.(check (list string))
+          (what ^ ": no git opens one")
+          [] (opened ());
+        Alcotest.(check bool)
+          (what ^ ": the read behavior is handed none")
+          false
+          (List.exists (fun d -> contains fields d) protected);
+        Alcotest.(check (list string))
+          (what ^ ": the chosen repository is read")
+          [ "commit: Work in work/fetcher" ]
+          lines
+      in
+      (* The default: no folder chosen, so the source reads the home folders but the protected. *)
+      Log.exec log "DELETE FROM config WHERE key = ?"
+        [ Log.s Store.k_session_folders ];
+      Alcotest.(check (list string))
+        "the default leaves them out" [ "~/work" ]
+        (Sources.session_folders log);
+      read "default";
+      Store.set_session_folders log [ "~/work"; "~/elsewhere" ];
+      read "no protected folder chosen";
+      (* A member who chooses a folder inside the Desktop reads the Desktop again, and only it. *)
+      (try Sys.remove calls with Sys_error _ -> ());
+      Store.set_session_folders log [ "~/work"; "~/Desktop/projects" ];
+      let repos, at = scan () in
+      ignore (Machine_scan.read_own_commits ~global ~work_run:true ~at log);
+      let lines =
+        Sources.extract ~now log
+          [ { (Sources.git_source repos) with selected = true } ]
+      in
+      Alcotest.(check (list string))
+        "a chosen Desktop folder is read"
+        [
+          "commit: Work in Desktop/projects/athena";
+          "commit: Work in work/fetcher";
+        ]
+        (List.sort compare lines);
+      Alcotest.(check bool)
+        "and nothing of the Documents or Downloads" false
+        (List.exists
+           (fun l -> contains l (Filename.concat home "Do"))
+           (opened ())))
+
 (* A session run in a project that holds financial records adds nothing when the projects directory
    is read, whichever reading of its name, or the directory its transcript was started in, can be
    seen to hold them: itself, its enclosing repository, or a folder enclosing it below home. A
@@ -19344,6 +19507,8 @@ let () =
             (cleaned session_folders_chosen);
           Alcotest.test_case "discovery reads the chosen folders" `Quick
             (cleaned discovery_chosen_folders);
+          Alcotest.test_case "protected folders left unopened" `Quick
+            (cleaned protected_folders_unopened);
           Alcotest.test_case "transcript head bounded" `Quick
             transcript_head_bounded;
           Alcotest.test_case "machine scan stored" `Quick machine_scan_stored;

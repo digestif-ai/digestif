@@ -328,13 +328,17 @@ let read_own_commits ?global ?(budget = own_commit_budget) ~work_run ~at
     let until = Unix.gettimeofday () +. budget in
     let emails = own_emails ?global log in
     let authors = Repo_scan.authors_key emails in
+    (* DIG-628: a stored clone inside a protected folder no chosen folder lies in is never asked:
+       git opening it is macOS asking the member for that folder. *)
+    let keeps_out = Sources.keeps_out log in
     let heads =
       concurrently
         (fun (r : R.repository) ->
           List.filter_map
             (fun p ->
               let p = Sources.untilde p in
-              Option.map (fun h -> (h, p)) (Repo_scan.head p))
+              if keeps_out p then None
+              else Option.map (fun h -> (h, p)) (Repo_scan.head p))
             r.r_paths)
         undecided
       |> List.map (Option.value ~default:[])
@@ -493,9 +497,10 @@ let refresh_if_stale ?discover ~now (log : Log.t) =
 let author_budget = 30.
 let author_wait = 2.
 
-(* The proposal from the clones the store lists. *)
+(* The proposal from the clones the store lists, less those [Sources.keeps_out] (DIG-628). *)
 let author_proposal ?global ?(budget = author_budget) ~now (log : Log.t) =
   let until = Unix.gettimeofday () +. budget in
+  let keeps_out = Sources.keeps_out log in
   Repo_scan.propose_authors ?global ~now
     ~committers_of:(fun repos ->
       concurrently ~until
@@ -504,7 +509,8 @@ let author_proposal ?global ?(budget = author_budget) ~now (log : Log.t) =
           Repo_scan.committers ~timeout ~now r)
         repos
       |> List.map (Option.value ~default:[]))
-    (List.map Sources.untilde (Store.Repositories.clone_paths log))
+    (List.map Sources.untilde (Store.Repositories.clone_paths log)
+    |> List.filter (fun p -> not (keeps_out p)))
 
 (* At most one proposal at a time in this process. *)
 let proposing = Atomic.make false
