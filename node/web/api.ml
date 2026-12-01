@@ -3786,18 +3786,20 @@ module Inbox = struct
      beside its answers and never one of them. Every question of the note has the same ones. A
      reply to a note is a signed message with reply_to set to it, not an item answer, so the lapse,
      reopen and late-answer rules (answers_until, counted_answers) never read it. *)
+  let replies_to_note c ~author note : (string * msg) list =
+    View.replies ~kinds:Content.feed_kinds (log c) c.fold note
+    |> List.map (of_row c)
+    |> List.filter (fun (m : msg) ->
+        m.author <> author && m.status <> "retracted"
+        && Time_fmt.is_z m.created_at
+        && match m.text with Some t -> String.trim t <> "" | None -> false)
+    |> List.stable_sort (fun (a : msg) (b : msg) ->
+        compare (a.created_at, a.hash) (b.created_at, b.hash))
+    |> List.map (fun m -> (note, m))
+
   let note_replies c (r : I.row) : (string * msg) list =
     match (r.item.kind, r.item.about) with
-    | "question", Some note ->
-        View.replies ~kinds:Content.feed_kinds (log c) c.fold note
-        |> List.map (of_row c)
-        |> List.filter (fun (m : msg) ->
-            m.author <> r.author && m.status <> "retracted"
-            && Time_fmt.is_z m.created_at
-            && match m.text with Some t -> String.trim t <> "" | None -> false)
-        |> List.stable_sort (fun (a : msg) (b : msg) ->
-            compare (a.created_at, a.hash) (b.created_at, b.hash))
-        |> List.map (fun m -> (note, m))
+    | "question", Some note -> replies_to_note c ~author:r.author note
     | _ -> []
 
   let note_reply_json c (note, (m : msg)) : Yojson.Safe.t =
@@ -4338,8 +4340,7 @@ module Inbox = struct
                   Option.value (envelope_time c hash) ~default:(Time_fmt.now ())
                 in
                 I.sent (log c) r.id ~hash ~at
-                  ~opened:
-                    (not (written_for_member ~me:r.author r.item r.to_))
+                  ~opened:(not (written_for_member ~me:r.author r.item r.to_))
                   ~closes_unix:
                     (Item.closes_at ~kind:r.item.kind ~sent:(unix at)
                        ~deadline:(Option.map unix r.item.deadline)
@@ -6924,20 +6925,73 @@ module Questions = struct
     let asked (r : I.row) =
       unix (Option.value r.sent_at ~default:r.created_at)
     in
-    I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
-    |> List.filter (fun (r : I.row) ->
-        r.item.kind = "question" && Inbox.own c r && r.hash <> None
-        && asked r >= since)
-    |> List.sort (fun (a : I.row) b -> compare (asked a) (asked b))
-    |> List.map (fun r ->
-        match json c r with
-        | `Assoc fields ->
-            `Assoc
-              (fields
-              @ [
-                  ("state", str (if Inbox.closed c r then "closed" else "open"));
-                ])
-        | j -> j)
+    let items =
+      I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
+      |> List.filter (fun (r : I.row) ->
+          r.item.kind = "question" && Inbox.own c r && r.hash <> None
+          && asked r >= since)
+    in
+    let from_items =
+      List.map
+        (fun (r : I.row) ->
+          ( asked r,
+            match json c r with
+            | `Assoc fields ->
+                `Assoc
+                  (fields
+                  @ [
+                      ( "state",
+                        str (if Inbox.closed c r then "closed" else "open") );
+                    ])
+            | j -> j ))
+        items
+    in
+    (* DIG-949: a question in the Questions part of this member's own note of the window that is
+       no item (a note not sent, or one whose questions were never made items) is note text, and
+       is listed too, with the replies to the note. A note's question already listed as an item
+       is not listed twice. *)
+    let module N = Store.Notes in
+    let item_titles =
+      List.map (fun (r : I.row) -> (r.item.about, r.item.title)) items
+    in
+    let from_notes =
+      match self_identity c with
+      | None -> []
+      | Some me ->
+          N.all (log c) ~limit:1000
+          |> List.concat_map (fun (n : N.note) ->
+              let at =
+                Option.value (Notes.shared_at c n) ~default:n.written_at
+              in
+              match Notes.shown_by_default c n with
+              | Some { v_text = Some text; _ } when unix at >= since ->
+                  let replies =
+                    match n.n_posted_hash with
+                    | Some h -> Inbox.replies_to_note c ~author:me h
+                    | None -> []
+                  in
+                  Note_checks.questions text
+                  |> List.filter (fun q ->
+                      not (List.mem (n.n_posted_hash, q) item_titles))
+                  |> List.mapi (fun i q ->
+                      ( unix at,
+                        `Assoc
+                          [
+                            ("id", str (Printf.sprintf "note:%s:%d" n.n_id i));
+                            ("title", str q);
+                            ("detail", str "");
+                            ("asked_at", str at);
+                            ("answers", `List []);
+                            ( "note_replies",
+                              `List (List.map (Inbox.note_reply_json c) replies)
+                            );
+                            ("state", str "open");
+                          ] ))
+              | _ -> [])
+    in
+    from_items @ from_notes
+    |> List.stable_sort (fun (a, _) (b, _) -> compare a b)
+    |> List.map snd
 
   (* The agent closes [id], naming [answer]: one of the questions the closer reads, and one of its
      answers from someone else. *)

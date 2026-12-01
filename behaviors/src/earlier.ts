@@ -61,6 +61,40 @@ export function inWindow(questions: RecentQuestion[], now: number, days = EARLIE
 
 const LIST_MARK = /^\s*(?:[-*•]|\d+[.)])\s+/;
 
+/** Words that carry no topic; left out before two questions are compared (DIG-949). */
+const STOP_WORDS = new Set(
+  ("a an the and or but of to in on at by for with without within from into as is are was were be been being do does did " +
+    "can could should would will shall may might must has have had how what which who whom whose why when where that this " +
+    "these those it its you your we our they their i me my he she his her not no there here then than so if any anyone " +
+    "someone about over under up out").split(" "),
+);
+
+/** The words of a question that carry its topic: normalised, stop words removed. */
+export function topicWords(text: string): Set<string> {
+  return new Set(normaliseQuestion(text).split(" ").filter((w) => w !== "" && !STOP_WORDS.has(w)));
+}
+
+/** The least number of shared topic words that makes two questions one (a single shared word is not a repeat). */
+const MIN_SHARED_WORDS = 2;
+/** The share of the shorter question's topic words another question must hold to count as a paraphrase of it. */
+const PARAPHRASE_SHARE = 0.6;
+
+/** Whether two questions ask the same thing in other words: at least 60% of the shorter's topic words are in the other. */
+export function isParaphrase(a: string, b: string): boolean {
+  const wa = topicWords(a);
+  const wb = topicWords(b);
+  const [short, long] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  if (short.size === 0) return false;
+  let shared = 0;
+  for (const w of short) if (long.has(w)) shared++;
+  return shared >= MIN_SHARED_WORDS && shared / short.size >= PARAPHRASE_SHARE;
+}
+
+/** A question of the window nobody answered: no answer and no reply to the note that carried it. */
+function unanswered(q: RecentQuestion): boolean {
+  return q.answers.length === 0 && (q.note_replies ?? []).length === 0;
+}
+
 /**
  * Drops from the note's Questions part each line whose normalised text matches a question asked in
  * the window. A part left with no question reads "Nothing". The note is otherwise as it was.
@@ -69,6 +103,10 @@ export function dropRepeatedQuestions(note: string, recent: RecentQuestion[]): {
   const asked = new Set(recent.map((q) => normaliseQuestion(q.title)).filter((t) => t !== ""));
   const part = parseParts(note).find((p) => p.heading.toLowerCase() === "questions");
   if (part === undefined || asked.size === 0) return { note, dropped: [] };
+  // The same words repeat any earlier question; a paraphrase repeats one nobody answered. An answered
+  // question may be asked again in other words.
+  const open = recent.filter(unanswered).map((q) => q.title);
+  const repeats = (text: string) => asked.has(normaliseQuestion(text)) || open.some((t) => isParaphrase(text, t));
   const body = note.slice(part.bodyStart, part.end);
   const dropped: string[] = [];
   // Each line is cut into the questions it holds (each ends at a question mark), so two questions on
@@ -79,7 +117,7 @@ export function dropRepeatedQuestions(note: string, recent: RecentQuestion[]): {
     const pieces = line.slice(mark.length).match(/[^?]*\?|[^?]+$/g) ?? [];
     const keep = pieces.filter((p) => {
       const text = p.trim();
-      if (text === "" || !asked.has(normaliseQuestion(text))) return true;
+      if (text === "" || !repeats(text)) return true;
       dropped.push(text);
       return false;
     });
