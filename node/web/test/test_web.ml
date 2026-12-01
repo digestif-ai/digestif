@@ -4319,6 +4319,69 @@ let verdict_name = function
 let read_here ?opendir ?readdir () ~seconds:_ call =
   Folder_reader.perform ?opendir ?readdir call
 
+(* DIG-629: a project under a chosen folder whose transcript was started inside a protected folder
+   no chosen folder lies in is left unjudged and unread, and nothing under that protected folder is
+   asked of the folder reader: not its listing, not a stat. Once the member chooses a folder inside
+   it, the project is judged and read as before. *)
+let session_cwd_protected_unopened () =
+  let home = fixture () in
+  let at p = Filename.concat home p in
+  let app = at "work/app" and inside = at "Desktop/projects/app" in
+  Fs.mkdir_p app;
+  Fs.mkdir_p inside;
+  let projects = at ".claude/projects" in
+  let project = Filename.concat projects (Sources.encode_segment app) in
+  Fs.mkdir_p project;
+  write_file
+    (Filename.concat project "s0.jsonl")
+    [
+      Printf.sprintf {|{"type":"user","cwd":"%s"}|} inside;
+      {|{"type":"ai-title","aiTitle":"Started on the Desktop"}|};
+    ];
+  let asked = ref [] in
+  let judging () =
+    {
+      (Sources.default_judging ()) with
+      Sources.temp_roots = [];
+      system_roots = [];
+      ask =
+        (fun ~seconds call ->
+          (match call with
+          | Folder_reader.List { dir; _ } -> asked := dir :: !asked
+          | Stat p -> asked := p :: !asked);
+          read_here () ~seconds call);
+    }
+  in
+  let read folders =
+    asked := [];
+    let j = judging () in
+    let titles =
+      Sources.session_titles ~root:"/" ~history:(at "absent.jsonl") ~judging:j
+        ~keeps_out:(Sources.outside_chosen_protected ~home ~folders)
+        ~since:0. projects
+    in
+    (titles, !(j.unjudged))
+  in
+  let desktop = at "Desktop" in
+  let opened () =
+    List.filter (fun p -> Sources.under_any p [ desktop ]) !asked
+  in
+  let titles, unjudged = read [ at "work" ] in
+  Alcotest.(check (list string)) "the project is not read" [] titles;
+  Alcotest.(check int) "it is left unjudged" 1 unjudged;
+  Alcotest.(check (list string))
+    "and nothing on the Desktop is asked" [] (opened ());
+  Alcotest.(check bool)
+    "with no mark" false
+    (Sys.file_exists (Filename.concat project Sources.financial_mark));
+  let titles, unjudged = read [ at "work"; at "Desktop/projects" ] in
+  Alcotest.(check (list string))
+    "a chosen folder inside the Desktop judges and reads it"
+    [ "Started on the Desktop" ]
+    titles;
+  Alcotest.(check int) "with nothing unjudged" 0 unjudged;
+  Alcotest.(check bool) "having judged the Desktop path" true (opened () <> [])
+
 (* DIG-349: the temp root, entry cap, give-up and time rules of the behaviors reader (DIG-295,
    DIG-361). The fixtures sit under the default temp folder, so each judging names its own temp
    roots. A decoding through the real root streams the folders it meets and keeps only the children
@@ -19509,6 +19572,9 @@ let () =
             (cleaned discovery_chosen_folders);
           Alcotest.test_case "protected folders left unopened" `Quick
             (cleaned protected_folders_unopened);
+          Alcotest.test_case "a session cwd in an unchosen protected folder"
+            `Quick
+            (cleaned session_cwd_protected_unopened);
           Alcotest.test_case "transcript head bounded" `Quick
             transcript_head_bounded;
           Alcotest.test_case "machine scan stored" `Quick machine_scan_stored;

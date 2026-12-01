@@ -336,6 +336,19 @@ const isAbsent = (e: unknown): boolean => {
  * left as it is. Only ENOENT and ENOTDIR mean the path is absent (DIG-413). It extends
  * JudgingCapped so every place that carries a cap carries this too.
  */
+/**
+ * A transcript of the project was started in a folder judging must not open: one inside a protected
+ * folder no chosen folder lies in (outsideChosenProtected). The project is skipped unjudged for the
+ * run without anything of that folder being opened (DIG-629). It names no folder, so nothing is told
+ * of it beyond the count.
+ */
+export class JudgingKeptOut extends JudgingCapped {
+  constructor() {
+    super("", 0);
+    this.message = "a transcript was started inside a protected folder no chosen folder lies in";
+  }
+}
+
 export class JudgingFailed extends JudgingCapped {
   /** The error code, or its message when it has none. */
   readonly why: string;
@@ -789,6 +802,8 @@ interface Judging {
   /** The project directory being judged, named by a reading that overruns. */
   project: string;
   onListing: ((dir: string) => void) | undefined;
+  /** Whether a folder a transcript was started in is one judging must not open (outsideChosenProtected, DIG-629). */
+  keepsOut: (path: string) => boolean;
 }
 
 const checkBudget = (j: Judging): void => {
@@ -908,6 +923,14 @@ async function financialProject(
   home: string,
   j: Judging,
 ): Promise<boolean> {
+  const started: string[] = [];
+  for (const t of transcripts) {
+    const cwd = await transcriptCwd(t);
+    if (cwd !== undefined) started.push(cwd);
+  }
+  // Judging a folder inside a protected one no chosen folder is in would open it, and leaving the
+  // folder out would judge the project without it: the project is left unjudged (DIG-629).
+  if (started.some(j.keepsOut)) throw new JudgingKeptOut();
   // A level of the root past the cap cannot be decoded, but the paths the transcripts name are still judged.
   let capped: JudgingCapped | undefined;
   // A branch given up beside one that resolved: the resolved paths are judged, but their holding no books is no verdict.
@@ -921,14 +944,8 @@ async function financialProject(
     if (!(e instanceof JudgingCapped)) throw e;
     capped = e;
   }
-  let cwds = 0;
-  for (const t of transcripts) {
-    const cwd = await transcriptCwd(t);
-    if (cwd !== undefined) {
-      paths.add(cwd);
-      cwds++;
-    }
-  }
+  for (const cwd of started) paths.add(cwd);
+  const cwds = started.length;
   // With no transcript naming where it was started, the branch given up may be the project, so it is not judged (ISS-80253).
   if (excused !== undefined && cwds === 0) capped = excused;
   try {
@@ -1043,8 +1060,8 @@ export interface JudgingOptions {
   folders?: string[];
 }
 
-/** Why a project's transcripts were skipped without being read: not the member's, or unjudged past the listing cap, an unreadable folder or a slow listing (DIG-413). */
-export type SkipReason = "factory" | "temp" | "capped" | "unreadable" | "slow";
+/** Why a project's transcripts were skipped without being read: not the member's, or unjudged past the listing cap, an unreadable folder, a slow listing (DIG-413) or a start folder inside an unchosen protected folder (DIG-629). */
+export type SkipReason = "factory" | "temp" | "capped" | "unreadable" | "slow" | "protected";
 
 /** The Dev Factory's own directories under `home`, whose projects are never the member's (DIG-361). */
 export const factoryRoots = (home: string): string[] => [join(home, ".devfactory")];
@@ -1080,6 +1097,27 @@ export async function folderFilter(folders: string[], list: (dir: string) => Pro
     }
   }
   return (name) => encoded.some((e) => namesUnder(name, e)) && !rivals.some((r) => namesUnder(name, r));
+}
+
+/** The folders macOS keeps behind its privacy protection (node/web/sources.ml, protected_folders). */
+const PROTECTED_FOLDERS = ["Documents", "Desktop", "Downloads"];
+
+const under = (p: string, d: string): boolean => p === d || p.startsWith(d + "/");
+
+/**
+ * Whether opening `p` would open a protected folder of `home` the member never pointed a source
+ * into: `p` is at or under one, and none of the chosen `folders` lies at or under it. macOS asks the
+ * member for a protected folder the first time the node or a process it starts opens a path inside
+ * it (node/web/sources.ml, outside_chosen_protected, DIG-628).
+ */
+export function outsideChosenProtected(p: string, home: string, folders: string[]): boolean {
+  const strip = (f: string): string => (f.length > 1 ? f.replace(/\/+$/, "") : f);
+  const path = strip(p);
+  const chosen = folders.map(strip);
+  return PROTECTED_FOLDERS.some((name) => {
+    const d = join(home, name);
+    return under(path, d) && !chosen.some((f) => under(f, d));
+  });
 }
 
 /** A root a project is skipped under, and the encoded paths of its siblings whose names start with its own. */
@@ -1204,6 +1242,9 @@ async function sessionFilesAt(
   const list = async (dir: string): Promise<string[]> => (await reading.folders.list(dir, Number.MAX_SAFE_INTEGER, maxListingMs)).names;
   const skipping = await skipRoots({ factoryRoots: options.factoryRoots ?? [], tempRoots, home, list });
   const reads = options.folders === undefined ? (): boolean => true : await folderFilter(options.folders, list);
+  // The chosen folders name paths under the root a project's name is decoded from, as the transcripts' cwds do.
+  const chosen = options.folders?.map((f) => join(root, f));
+  const keepsOut = chosen === undefined ? (): boolean => false : (p: string): boolean => outsideChosenProtected(p, home, chosen);
   // Each project's window is read first, and a project that is not the member's is skipped before
   // judging it or reading a transcript of it. The rest are judged newest first, so a budget that
   // runs out leaves the oldest unjudged.
@@ -1239,6 +1280,7 @@ async function sessionFilesAt(
     root,
     project: sub,
     onListing: options.onListing,
+    keepsOut,
   });
   for (const { sub, recent } of active) {
     // Judging a project reads the file system around its paths; a budget spent doing that names the project.
@@ -1251,6 +1293,10 @@ async function sessionFilesAt(
     } catch (e) {
       if (!(e instanceof JudgingCapped)) throw e;
       // Past the cap the skip fails closed: nothing of the project is read, and no verdict is kept.
+      if (e instanceof JudgingKeptOut) {
+        options.onSkipped?.(sub, "protected", recent.length);
+        continue;
+      }
       options.onSkipped?.(sub, e instanceof JudgingTimedOut ? "slow" : e instanceof JudgingFailed ? "unreadable" : "capped", recent.length);
       if (!toldOf.has(e.folder)) {
         toldOf.add(e.folder);
@@ -1350,6 +1396,7 @@ const SKIP_WORDS: Record<SkipReason, string> = {
   capped: "left unjudged past the listing cap",
   unreadable: "left unjudged for a folder that could not be read",
   slow: "left unjudged for a folder too slow to list",
+  protected: "left unjudged for a start folder inside a protected folder no chosen folder is in",
 };
 
 /** Why a folder kept a project unjudged, as the node's notice names it (node/web/skipped.ml). */
@@ -1371,7 +1418,7 @@ export const unreadableReason = (why: string): UnjudgedReason =>
 
 /** The one line a reading logs for the projects it skipped unread, with why. */
 export function skippedLine(counts: Record<SkipReason, number>): string | undefined {
-  const total = counts.factory + counts.temp + counts.capped + counts.unreadable + counts.slow;
+  const total = counts.factory + counts.temp + counts.capped + counts.unreadable + counts.slow + counts.protected;
   if (total === 0) return undefined;
   const why = (Object.keys(SKIP_WORDS) as SkipReason[]).filter((r) => counts[r] > 0).map((r) => `${counts[r]} ${SKIP_WORDS[r]}`);
   return `skipped ${total} transcript${total === 1 ? "" : "s"} before reading, ${why.join(", ")}`;
@@ -1398,7 +1445,7 @@ export async function sessionsSince(path: string | string[], since: number, unti
   const home = options.home ?? homedir();
   const began = clock();
   const sessions: Session[] = [];
-  const skipped: Record<SkipReason, number> = { factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0 };
+  const skipped: Record<SkipReason, number> = { factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0, protected: 0 };
   const unjudged: Unjudged = { projects: 0, folders: [] };
   let total = 0;
   const report = (file: string, bytes: number): void => void options.onProgress?.({ file, bytes: total + bytes, elapsedMs: clock() - began });
@@ -1414,7 +1461,7 @@ export async function sessionsSince(path: string | string[], since: number, unti
     ...(options.maxJudgedEntries === undefined ? {} : { maxJudgedEntries: options.maxJudgedEntries }),
     onSkipped: (_dir, reason, n) => {
       skipped[reason] += n;
-      if (reason === "capped" || reason === "unreadable" || reason === "slow") unjudged.projects += 1;
+      if (reason === "capped" || reason === "unreadable" || reason === "slow" || reason === "protected") unjudged.projects += 1;
     },
     onProject: (dir) => {
       report(dir, 0);

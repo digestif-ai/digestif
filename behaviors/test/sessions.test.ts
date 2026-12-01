@@ -503,9 +503,9 @@ test("two projects reaching one capped folder list it once, are both skipped, an
 });
 
 test("the skipped line counts projects left unjudged past the cap (DIG-413)", () => {
-  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0 }), undefined);
-  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 2, unreadable: 0, slow: 0 }), "skipped 2 transcripts before reading, 2 left unjudged past the listing cap");
-  assert.equal(skippedLine({ factory: 1, temp: 2, capped: 1, unreadable: 0, slow: 0 }), "skipped 4 transcripts before reading, 1 under the factory's directory, 2 under a temp root, 1 left unjudged past the listing cap");
+  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0, protected: 0 }), undefined);
+  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 2, unreadable: 0, slow: 0, protected: 0 }), "skipped 2 transcripts before reading, 2 left unjudged past the listing cap");
+  assert.equal(skippedLine({ factory: 1, temp: 2, capped: 1, unreadable: 0, slow: 0, protected: 0 }), "skipped 4 transcripts before reading, 1 under the factory's directory, 2 under a temp root, 1 left unjudged past the listing cap");
 });
 
 test("a capped judgement goes to the log option with the skipped count, and to stderr only without one (DIG-413)", async () => {
@@ -553,6 +553,33 @@ test("only a project started under a chosen folder is read: one elsewhere is nev
   } finally {
     chmodSync(desktop, 0o700);
   }
+});
+
+test("a project under a chosen folder whose transcript was started in an unchosen protected folder is left unjudged, the folder never opened (DIG-629)", async () => {
+  const root = join(home, "cwd-protected");
+  const projects = join(root, "projects");
+  const dir = join(projects, "-code-app");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(root, "code", "app"), { recursive: true });
+  // The member's home is the root here, so a chosen folder names the same path a cwd does.
+  const desktop = join(root, "Desktop");
+  const inside = join(desktop, "projects", "app");
+  mkdirSync(inside, { recursive: true });
+  const file = join(dir, "s.jsonl");
+  writeFileSync(file, jsonl([{ ...user("A prompt", iso(NOW)), cwd: inside }]));
+  const listed: string[] = [];
+  const skipped: [string, string][] = [];
+  const watch = { tempRoots: [], onListing: (d: string) => void listed.push(d), onSkipped: (d: string, r: string) => void skipped.push([d, r]) };
+  const onDesktop = (): boolean => listed.some((d) => d === desktop || d.startsWith(desktop + "/"));
+  assert.deepEqual(await sessionFiles(projects, root, 0, root, undefined, { ...watch, folders: ["/code"] }), [], "the project is not read");
+  assert.deepEqual(skipped, [[dir, "protected"]], "it is skipped unjudged");
+  assert.equal(onDesktop(), false, "nothing under the Desktop is listed");
+  assert.equal(existsSync(join(dir, FINANCIAL_MARK)), false, "and no verdict is kept");
+  listed.length = 0;
+  skipped.length = 0;
+  assert.deepEqual(await sessionFiles(projects, root, 0, root, undefined, { ...watch, folders: ["/code", "/Desktop/projects"] }), [file], "a chosen folder inside the Desktop judges and reads it");
+  assert.deepEqual(skipped, []);
+  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0, protected: 1 }), "skipped 1 transcript before reading, 1 left unjudged for a start folder inside a protected folder no chosen folder is in");
 });
 
 test("a folder beside a chosen one whose encoded path begins with it keeps its own projects (DIG-512)", async () => {
@@ -840,8 +867,8 @@ test("a transcript's cwd that cannot be looked at is not gone: skipped, and the 
 });
 
 test("the skipped line and the log say which folder could not be read and why (DIG-413)", async () => {
-  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 2, slow: 0 }), "skipped 2 transcripts before reading, 2 left unjudged for a folder that could not be read");
-  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 1 }), "skipped 1 transcript before reading, 1 left unjudged for a folder too slow to list");
+  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 2, slow: 0, protected: 0 }), "skipped 2 transcripts before reading, 2 left unjudged for a folder that could not be read");
+  assert.equal(skippedLine({ factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 1, protected: 0 }), "skipped 1 transcript before reading, 1 left unjudged for a folder too slow to list");
 });
 
 test("an unreadable branch of the decode ends it even when a sibling branch resolves (DIG-413)", { skip: asRoot }, async () => {

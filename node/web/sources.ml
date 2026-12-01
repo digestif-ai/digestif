@@ -1159,23 +1159,10 @@ let judge_paths ~judging ~memo ~decode_gave_up paths =
    and nothing is recorded about it. *)
 type verdict = Financial | Clean | Unjudged
 
-(* Judges the project directory [dir] that holds a session of a financial project. Any path its
-   name can decode to, or any directory its [transcripts] were started in, can be seen to hold
-   financial records, or its last reading found that ([financial_mark]) and one of those paths is
-   gone, or none is left to look at. Ambiguity fails closed. A financial verdict is remembered. A
-   project whose every path is there and holds none is [Clean], and forgets its mark. With neither
-   a decoded path nor a recorded one, and no verdict, it is [Clean].
-
-   A path that cannot be judged, or a name that cannot be decoded (in part, when no transcript
-   names a path either), and no books seen on another path, is [Unjudged], and the mark is neither written nor forgotten. The paths the transcripts
-   name that judge clean do not stand in for a decoding that gave up. That is the rule of the
-   behaviors reader (behaviors/src/sessions.ts, financialProject, anyFinancialPath). A project the
-   mark already skips with a path gone stays [Financial], without being reported as unjudged, and so
-   does a marked project whose decoding was given up in part, whatever its other paths hold. *)
-let financial_project ?judging ~root ~cache ~memo dir transcripts =
+(* [financial_project] past its [keeps_out] check, given the folders the transcripts were started in. *)
+let financial_project_judged ?judging ~root ~cache ~memo dir cwds =
   let judging = begun (Option.value judging ~default:(default_judging ())) in
   let from_name, decoding = decoded ~root ~cache ~memo ~judging dir in
-  let cwds = List.filter_map transcript_cwd transcripts in
   (* A decoding given up in part leaves the paths found. A branch that was too big to list may be
      covered by the transcripts' own paths, as in the TypeScript reader. One that could not be read
      (permission, a failure, time) never is, whatever the transcripts say. With no transcript path
@@ -1213,6 +1200,29 @@ let financial_project ?judging ~root ~cache ~memo dir transcripts =
             Clean)
           else Financial)
 
+(* Judges the project directory [dir] that holds a session of a financial project. Any path its
+   name can decode to, or any directory its [transcripts] were started in, can be seen to hold
+   financial records, or its last reading found that ([financial_mark]) and one of those paths is
+   gone, or none is left to look at. Ambiguity fails closed. A financial verdict is remembered. A
+   project whose every path is there and holds none is [Clean], and forgets its mark. With neither
+   a decoded path nor a recorded one, and no verdict, it is [Clean].
+
+   A path that cannot be judged, or a name that cannot be decoded (in part, when no transcript
+   names a path either), and no books seen on another path, is [Unjudged], and the mark is neither written nor forgotten. The paths the transcripts
+   name that judge clean do not stand in for a decoding that gave up. That is the rule of the
+   behaviors reader (behaviors/src/sessions.ts, financialProject, anyFinancialPath). A project the
+   mark already skips with a path gone stays [Financial], without being reported as unjudged, and so
+   does a marked project whose decoding was given up in part, whatever its other paths hold.
+
+   A transcript started in a folder [keeps_out] answers for (outside_chosen_protected, DIG-629) makes
+   the project [Unjudged] before anything is opened: judging that folder would open a protected one
+   the member never chose, and leaving it out would judge the project without it. *)
+let financial_project ?judging ?(keeps_out = fun _ -> false) ~root ~cache ~memo
+    dir transcripts =
+  let cwds = List.filter_map transcript_cwd transcripts in
+  if List.exists keeps_out cwds then Unjudged
+  else financial_project_judged ?judging ~root ~cache ~memo dir cwds
+
 (* A project directory with no transcript in the window is not read, but its verdict is recorded
    while its path can still be seen, so a session started there later is skipped even when the
    books are gone by the time it is read. It is judged by the paths its name decodes to, and a
@@ -1240,10 +1250,11 @@ let note_financial ?judging ~root ~cache ~memo dir =
    ([note_financial]), so projects that are stale cannot use up the reading's time before the
    active ones are judged. The reading has one deadline. A caller that reads several paths passes
    one begun [judging]. A project whose name [reads] refuses (session_filter, DIG-512) is passed
-   over before anything of it is looked at, and is not counted. The behaviors reader
+   over before anything of it is looked at, and is not counted. A project with a transcript started
+   in a folder [keeps_out] answers for is left unjudged (financial_project, DIG-629). The behaviors reader
    (behaviors/src/sessions.ts, sessionFiles) lists the same files. *)
 let session_files ?(root = "/") ?(since = 0.) ?judging ?(reads = fun _ -> true)
-    dir =
+    ?keeps_out dir =
   let recent ps =
     List.filter
       (fun p ->
@@ -1274,7 +1285,9 @@ let session_files ?(root = "/") ?(since = 0.) ?judging ?(reads = fun _ -> true)
       let files =
         List.concat_map
           (fun (p, ts) ->
-            match financial_project ~judging ~root ~cache ~memo p ts with
+            match
+              financial_project ~judging ?keeps_out ~root ~cache ~memo p ts
+            with
             | Clean -> ts
             | Financial -> []
             | Unjudged ->
@@ -1423,10 +1436,10 @@ let transcript_head ?(max_bytes = max_title_bytes) p =
    on the session's records, else the summary line older transcripts carry, both read from the
    transcript's head ([transcript_head]), else the session's first prompt in [history] (the transcript's file name is its session id). Equal titles are kept
    once: a resumed session writes a new transcript under the same title. *)
-let session_titles ?root ?(history = claude_history ()) ?judging ?reads ~since
-    dir =
+let session_titles ?root ?(history = claude_history ()) ?judging ?reads
+    ?keeps_out ~since dir =
   let titled =
-    session_files ?root ?judging ?reads ~since dir
+    session_files ?root ?judging ?reads ?keeps_out ~since dir
     |> List.filter_map (fun p ->
         match transcript_head p with
         | None -> None
@@ -1606,9 +1619,11 @@ let extract_reading ?(now = Unix.gettimeofday ()) (log : Log.t)
               (git_paths log s)
             |> List.map (fun x -> "commit: " ^ x)
         | "claude_code" ->
-            let reads = session_filter (session_folders ~paths:s.paths log) in
+            let folders = session_folders ~paths:s.paths log in
+            let reads = session_filter folders in
+            let keeps_out = outside_chosen_protected ~folders in
             List.concat_map
-              (session_titles ~judging ~reads ~since)
+              (session_titles ~judging ~reads ~keeps_out ~since)
               (List.map untilde s.paths)
             |> List.map (fun x -> "session: " ^ x)
         | k when k = Store.k_command -> (
