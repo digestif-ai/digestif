@@ -346,5 +346,16 @@ if build_wait passed; then fail "build went on with the release lacking its asse
 grep -q 'the Release run on v0.2.10 passed: https://example.invalid/runs/7' "$tmp/stderr" ||
   fail "a passed run is not said: $(cat "$tmp/stderr")"
 grep -q 'the release v0.2.10 lacks' "$tmp/stderr" || fail "the absent release is not said: $(cat "$tmp/stderr")"
+# A read that keeps failing ends the wait long before the deadline, in gh's words, and the gh and
+# repository it read with are said first (ISS-215089). The limit is one poll, so nothing sleeps.
+: >"$tmp/stderr"
+if GH_ASSETS=absent GH_RUNS=fail DIGESTIF_RELEASE_WAIT_MINUTES=60 DIGESTIF_RELEASE_READ_FAILURES=1 \
+  release build --version 0.2.10 >/dev/null; then
+  fail "build went on with the Release runs unreadable"
+fi
+grep -q 'could not be read on 1 polls in a row; gh said: HTTP 401: Bad credentials' "$tmp/stderr" ||
+  fail "a read that keeps failing does not end the wait: $(cat "$tmp/stderr")"
+grep -q "reading the Release runs of .* with $bin/gh" "$tmp/stderr" ||
+  fail "the gh the runs are read with is not said: $(cat "$tmp/stderr")"
 
 echo "release-channel-test.sh: ok"
