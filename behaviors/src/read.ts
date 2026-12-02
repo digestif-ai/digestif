@@ -521,7 +521,13 @@ export async function runRead(options: ReadOptions): Promise<number> {
 
     // ISS-83154: the draft replies the member asked for, first and in a run of their own, which records nothing but the drafts.
     // The member asked, so the day's budget does not hold them back; the run still counts against it.
-    if (ctx.draftReplies.length > 0) {
+    // `--plan` names the drafts and retries the context asks for and runs none of them: each runs a model
+    // and writes (the agent counter, the filing ledger, the node's replies).
+    if (options.plan) {
+      for (const hash of ctx.draftReplies) (options.out ?? console.log)(`${hash} draft reply asked for`);
+      for (const press of ctx.filingRetries) (options.out ?? console.log)(`${press.item} retry filing (request ${press.request})`);
+    }
+    if (ctx.draftReplies.length > 0 && !options.plan) {
       const asked: BatchMessage[] = [];
       for (const hash of ctx.draftReplies) {
         const m = await message(hash);
@@ -547,7 +553,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
     // The agent's arguments are read once for all of them, and each press that runs the harness counts
     // as one agent run against the day's budget, as a draft run does.
     let retryArgs: Awaited<ReturnType<typeof agentArgs>> | undefined;
-    if (ctx.filingRetries.length > 0) {
+    if (ctx.filingRetries.length > 0 && !options.plan) {
       try {
         retryArgs = await agentArgs();
       } catch (e) {
@@ -597,7 +603,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
       }
     }
     if (!ctx.readCircle) {
-      saveState(stateDir, state);
+      if (!options.plan) saveState(stateDir, state);
       return 0;
     }
 

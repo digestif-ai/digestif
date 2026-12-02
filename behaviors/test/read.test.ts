@@ -853,6 +853,21 @@ test("agent arguments that cannot be read skip the retries and the pass goes on 
   assert.ok(lines.some((l) => l.includes("filing retries are skipped") && l.includes("HTTP 404")), lines.join("\n"));
 });
 
+test("--plan names a pending retry and a draft reply asked for, and runs, files and writes none of them (DIG-671)", async () => {
+  const ctx = retryContext([7]);
+  ctx.draftReplies.push("sha256:9");
+  const before = readFileSync(join(readStateDir(data), "failed.json"), "utf8");
+  const lines: string[] = [];
+  assert.equal(await runRead({ ctx, plan: true, out: (l) => lines.push(l), log: () => {} }), 0);
+  assert.equal(filingRuns().length, 0, "nothing is filed");
+  assert.equal(inboxRuns().length, 0, "no model runs");
+  assert.deepEqual(retryReplies, [], "no reply is written to the node");
+  assert.equal(posted.length, 0);
+  assert.equal(existsSync(join(readStateDir(data), "state.json")), false, "no state is written");
+  assert.equal(readFileSync(join(readStateDir(data), "failed.json"), "utf8"), before, "the failed idea stays for the real retry");
+  assert.deepEqual(lines, ["sha256:9 draft reply asked for", "notice-1 retry filing (request 7)"]);
+});
+
 test("filing_retries must be a list of requests, and is empty by default (DIG-825)", () => {
   assert.throws(() => parseReadContext(JSON.stringify({ ...context(), filing_retries: [{ request: "1", item: "a", hash: "b" }] })), /filing_retries/);
   assert.throws(() => parseReadContext(JSON.stringify({ ...context(), filing_retries: "x" })), /filing_retries/);
