@@ -612,6 +612,10 @@ Said plainly, in the spec and in the member docs:
 - **The node's own choices and notices**, and every pick and Acknowledge, are sealed to the
   member's own key. A notice whose words could name what is on the machine (New repositories) never
   leaves it.
+- **A node's service reading** (on a Mac: its launcher, the program launchd runs, the launcher's
+  cdhash, its own TCC requests and launchd's last exit) is signed plaintext, so whoever operates
+  releases reads every member's node. It names no path outside Digestif's data directory and no
+  other app's request.
 - **Drafts** never leave the author's machine until they are sent.
 - **Digests** are sealed to the member's key and the mailing relay's key. The mailing relay
   decrypts a digest to email it, so its host and the mail API can read digests.

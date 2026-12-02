@@ -496,3 +496,142 @@ let to_json t =
             ])
           t.last_exit );
     ]
+
+(* The reading in the form that may leave the machine (docs/protocol.md, service_health), which the
+   node publishes to its circle so a reader on any member's machine can read every node's service
+   (DIG-678). It carries Digestif's own facts and nothing else of the machine:
+
+   - every path is relative to the data directory, and a path outside it is not named, only that
+     it is outside (the data directory itself names the member's home);
+   - of the TCC requests, only the ones whose code identity or accessing binary lies inside the
+     data directory (the launcher, a release's binary): a request naming another app stays home,
+     uncounted, and so does a line no path could be read from;
+   - a reading not taken says why with the data directory and the home directory replaced by
+     <data dir> and ~;
+   - the cdhash and the last exit are carried as they are: they name Digestif's own launcher and
+     job. *)
+
+let inside ~dir p =
+  let under d =
+    let d = if String.ends_with ~suffix:"/" d then d else d ^ "/" in
+    String.starts_with ~prefix:d p
+  in
+  let real = try Unix.realpath dir with Unix.Unix_error _ -> dir in
+  under dir || under real
+
+let relative ~dir p =
+  let cut d =
+    let d = if String.ends_with ~suffix:"/" d then d else d ^ "/" in
+    if String.starts_with ~prefix:d p then
+      Some (String.sub p (String.length d) (String.length p - String.length d))
+    else None
+  in
+  match cut dir with
+  | Some r -> Some r
+  | None -> (
+      match cut (try Unix.realpath dir with Unix.Unix_error _ -> dir) with
+      | Some r -> Some r
+      | None -> None)
+
+let replace_all ~sub ~by s =
+  if sub = "" then s
+  else
+    let b = Buffer.create (String.length s) in
+    let n = String.length s and k = String.length sub in
+    let rec go i =
+      if i > n - k then Buffer.add_string b (String.sub s i (n - i))
+      else if String.sub s i k = sub then (
+        Buffer.add_string b by;
+        go (i + k))
+      else (
+        Buffer.add_char b s.[i];
+        go (i + 1))
+    in
+    go 0;
+    Buffer.contents b
+
+(* [why] with the data directory and then the home directory written as <data dir> and ~. *)
+let scrub ~dir ~home why =
+  let why = replace_all ~sub:dir ~by:"<data dir>" why in
+  let why =
+    match try Some (Unix.realpath dir) with Unix.Unix_error _ -> None with
+    | Some r when r <> dir -> replace_all ~sub:r ~by:"<data dir>" why
+    | _ -> why
+  in
+  match home with
+  | Some h when String.length h > 1 -> replace_all ~sub:h ~by:"~" why
+  | _ -> why
+
+(* Whether a request is Digestif's own: its code identity, or the binary that made it, lies inside
+   the data directory. *)
+let own_request ~dir r =
+  let is p = Option.fold ~none:false ~some:(inside ~dir) p in
+  is r.path || is r.accessing
+
+let public_json ?(home = Sys.getenv_opt "HOME") ~dir t =
+  let reading f = function
+    | Read x -> `Assoc (("read", `Bool true) :: f x)
+    | Not_read why ->
+        `Assoc
+          [ ("read", `Bool false); ("why", `String (scrub ~dir ~home why)) ]
+  in
+  let rel p =
+    match relative ~dir p with Some r -> `String r | None -> `Null
+  in
+  let full = to_json t in
+  let field k = match full with `Assoc f -> List.assoc k f | _ -> `Null in
+  let own_request_json r =
+    `Assoc
+      (List.filter_map
+         (fun (k, v) -> match v with `Null -> None | v -> Some (k, v))
+         [
+           ("at", `String r.at);
+           ("kind", `String r.kind);
+           ("identifier", opt_str r.identifier);
+           ("path", Option.fold ~none:`Null ~some:rel r.path);
+           ("accessing", Option.fold ~none:`Null ~some:rel r.accessing);
+           ("service", opt_str r.tcc_service);
+         ])
+  in
+  `Assoc
+    [
+      ("read_at", `String (Time_fmt.of_unix t.read_at));
+      ("release", `String t.release);
+      ( "launcher",
+        reading
+          (fun missing ->
+            [
+              ("present", `Bool (missing = []));
+              ("missing", `List (List.map rel missing));
+            ])
+          t.launcher );
+      ( "program",
+        reading
+          (fun (p : program) ->
+            ("is_launcher", `Bool p.is_launcher)
+            ::
+            (match relative ~dir p.program with
+            | Some r ->
+                [ ("program", `String r); ("inside_data_dir", `Bool true) ]
+            | None -> [ ("inside_data_dir", `Bool false) ]))
+          t.program );
+      ( "cdhash",
+        match t.cdhash with
+        | Read _ -> field "cdhash"
+        | Not_read _ -> reading (fun _ -> []) t.cdhash );
+      ( "tcc",
+        reading
+          (fun (c : tcc) ->
+            [
+              ("since", `String (Time_fmt.of_unix c.since));
+              ( "requests",
+                `List
+                  (List.map own_request_json
+                     (List.filter (own_request ~dir) c.requests)) );
+            ])
+          t.tcc );
+      ( "last_exit",
+        match t.last_exit with
+        | Read _ -> field "last_exit"
+        | Not_read _ -> reading (fun _ -> []) t.last_exit );
+    ]

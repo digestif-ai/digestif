@@ -104,6 +104,7 @@ const relayBreaks: Array<[RelayBreak, string]> = [
   ["item-kinds", "relay.items.served-to-readers"],
   ["replaced-kinds", "relay.items.replaced-kinds-refused"],
   ["deny-list-kind", "relay.deny-list.served-to-phone"],
+  ["service-health-kind", "relay.service-health.served-to-circle"],
   ["retract-drop", "relay.retract.author-retracts"],
   ["retract-author", "relay.retract.other-identity-refused"],
   ["size", "relay.limits.oversized-refused"],

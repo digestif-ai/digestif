@@ -7948,6 +7948,73 @@ let test_service_health_says_what_it_could_not_read () =
       ^ " could not run: codesign: not found"))
     [ "cdhash"; "why" ] r
 
+(* The public form the node sends to its circle: Digestif's own facts, every path relative to the
+   data directory, and no other app's TCC request. DIG-678 *)
+let test_service_health_public_form () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let ops =
+    service_machine
+      ~print:
+        (Ok
+           (launchctl_print ~program:(Launcher.path dir)
+              ~reason:(Some "OS_REASON_CODESIGNING")))
+      ~codesign:(Ok "CDHash=1d8efb2b9e7d0621f284ff012d194aa6760db1fc\n")
+      ~log:(Ok (tcc_ndjson dir))
+      ()
+  in
+  let r = Service_health.read ~ops ~release:"0.3.11" dir in
+  let p = Service_health.public_json ~home:None ~dir r in
+  let text = Yojson.Safe.to_string p in
+  Alcotest.(check bool)
+    "the data directory is never named" false
+    (Layout.contains ~sub:dir text);
+  check_json "the program, relative" (`String "launcher/Digestif")
+    [ "program"; "program" ] p;
+  check_json "launchd runs the launcher" (`Bool true)
+    [ "program"; "is_launcher" ]
+    p;
+  check_json "the cdhash, as read"
+    (`String "1d8efb2b9e7d0621f284ff012d194aa6760db1fc") [ "cdhash"; "cdhash" ]
+    p;
+  check_json "the exit reason, as read" (`Bool true)
+    [ "last_exit"; "codesigning" ]
+    p;
+  let requests = Yojson.Safe.Util.to_list (member [ "tcc"; "requests" ] p) in
+  Alcotest.(check int)
+    "only the request the launcher made; another app's and an unreadable line \
+     stay home"
+    1 (List.length requests);
+  let req = List.hd requests in
+  check_json "its path, relative" (`String "launcher/Digestif") [ "path" ] req;
+  check_json "what it accessed outside the data dir is not named" `Null
+    [ "accessing" ] req;
+  check_json "the service" (`String "kTCCServiceSystemPolicyDocumentsFolder")
+    [ "service" ] req;
+  (* A program outside the data directory, and readings not taken, under the member's home. *)
+  let elsewhere =
+    service_machine
+      ~print:(Ok (launchctl_print ~program:"/opt/x/digestif" ~reason:None))
+      ~codesign:(Error (`Missing ("cannot read " ^ dir ^ "/launcher/Digestif")))
+      ~log:(Error (`Exit (1, "denied in /home/m/secret")))
+      ()
+  in
+  let r = Service_health.read ~ops:elsewhere ~release:"0.3.11" dir in
+  let p = Service_health.public_json ~home:(Some "/home/m") ~dir r in
+  check_json "a program outside is not named" `Null [ "program"; "program" ] p;
+  check_json "only that it is outside" (`Bool false)
+    [ "program"; "inside_data_dir" ]
+    p;
+  check_json "the data directory in a why is <data dir>"
+    (`String
+       "/usr/bin/codesign -dvvv <data dir>/launcher/Digestif could not run: \
+        cannot read <data dir>/launcher/Digestif")
+    [ "cdhash"; "why" ] p;
+  Alcotest.(check bool)
+    "the home directory in a why is ~" true
+    (Layout.contains ~sub:"~/secret"
+       (Yojson.Safe.to_string (member [ "tcc"; "why" ] p)))
+
 (* The pass puts its reading in health.json beside what the start wrote, which the supervisor
    still reads. *)
 let test_health_carries_the_service_reading () =
@@ -8142,6 +8209,8 @@ let () =
             test_service_health_cdhash_across_releases;
           t "the service health says what it could not read"
             test_service_health_says_what_it_could_not_read;
+          t "the service health's public form keeps the machine home"
+            test_service_health_public_form;
           t "health.json carries the service reading"
             test_health_carries_the_service_reading;
           t "the launcher exits with its child"

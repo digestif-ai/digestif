@@ -392,6 +392,81 @@ let deny_share () =
     "sealed, never the entries in the clear" false
     (contains (Yojson.Safe.to_string (Option.get r.signed.body)) "Zed Corp")
 
+(* The node's service reading for the circle: nothing until every relay accepts the kind, then on
+   a change at most hourly and once a day whatever it holds; read back for every member. DIG-678 *)
+let service_share () =
+  let n = demo () in
+  let module L = Digestif_relay_deploy.Lag in
+  let reading ?(reason = "none") () =
+    `Assoc
+      [
+        ("read_at", `String "2027-01-15T00:00:00.000Z");
+        ("release", `String "0.3.26");
+        ( "tcc",
+          `Assoc
+            [
+              ("read", `Bool true);
+              ("since", `String "2027-01-14T00:00:00.000Z");
+              ("requests", `List []);
+            ] );
+        ( "last_exit",
+          `Assoc [ ("read", `Bool true); ("reason", `String reason) ] );
+      ]
+  in
+  let t0 = 1_800_000_000. in
+  let written () = List.length (Log.of_kind n.log Service_share.kind) in
+  if Log.relays n.log = [] then Log.add_relay n.log "https://relay-1.example";
+  let relays = Log.relays n.log in
+  Alcotest.(check bool)
+    "a relay never read holds it" true
+    (ok (Service_share.publish ~now:t0 n (reading ())) = None);
+  List.iter
+    (fun (r : Log.relay_row) -> L.store n.log ~url:r.url (Some "0.2.4"))
+    relays;
+  Alcotest.(check bool)
+    "a relay before the kind holds it" true
+    (ok (Service_share.publish ~now:t0 n (reading ())) = None);
+  List.iter
+    (fun (r : Log.relay_row) -> L.store n.log ~url:r.url (Some "0.2.5"))
+    relays;
+  let now = Unix.gettimeofday () in
+  Alcotest.(check bool)
+    "once every relay accepts it, the first reading is written" true
+    (ok (Service_share.publish ~now n (reading ())) <> None);
+  Alcotest.(check bool)
+    "the same reading, read later, is not written again" true
+    (ok (Service_share.publish ~now:(now +. 7200.) n (reading ())) = None);
+  Alcotest.(check bool)
+    "a change within the hour waits" true
+    (ok
+       (Service_share.publish ~now:(now +. 60.) n
+          (reading ~reason:"OS_REASON_CODESIGNING" ()))
+    = None);
+  Alcotest.(check bool)
+    "a change after the hour is written" true
+    (ok
+       (Service_share.publish ~now:(now +. 7200.) n
+          (reading ~reason:"OS_REASON_CODESIGNING" ()))
+    <> None);
+  Alcotest.(check int) "two written" 2 (written ());
+  let members = Yojson.Safe.Util.to_list (Service_share.members n) in
+  Alcotest.(check int) "one device, its newest reading" 1 (List.length members);
+  Alcotest.(check string)
+    "the newest reading" "OS_REASON_CODESIGNING"
+    Yojson.Safe.Util.(
+      to_string
+        (member "reason"
+           (member "last_exit" (member "service" (List.hd members)))));
+  Alcotest.(check bool)
+    "named by the member's card" true
+    (Yojson.Safe.Util.member "member" (List.hd members) <> `Null);
+  Alcotest.(check bool)
+    "a day on, the same reading is written again" true
+    (ok
+       (Service_share.publish ~now:(now +. 90000.) n
+          (reading ~reason:"OS_REASON_CODESIGNING" ()))
+    <> None)
+
 (* the API over the demo circle *)
 
 let api () =
@@ -19483,6 +19558,8 @@ let () =
             a_second_admin_reads_as_admin;
           Alcotest.test_case "deny layer" `Quick deny;
           Alcotest.test_case "deny list for the phone" `Quick deny_share;
+          Alcotest.test_case "service reading for the circle" `Quick
+            service_share;
           Alcotest.test_case "api" `Quick api;
           Alcotest.test_case "the Inbox: drafts and sending" `Quick
             inbox_drafts_and_sending;

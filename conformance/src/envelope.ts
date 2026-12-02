@@ -5,8 +5,9 @@ import { Signer, verifySignature } from "./keys.ts";
 /** docs/protocol.md "The envelope": the version every envelope carries, and the only one a relay or node reads. */
 export const ENVELOPE_VERSION = 2;
 
+// codegen-lint-ignore: the conformance suite judges a relay by docs/protocol.md alone, never by its generated code, and splits the kinds into circle state and content, which the enum does not
 export const CIRCLE_STATE_KINDS = ["circle", "dinner", "join", "device", "revoke", "card", "relay", "release_revocation", "release_recall", "relay_release", "signer_set", "prompt"] as const;
-export const CONTENT_KINDS = ["summary", "decision", "item", "item_answer", "item_close", "approval", "approval_answer", "digest", "deny_list", "keep", "retract"] as const;
+export const CONTENT_KINDS = ["summary", "decision", "item", "item_answer", "item_close", "approval", "approval_answer", "digest", "deny_list", "service_health", "keep", "retract"] as const;
 export type Kind = (typeof CIRCLE_STATE_KINDS)[number] | (typeof CONTENT_KINDS)[number];
 
 export function isCircleState(kind: string): boolean {

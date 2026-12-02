@@ -3099,8 +3099,11 @@ let reload_service ~checked ~busy machine =
 
 (* What macOS holds about the service, read every pass into the health report (Service_health):
    by the machine's own node on a Mac, the one whose health the supervisor reads, so a circle
-   folder's node does not read it again. It only reads. DIG-672 *)
-let service_reading machine =
+   folder's node does not read it again. It only reads the machine. DIG-672
+
+   The reading's public form goes to the circle when it says something new (Service_share), so a
+   reader on any member's machine reads it; the next sync posts it. DIG-678 *)
+let service_reading (n : Node.t) machine =
   if Keystore.is_macos () && Node.is_standard machine then begin
     let started = Unix.gettimeofday () in
     let r =
@@ -3110,7 +3113,19 @@ let service_reading machine =
     in
     U.Health.set_service machine (U.Service_health.to_json r);
     Printf.printf "%s health: read the service in %.1fs\n%!" (Time_fmt.now ())
-      (Unix.gettimeofday () -. started)
+      (Unix.gettimeofday () -. started);
+    match
+      Digestif_web.Service_share.publish n
+        (U.Service_health.public_json ~dir:machine r)
+    with
+    | Ok (Some h) ->
+        Printf.printf
+          "%s health: wrote the service reading %s for the circle\n%!"
+          (Time_fmt.now ()) h
+    | Ok None -> ()
+    | Error e ->
+        Printf.eprintf "%s health: the service reading was not written: %s\n%!"
+          (Time_fmt.now ()) e
   end
 
 (* A 5-second sleep that took longer than this means the machine slept. *)
@@ -3363,7 +3378,7 @@ let run =
                   (Digestif_web.Machine_scan.summary r)
             | None -> ());
             Digestif_web.Store.Problems.resolve bnode.log ~job:"pass" ();
-            service_reading machine;
+            service_reading bnode machine;
             flush stdout
           in
           let pass () = guarded "pass" pass in
@@ -3827,14 +3842,28 @@ let service_health =
      launcher, the program launchd runs, the launcher's cdhash, TCC requests \
      and launchd's last exit reason, with the time it was read."
     Term.(
-      const (fun dir ->
-          let d = service_dir dir in
-          match U.Health.service d with
-          | Some r -> print_endline (Yojson.Safe.pretty_to_string r)
-          | None ->
-              die "%s holds no reading of the service yet"
-                (U.Layout.health_path d))
-      $ data_dir)
+      const (fun dir circle ->
+          if circle then
+            with_node dir (fun n ->
+                print_endline
+                  (Yojson.Safe.pretty_to_string
+                     (Digestif_web.Service_share.members n)))
+          else
+            let d = service_dir dir in
+            match U.Health.service d with
+            | Some r -> print_endline (Yojson.Safe.pretty_to_string r)
+            | None ->
+                die "%s holds no reading of the service yet"
+                  (U.Layout.health_path d))
+      $ data_dir
+      $ Arg.(
+          value & flag
+          & info [ "circle" ]
+              ~doc:
+                "Print every member's newest reading as their node published \
+                 it to the circle (docs/protocol.md, service_health): the \
+                 public form, newest first, with the member's name, device key \
+                 and when it was written."))
 
 let service_print =
   cmd "print"

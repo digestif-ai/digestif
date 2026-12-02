@@ -96,6 +96,10 @@
           "description": "Content. The member's deny list, sealed to the member's own card key, which their node writes whenever the list changes so their phone checks a circle answer as the node does (docs/protocol.md, The phone)."
         },
         {
+          "name": "service_health",
+          "description": "Content. Plaintext. The member's node's reading of its macOS service, in the form that may leave the machine (docs/protocol.md, service_health): Digestif's own launcher, program, cdhash, TCC requests and last exit, written when the reading changes and at least daily."
+        },
+        {
           "name": "keep",
           "description": "Content. One admin's answer that a member in review stays (docs/protocol.md, Member review): the signed Keep naming the member, sealed to every admin and the member, naming them in the clear. Nodes honour it only from a device of an identity bound to a key of the circle's signer set when it was sent."
         },

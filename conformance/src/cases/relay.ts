@@ -801,6 +801,28 @@ export const relayCases: Case<World>[] = [
     },
   },
   {
+    id: "relay.service-health.served-to-circle",
+    covers: LINES.serviceHealth,
+    title: "A node's service reading is accepted as content and served with its plaintext body to another member",
+    async run(world) {
+      const url = world.relay(0);
+      const [m, other] = await world.members(["service health member", "service health reader"], [url]);
+      const body = {
+        read_at: "2027-01-15T00:00:00.000Z",
+        release: "0.3.26",
+        launcher: { read: true, present: true, missing: [] },
+        program: { read: true, is_launcher: true, program: "launcher/Digestif", inside_data_dir: true },
+        last_exit: { read: true, reason: null, code: "0", codesigning: false, tag: `conformance-${world.tag}` },
+      };
+      const reading = m!.device.next("service_health", body, await world.epoch(url));
+      accepted(await world.client(url, m!.device).append(reading), "the service reading");
+      const served = await world.client(url, other!.device).fetchAll();
+      const got = served.find((s) => s.hash === envelopeHash(reading.envelope));
+      check(got !== undefined, "another member is served the service reading");
+      equal(jcs(got.body ?? null), jcs(body), "the service reading body the member is served");
+    },
+  },
+  {
     id: "relay.items.replaced-kinds-refused",
     covers: LINES.items,
     title: "An envelope of a kind items replace (question, answer, proposal, ask) is refused as malformed, even from an admitted author",

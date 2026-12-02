@@ -567,6 +567,16 @@ nothing writes to launchd, TCC or the launcher. The previous release's cdhash an
 last TCC window are kept in `health-service.json`, which a trial does not clear. A pass after the
 first spends about two seconds on it. DIG-672
 
+The reading reaches every member's machine as a `service_health` envelope ([protocol.md](protocol.md),
+service_health), so a reader anywhere in the circle reads every Mac's node with `digestif service
+health --circle`: each admitted device's newest reading, with the member's name, the device key and
+when it was written, newest first. The node writes it after its reading when it says something new
+(`node/web/service_share.ml`): a public form that differs from the newest one this device wrote, at
+most once an hour, and once a day whatever it holds, so a reading older than a day is a node that
+stopped reading. It writes none until every relay it syncs with reports `relay_version` 0.2.5 or
+later, the first relay release that accepts the kind, since an older relay refuses it as malformed.
+DIG-678
+
 ## Cutting a release
 
 A version is a tag of `main`, `v<MAJOR.MINOR.PATCH>`, and nothing in the tree names one. A release

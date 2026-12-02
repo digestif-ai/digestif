@@ -60,6 +60,7 @@ export type RelayBreak =
   | "item-kinds"
   | "replaced-kinds"
   | "deny-list-kind"
+  | "service-health-kind"
   | "keep-kind";
 
 export interface FakeRelayOptions {
@@ -278,6 +279,9 @@ export class FakeRelay {
     }
     if (this.breaks.has("deny-list-kind") && signed.envelope.kind === "deny_list") {
       throw new Refusal(422, "malformed", "a relay that does not know the deny_list kind");
+    }
+    if (this.breaks.has("service-health-kind") && signed.envelope.kind === "service_health") {
+      throw new Refusal(422, "malformed", "a relay that does not know the service_health kind");
     }
     const { envelope } = signed;
     const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || isSelfAuthoredDevice(signed);

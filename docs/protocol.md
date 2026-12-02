@@ -1320,6 +1320,27 @@ wrote, an empty list included: on the Settings change, and at the start of every
 posts it, so a list a relay refused is written again. The phone reads the newest by `created_at`. Other nodes store it
 and open none.
 
+**service_health**, content, plaintext, written by the member's node on a Mac: the public form of its
+reading of its own macOS service ([releases.md](releases.md), The launcher), `{ "read_at",
+"release", "launcher", "program", "cdhash", "tcc", "last_exit" }`, each part but the first two
+`{ "read": true, ... }` or `{ "read": false, "why": "..." }`. It carries Digestif's facts and nothing
+else of the machine:
+
+- every path is relative to the node's data directory (`launcher/Digestif`), and a path outside it
+  is not named: `program` says only `"inside_data_dir": false`;
+- `tcc.requests` holds only the TCC requests whose code identity or accessing binary lies inside the
+  data directory, the launcher's and a release binary's, each `{ at, kind, identifier, path,
+  accessing, service }`; a request naming another app, and a log line no path could be read from,
+  never leave the machine, and are not counted;
+- a `why` names the data directory as `<data dir>` and the home directory as `~`;
+- `cdhash` (the launcher's, the previous release's, whether it changed) and `last_exit` (launchd's
+  reason and code, whether it is `OS_REASON_CODESIGNING`) are as read.
+
+The node writes one when the form differs from the newest it wrote (`read_at` and `tcc.since` left
+out), at most once an hour, and once a day regardless; and only once every relay it syncs with
+reports `relay_version` 0.2.5 or later, since an older relay refuses the kind. Every node stores it;
+`digestif service health --circle` prints each admitted device's newest. DIG-678
+
 It learns the member's stage from their newest summary, so while the member is
 Paused it shows the Paused page's words, and Unpause while the node's `paused` choice is open: the
 phone writes that choice's `unpause` pick, which the machine acts on when it next syncs or wakes,
@@ -1481,6 +1502,8 @@ The repo's conformance suite runs these against any relay and any node:
   `relay_version`, a `MAJOR.MINOR.PATCH` string on a stamped relay and no field at all on an
   unstamped one.
 - Items: a relay accepts an `item`, an `item_answer` and an `item_close` from an admitted author as content, checking only the envelope, and serves each, its body intact, to a reader admitted before it; an envelope of a kind the protocol does not name (`question`, `answer`, `proposal`, `ask`) is refused as malformed.
+- Service health: a relay accepts a `service_health` from an admitted device as content, checking
+  only the envelope, and serves it, its plaintext body intact, to another member admitted before it.
 - Retract: only the author's identity may retract; the body is dropped and the envelope verifies.
 - Limits: oversized envelopes and the 501st append in a day are refused.
 - Mail key: a decision from a mail key with a gap in `seq` is accepted; one reusing a held `seq` is a

@@ -43,6 +43,8 @@ export const LINES = {
     "Items: a relay accepts an `item`, an `item_answer` and an `item_close` from an admitted author as content, checking only the envelope, and serves each, its body intact, to a reader admitted before it; an envelope of a kind the protocol does not name (`question`, `answer`, `proposal`, `ask`) is refused as malformed.",
   denyList:
     "Deny list: a relay accepts a `deny_list` from an admitted device as content, checking only the envelope, and serves it, its sealed body intact, to another device of the same member.",
+  serviceHealth:
+    "Service health: a relay accepts a `service_health` from an admitted device as content, checking only the envelope, and serves it, its plaintext body intact, to another member admitted before it.",
   retract: "Retract: only the author's identity may retract; the body is dropped and the envelope verifies.",
   limits: "Limits: oversized envelopes and the 501st append in a day are refused.",
 } as const;
