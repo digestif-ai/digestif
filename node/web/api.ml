@@ -160,6 +160,10 @@ let circle_names c =
 
 let unix s = Option.value (Time_fmt.to_unix s) ~default:0.0
 
+(* [s] as an instant, an offset form read too (Time_fmt.instant); a text that is no date time sorts
+   first. DIG-673 *)
+let instant s = Option.value (Time_fmt.instant s) ~default:0.0
+
 (* Messages: an envelope in the log, or an outbound row that never became one. *)
 
 type msg = {
@@ -3987,7 +3991,7 @@ module Inbox = struct
     let by_time =
       List.stable_sort
         (fun (a : I.answer) (b : I.answer) ->
-          compare (unix a.a_at) (unix b.a_at))
+          compare (instant a.a_at) (instant b.a_at))
         counted
     in
     let answerers =

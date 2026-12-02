@@ -18818,6 +18818,75 @@ let questions_summary_fields () =
     "and it is closed" true
     (member "closed" row = `Bool true)
 
+(* DIG-673: an answer signed with an offset is read as the instant it names, so the newest answer
+   in that form is the last answer and its author the last answerer. *)
+let questions_summary_newest_offset () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let ravi = join_peer n "Ravi Shah" in
+  let h =
+    ok
+      (Node.write n ~kind:"item"
+         (Item.item_body ~to_:Circle ~keys:[] (question "Q offset last")))
+    |> fst
+  in
+  let answer who at =
+    ignore
+      (peer_write n who ~created_at:at "item_answer"
+         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Friday."
+            ~voice:"person"))
+  in
+  let newest = String.sub (hours_ago 1.) 0 19 ^ "+00:00" in
+  answer pia (hours_ago 3.);
+  answer ravi newest;
+  let row = questions_row call "Q offset last" in
+  Alcotest.(check string)
+    "the newest answer is the offset one" newest (s "last_answer_at" row);
+  Alcotest.(check (list string))
+    "its author answered last"
+    [ Keys.public pia.p_identity; Keys.public ravi.p_identity ]
+    (List.map (s "identity") (list (member "answerers" row)))
+
+(* DIG-673: the list is newest first by instant, not by the signed text: 12:00:00.5Z is half a
+   second after 12:00:00Z though the text sorts it before, and a page of one holds the newer. *)
+let questions_order_by_instant () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let second = String.sub (hours_ago 6.) 0 19 in
+  ignore (peer_item n pia ~created_at:(second ^ "Z") (question "I whole"));
+  ignore (peer_item n pia ~created_at:(second ^ ".5Z") (question "I half"));
+  let titles =
+    List.filter
+      (fun t -> t = "I whole" || t = "I half")
+      (List.map (s "title") (questions_all call))
+  in
+  Alcotest.(check (list string))
+    "the later instant first" [ "I half"; "I whole" ] titles;
+  let since = enc (second ^ ".2Z") in
+  let st, r = call ("questions?since=" ^ since) in
+  Alcotest.(check int) "since" 200 st;
+  Alcotest.(check (list string))
+    "since compares instants" [ "I half" ]
+    (List.filter
+       (fun t -> t = "I whole" || t = "I half")
+       (List.map (s "title") (list r)));
+  let st, r = call "questions?limit=1" in
+  Alcotest.(check int) "a page" 200 st;
+  let first = List.map (s "title") (list r) in
+  Alcotest.(check (list string))
+    "a page of one holds the newer" [ "I half" ] first;
+  let st, r =
+    call ("questions?limit=1&cursor=" ^ enc (s "id" (List.hd (list r))))
+  in
+  Alcotest.(check int) "the next page" 200 st;
+  Alcotest.(check (list string))
+    "the page after it holds the older" [ "I whole" ]
+    (List.map (s "title") (list r))
+
 let questions_paging () =
   let n = demo () in
   let c = session n in
@@ -18968,7 +19037,7 @@ let questions_reach_property () =
       Alcotest.(check bool) (t ^ " is absent") false (List.mem t titles))
     [ "R sealed to Quinn"; "R node"; "R local" ]
 
-(* DIG-795: the list query reads through ui_items_created for its first page and for a page after
+(* DIG-795: the list query reads through ui_items_questions (DIG-673) for its first page and for a page after
    a cursor, and sorts nothing. *)
 let questions_query_plan () =
   let n = demo () in
@@ -18985,9 +19054,9 @@ let questions_query_plan () =
   List.iter
     (fun (name, lines) ->
       Alcotest.(check bool)
-        (name ^ " reads through ui_items_created")
+        (name ^ " reads through ui_items_questions")
         true
-        (holds "ui_items_created" lines);
+        (holds "ui_items_questions" lines);
       Alcotest.(check bool)
         (name ^ " sorts nothing") false
         (holds "TEMP B-TREE" lines))
@@ -19372,6 +19441,10 @@ let () =
           Alcotest.test_case "questions summary fields" `Quick
             questions_summary_fields;
           Alcotest.test_case "questions paging" `Quick questions_paging;
+          Alcotest.test_case "questions summary newest offset" `Quick
+            questions_summary_newest_offset;
+          Alcotest.test_case "questions order by instant" `Quick
+            questions_order_by_instant;
           Alcotest.test_case "questions has no side effects" `Quick
             questions_has_no_side_effects;
           Alcotest.test_case "questions reach property" `Quick

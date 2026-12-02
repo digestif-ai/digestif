@@ -2227,9 +2227,9 @@ module Adoption = struct
   (* An explicit choice. Turning it on keeps the time once; turning it off clears it. *)
   let set log on =
     set_config log k (if on then "true" else "false");
-    if on then begin
-      if config log k_since = None then set_config log k_since (now ())
-    end
+    if on then
+      begin if config log k_since = None then set_config log k_since (now ())
+      end
     else Log.unset_config log k_since
 
   (* When writing was last turned on: None with the setting off. A setting found on with no time
@@ -2887,6 +2887,19 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      brought under that rule. *)
   let k_items_z = "ui_items_created_z"
 
+  (* DIG-673: a signed time as an instant-ordered text: the Z form at a fixed three fraction digits,
+     an offset form brought to UTC, so text order is time order (12:00:00.5Z after 12:00:00Z, which
+     raw text puts the other way). A text SQLite cannot read as a time is its own key. [created_key]
+     is this of created_at; the signed created_at stays the value shown. [instant_param_sql] is the
+     key of one parameter, a time in the Z form (a cursor row's created_at, since, until), which
+     SQLite always reads. *)
+  let instant_format = "'%Y-%m-%dT%H:%M:%fZ'"
+
+  let instant_key_sql e =
+    "COALESCE(strftime(" ^ instant_format ^ ", " ^ e ^ "), " ^ e ^ ")"
+
+  let instant_param_sql = "strftime(" ^ instant_format ^ ", ?)"
+
   (* An item's rank: 0 for a Draft or New one ([status_sql]), 1 for a Read one. *)
   let rank_sql =
     "CASE WHEN sent_at IS NULL OR read_at IS NULL OR fresh = 1 THEN 0 ELSE 1 \
@@ -2962,6 +2975,24 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     Log.exec log
       "CREATE INDEX IF NOT EXISTS ui_items_inbox ON ui_items (inbox_rank, \
        created_at DESC, id DESC) WHERE kind IS NOT NULL"
+      [];
+    (* DIG-673: [created_key], the order of the questions list (questions_sql), and the index it
+       walks. *)
+    if
+      not
+        (Log.rows log "PRAGMA table_xinfo(ui_items)" []
+        |> List.exists (fun r ->
+            Array.length r > 1 && Log.text r.(1) = "created_key"))
+    then
+      Log.exec log
+        ("ALTER TABLE ui_items ADD COLUMN created_key TEXT GENERATED ALWAYS AS \
+          ("
+        ^ instant_key_sql "created_at"
+        ^ ") VIRTUAL")
+        [];
+    Log.exec log
+      "CREATE INDEX IF NOT EXISTS ui_items_questions ON ui_items (created_key, \
+       id) WHERE kind = 'question'"
       [];
     (* DIG-554: the follow-ups still to decide, found without a scan. After add_columns, which an
        older store needs before the column exists. *)
@@ -3042,9 +3073,9 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     Printf.sprintf
       "WITH r AS (SELECT %s, %s AS status, CASE WHEN closed = 1 OR \
        (closes_unix IS NOT NULL AND closes_unix <= ?1) THEN 1 ELSE 0 END AS \
-       shut, inbox_rank AS rank FROM ui_items i WHERE kind IS NOT NULL AND NOT \
-       EXISTS (SELECT 1 FROM envelopes e WHERE e.hash = i.hash AND \
-       e.retracted_by IS NOT NULL)) "
+       shut, inbox_rank AS rank, created_key FROM ui_items i WHERE kind IS NOT \
+       NULL AND NOT EXISTS (SELECT 1 FROM envelopes e WHERE e.hash = i.hash \
+       AND e.retracted_by IS NOT NULL)) "
       columns status_sql
 
   let row_of = function
@@ -3225,7 +3256,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         Log.exec log "DELETE FROM ui_items WHERE hash = ? AND local = 0"
           [ Log.s h ];
         Log.exec log
-          "INSERT OR IGNORE INTO ui_index_waiting (kind, hash) VALUES ('item', ?)"
+          "INSERT OR IGNORE INTO ui_index_waiting (kind, hash) VALUES ('item', \
+           ?)"
           [ Log.s h ])
       hashes
 
@@ -3720,8 +3752,9 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      the node's own items and what their agent wrote to them alone are always in. An archived item
      is out (ISS-88476). Its parameters are [inbox_params me]. *)
   let in_inbox =
-    "(" ^ not_adoption ^ " AND r.archived_at IS NULL AND (r.sent_at IS NULL OR r.voice = 'node' OR \
-     r.author IS NOT ? OR (r.to_circle = 0 AND r.to_members = ?) OR "
+    "(" ^ not_adoption
+    ^ " AND r.archived_at IS NULL AND (r.sent_at IS NULL OR r.voice = 'node' \
+       OR r.author IS NOT ? OR (r.to_circle = 0 AND r.to_members = ?) OR "
     ^ answer_by not_author ^ " OR " ^ pick_by not_author ^ "))"
 
   let inbox_params me =
@@ -3856,16 +3889,18 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
 
   (* DIG-795: the SQL of [questions]; [paged] adds the keyset condition, whose two parameters are the
      cursor row's created_at and id. Parameters, after [now]: the member twice, the cursor's two when
-     [paged], the limit. The order is the ui_items_created index's, read backwards, so no sort step
-     is needed (tested by EXPLAIN QUERY PLAN in test_web.ml). *)
+     [paged], the limit. Newest first is by [created_key], the instant (DIG-673), never the signed
+     text, and the cursor is compared as the same key. The order is the ui_items_questions index's,
+     read backwards, so no sort step is needed (tested by EXPLAIN QUERY PLAN in test_web.ml). *)
   let questions_sql ~paged ~conditions =
     shown ^ "SELECT " ^ columns
     ^ ", status FROM r WHERE kind = 'question' AND sent_at IS NOT NULL AND \
        local = 0 AND voice IS NOT 'node' AND (author = ? OR to_circle = 1 OR \
        EXISTS (SELECT 1 FROM json_each(to_members) m WHERE m.value = ?))"
     ^ String.concat "" (List.map (fun c -> " AND " ^ c) conditions)
-    ^ (if paged then " AND (created_at, id) < (?, ?)" else "")
-    ^ " ORDER BY created_at DESC, id DESC LIMIT ?"
+    ^ (if paged then " AND (created_key, id) < (" ^ instant_param_sql ^ ", ?)"
+       else "")
+    ^ " ORDER BY created_key DESC, id DESC LIMIT ?"
 
   let questions_query ~paged = questions_sql ~paged ~conditions:[]
 
@@ -3874,17 +3909,15 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      with OR. [askers] match the item's author (an agent writes under its member's identity),
      [voices] read a NULL voice as the agent's, as [page] does (DIG-128), [answerers] match an
      answer with counts = 1 by that identity (the rule of answer_count: late answers and ones not in
-     the Z form match), and [since] and [until] are protocol Z texts compared with created_at,
-     half-open: created_at >= since and created_at < until. *)
+     the Z form match), and [since] and [until] are protocol Z texts compared with created_at as
+     instants ([created_key], DIG-673), half-open: created_at >= since and created_at < until. *)
   let question_filters ?askers ?voices ?answerers ?since ?until () =
     let in_list column l =
       column ^ " IN (" ^ String.concat ", " (List.map (fun _ -> "?") l) ^ ")"
     in
     List.filter_map Fun.id
       [
-        Option.map
-          (fun l -> (in_list "author" l, List.map Log.s l))
-          askers;
+        Option.map (fun l -> (in_list "author" l, List.map Log.s l)) askers;
         Option.map
           (fun l -> (in_list "COALESCE(voice, 'agent')" l, List.map Log.s l))
           voices;
@@ -3894,8 +3927,12 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
                AND a.counts = 1 AND " ^ in_list "a.author" l ^ ")",
               List.map Log.s l ))
           answerers;
-        Option.map (fun t -> ("created_at >= ?", [ Log.s t ])) since;
-        Option.map (fun t -> ("created_at < ?", [ Log.s t ])) until;
+        Option.map
+          (fun t -> ("created_key >= " ^ instant_param_sql, [ Log.s t ]))
+          since;
+        Option.map
+          (fun t -> ("created_key < " ^ instant_param_sql, [ Log.s t ]))
+          until;
       ]
 
   (* DIG-795: one page of every question the member [me] can read, newest first by its own
@@ -3912,7 +3949,9 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       | None -> []
       | Some (created_at, id) -> [ Log.s created_at; Log.s id ]
     in
-    let filters = question_filters ?askers ?voices ?answerers ?since ?until () in
+    let filters =
+      question_filters ?askers ?voices ?answerers ?since ?until ()
+    in
     Log.rows log
       (questions_sql ~paged:(after <> None) ~conditions:(List.map fst filters))
       ((Sqlite3.Data.FLOAT now :: [ Log.s me; Log.s me ])
@@ -3946,8 +3985,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       | None -> (not_adoption, [])
       | Some m ->
           let others, p = state_condition m "others" in
-          ( "(" ^ in_inbox ^ " OR " ^ others ^ " OR r.archived_at IS NOT NULL) \
-             AND " ^ not_adoption,
+          ( "(" ^ in_inbox ^ " OR " ^ others
+            ^ " OR r.archived_at IS NOT NULL) AND " ^ not_adoption,
             inbox_params (Some m) @ p )
     in
     Log.rows log

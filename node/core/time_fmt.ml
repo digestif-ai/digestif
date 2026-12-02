@@ -45,8 +45,9 @@ let local_offset_minutes t =
 let of_unix_local t =
   of_unix_at_offset ~offset_minutes:(local_offset_minutes t) t
 
-(* Parse the protocol form (and tolerate missing or longer fractions) to seconds since the epoch. *)
-let to_unix s =
+(* Seconds since the epoch of a date time, missing or longer fractions tolerated, its zone read by
+   [zone]: the text after the seconds and fraction, to the zone's offset in seconds east of UTC. *)
+let parse ~zone s =
   try
     Scanf.sscanf s "%4d-%2d-%2dT%2d:%2d:%2d%s" (fun y mo d h mi sec rest ->
         let frac, z =
@@ -61,13 +62,42 @@ let to_unix s =
               String.sub rest !i (String.length rest - !i) ))
           else (0.0, rest)
         in
-        if z <> "Z" then None
-        else
-          Some
-            (float_of_int
-               ((days_from_civil y mo d * 86400) + (h * 3600) + (mi * 60) + sec)
-            +. frac))
+        Option.map
+          (fun offset ->
+            float_of_int
+              ((days_from_civil y mo d * 86400)
+              + (h * 3600) + (mi * 60) + sec - offset)
+            +. frac)
+          (zone z))
   with _ -> None
+
+(* Parse the protocol form (and tolerate missing or longer fractions) to seconds since the epoch.
+   Only the Z form: a reader that must refuse an offset relies on its None. *)
+let to_unix = parse ~zone:(function "Z" -> Some 0 | _ -> None)
+
+(* The instant a date time names, in the Z form or with a UTC offset (+hh:mm or -hh:mm), as
+   [to_unix] with offsets read too: for ordering times a member's node may have signed in either
+   form. DIG-673 *)
+let instant =
+  parse ~zone:(fun z ->
+      match z with
+      | "Z" -> Some 0
+      | _
+        when String.length z = 6 && (z.[0] = '+' || z.[0] = '-') && z.[3] = ':'
+        -> (
+          match
+            ( int_of_string_opt (String.sub z 1 2),
+              int_of_string_opt (String.sub z 4 2) )
+          with
+          | Some h, Some m
+            when h <= 23 && m <= 59
+                 && String.for_all
+                      (fun c -> c >= '0' && c <= '9')
+                      (String.sub z 1 2 ^ String.sub z 4 2) ->
+              let secs = (h * 3600) + (m * 60) in
+              Some (if z.[0] = '-' then -secs else secs)
+          | _ -> None)
+      | _ -> None)
 
 (* The days in month [m] of year [y], leap years by the Gregorian rule. *)
 let days_in_month y m =
