@@ -1073,30 +1073,57 @@ const namesUnder = (name: string, e: string): boolean => name === e || name.star
 
 /**
  * Whether a project's directory name is one the chosen folders read (DIG-512): the encoded path of a
- * chosen folder or of a path under one, decided from the name alone, so a project outside every
- * chosen folder is never opened. A folder beside a chosen one whose encoded path begins with the
- * chosen one's (~/code-review beside ~/code) keeps its own projects unless it is chosen too, as in
- * skipRoots. The node's reader has the same rule (node/web/sources.ml, session_filter).
+ * chosen folder or of a path under one that no existing folder outside it could also have, decided
+ * from the name and listings of the folders the chosen ones' paths pass through, so a project
+ * outside every chosen folder is never opened. The encoding cannot tell ~/code/review from
+ * ~/code-review, nor ~/work/code from ~/work-code, so each chosen folder has rivals (folderRivals),
+ * and a name under one of them is not read through that folder. It is still read through another
+ * chosen folder it is under unambiguously, so one folder's rival never vetoes another chosen folder
+ * (DIG-674). `keepsOut` names folders never listed (an unchosen protected one), each a rival as a
+ * whole. The node's reader has the same rule (node/web/sources.ml, session_filter).
  */
-export async function folderFilter(folders: string[], list: (dir: string) => Promise<string[]>): Promise<(name: string) => boolean> {
+export async function folderFilter(
+  folders: string[],
+  list: (dir: string) => Promise<string[]>,
+  keepsOut: (dir: string) => boolean = () => false,
+): Promise<(name: string) => boolean> {
   const roots = folders.map((f) => (f.length > 1 ? f.replace(/\/+$/, "") : f));
-  const encoded = roots.map(encodedPath);
-  const rivals: string[] = [];
-  for (const root of roots) {
-    const e = encodedPath(root);
-    const parent = dirname(root);
-    let siblings: string[] = [];
+  const filters = await Promise.all(roots.map(async (root) => ({ e: encodedPath(root), rivals: await folderRivals(root, list, keepsOut) })));
+  return (name) => filters.some(({ e, rivals }) => namesUnder(name, e) && !rivals.some((r) => namesUnder(name, r)));
+}
+
+/**
+ * The rivals of the chosen folder `root`: the encoded paths of existing folders outside it whose
+ * projects' names can fall under its encoded path `e`. Every folder the root's path passes through
+ * is listed. An entry beside that path whose encoded path is `e` or under it is a rival
+ * (/Users/m/work-code for /Users/m/work/code); one whose encoded path `e` extends (/Users/m/work for
+ * /Users/m/work-x/code) is searched the same way. A folder that cannot be listed, or that
+ * `keepsOut` names, is a rival as a whole: a filter that cannot tell must not read a name that may
+ * be outside the root.
+ */
+async function folderRivals(root: string, list: (dir: string) => Promise<string[]>, keepsOut: (dir: string) => boolean): Promise<string[]> {
+  const e = encodedPath(root);
+  const beside = async (dir: string, onPath: string | undefined): Promise<string[]> => {
+    let names: string[];
+    if (keepsOut(dir)) return [encodedPath(dir)];
     try {
-      siblings = await list(parent);
-    } catch {
-      // A parent that cannot be listed shows no look-alikes.
+      names = await list(dir);
+    } catch (err) {
+      return isAbsent(err) ? [] : [encodedPath(dir)];
     }
-    for (const n of siblings) {
-      const r = encodedPath(join(parent, n));
-      if (r !== e && namesUnder(r, e) && !encoded.includes(r)) rivals.push(r);
+    const out: string[] = [];
+    for (const n of names) {
+      const c = join(dir, n);
+      if (c === onPath) continue;
+      const r = encodedPath(c);
+      if (namesUnder(r, e)) out.push(r);
+      else if (namesUnder(e, r)) out.push(...(await beside(c, undefined)));
     }
-  }
-  return (name) => encoded.some((e) => namesUnder(name, e)) && !rivals.some((r) => namesUnder(name, r));
+    return out;
+  };
+  const rivals: string[] = [];
+  for (let child = root, dir = dirname(root); dir !== child; child = dir, dir = dirname(dir)) rivals.push(...(await beside(dir, child)));
+  return rivals;
 }
 
 /** The folders macOS keeps behind its privacy protection (node/web/sources.ml, protected_folders). */
@@ -1241,10 +1268,10 @@ async function sessionFilesAt(
   const maxListingMs = options.maxListingMs ?? MAX_LISTING_MS;
   const list = async (dir: string): Promise<string[]> => (await reading.folders.list(dir, Number.MAX_SAFE_INTEGER, maxListingMs)).names;
   const skipping = await skipRoots({ factoryRoots: options.factoryRoots ?? [], tempRoots, home, list });
-  const reads = options.folders === undefined ? (): boolean => true : await folderFilter(options.folders, list);
   // The chosen folders name paths under the root a project's name is decoded from, as the transcripts' cwds do.
   const chosen = options.folders?.map((f) => join(root, f));
   const keepsOut = chosen === undefined ? (): boolean => false : (p: string): boolean => outsideChosenProtected(p, home, chosen);
+  const reads = options.folders === undefined ? (): boolean => true : await folderFilter(options.folders, list, (d) => keepsOut(join(root, d)));
   // Each project's window is read first, and a project that is not the member's is skipped before
   // judging it or reading a transcript of it. The rest are judged newest first, so a budget that
   // runs out leaves the oldest unjudged.

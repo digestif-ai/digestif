@@ -597,6 +597,27 @@ test("a folder beside a chosen one whose encoded path begins with it keeps its o
   assert.equal(both(enc("code-review/x")), true, "a look-alike chosen too is read");
 });
 
+test("a look-alike above a chosen folder is a rival, and one folder's rival never vetoes another chosen folder (DIG-674)", async () => {
+  const parent = join(home, "rivals-deep");
+  for (const d of ["work/code", "work-code", "code/alpha", "code-review/client", "plain/x-y", "plain-x/y", "locked"]) mkdirSync(join(parent, d), { recursive: true });
+  const enc = (p: string): string => join(parent, p).replace(/[^a-zA-Z0-9]/g, "-");
+  const list = async (d: string): Promise<string[]> => (await import("node:fs/promises")).readdir(d);
+  const work = await folderFilter([join(parent, "work/code")], list);
+  assert.equal(work(enc("work/code")), false, "work-code encodes the same");
+  assert.equal(work(enc("work-code/app")), false, "a session in work-code is not read through work/code");
+  const plain = await folderFilter([join(parent, "plain-x/y")], list);
+  assert.equal(plain(enc("plain-x/y")), false, "plain/x-y encodes the same");
+  const clear = await folderFilter([join(parent, "code/alpha")], list);
+  assert.equal(clear(enc("code/alpha/sub")), true, "a chosen folder with no look-alike is read");
+  const nested = await folderFilter([join(parent, "code"), join(parent, "code-review/client")], list);
+  assert.equal(nested(enc("code-review/client")), true, "a chosen folder beneath code's rival is read");
+  assert.equal(nested(enc("code-review/client/app")), true);
+  assert.equal(nested(enc("code-review")), false, "the rival itself is not chosen");
+  assert.equal(nested(enc("code/alpha")), true);
+  const kept = await folderFilter([join(parent, "locked-x")], list, (d) => d === join(parent, "locked"));
+  assert.equal(kept(enc("locked-x")), false, "a folder that must not be listed may hold the name, so it is not read");
+});
+
 test("a project named exactly for a temp root is skipped without listing it (DIG-295)", async () => {
   const { root, projects, file, dir } = judged("named-root", "-private-tmp-claude-503");
   touch(join(root, "private", "tmp", "claude-503", "main.beancount"));

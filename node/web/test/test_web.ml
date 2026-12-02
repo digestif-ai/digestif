@@ -3807,6 +3807,41 @@ let session_folders_chosen () =
     (Sources.session_filter
        [ Filename.concat home "code"; Filename.concat home "code-review" ]
        (enc "code-review/x"));
+  (* DIG-674: a look-alike above a chosen folder (work-code beside work, for work/code) is a rival
+     too, and a rival of one chosen folder never vetoes another chosen folder beneath it. *)
+  List.iter
+    (fun d -> Fs.mkdir_p (Filename.concat home d))
+    [ "work/code"; "work-code"; "code-review/client"; "plain/x-y"; "plain-x/y" ];
+  let work = Sources.session_filter [ Filename.concat home "work/code" ] in
+  List.iter
+    (fun (name, want) -> Alcotest.(check bool) name want (work name))
+    [
+      (enc "work/code", false);
+      (enc "work-code", false);
+      (enc "work-code/app", false);
+      (enc "work/code-other", false);
+    ];
+  let plain = Sources.session_filter [ Filename.concat home "plain-x/y" ] in
+  Alcotest.(check bool)
+    "a path under a look-alike's prefix (plain/x-y for plain-x/y) is a rival"
+    false
+    (plain (enc "plain-x/y"));
+  let clear = Sources.session_filter [ Filename.concat home "code/alpha" ] in
+  Alcotest.(check bool)
+    "a chosen folder with no look-alike is read" true
+    (clear (enc "code/alpha/sub"));
+  let nested =
+    Sources.session_filter
+      [ Filename.concat home "code"; Filename.concat home "code-review/client" ]
+  in
+  List.iter
+    (fun (name, want) -> Alcotest.(check bool) name want (nested name))
+    [
+      (enc "code-review/client", true);
+      (enc "code-review/client/app", true);
+      (enc "code-review", false);
+      (enc "code/alpha", true);
+    ];
   let names =
     [
       enc "code/alpha";

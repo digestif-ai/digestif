@@ -641,12 +641,17 @@ let offered repos =
    machine under ~/.claude/projects, wherever it started, so what a member shares is the folders
    they chose, never what the operating system happens to let the node open. A project is read
    only when its directory's name is the encoded path of a chosen folder or of a path under one
-   (Folder_reader.encode_segment). The decision is made from the name alone, so a project outside
-   every chosen folder is never opened, never judged and never counted as skipped.
+   (Folder_reader.encode_segment), and no existing folder outside that chosen one could have that
+   name. The decision is made from the name and listings of the folders the chosen ones' encodings
+   pass through, so a project outside every chosen folder is never opened, never judged and never
+   counted as skipped.
 
-   The encoding cannot tell ~/code/review from ~/code-review, so a folder beside a chosen one whose
-   encoded path begins with the chosen one's (a rival) keeps its own projects unless it is chosen
-   too, as for the temp and factory roots (behaviors/src/sessions.ts, skipRoots). *)
+   The encoding cannot tell ~/code/review from ~/code-review, nor ~/work/code from ~/work-code, so
+   each chosen folder has rivals: the encoded paths of the existing folders outside it that a name
+   under it may also belong to ([folder_rivals]). A name under a chosen folder and one of that
+   folder's rivals is ambiguous and is not read through that folder. It is still read through
+   another chosen folder it is under unambiguously, so one folder's rival never vetoes another
+   chosen folder (behaviors/src/sessions.ts, folderFilter). *)
 let names_under name e =
   name = e
   || String.length name > String.length e
@@ -662,24 +667,6 @@ let entries dir =
 let strip_slash p =
   let n = String.length p in
   if n > 1 && p.[n - 1] = '/' then String.sub p 0 (n - 1) else p
-
-(* Whether a project directory's [name] is one the chosen [folders] (absolute or with ~) read. *)
-let session_filter folders =
-  let folders = List.map (fun f -> strip_slash (untilde f)) folders in
-  let encoded = List.map encode_segment folders in
-  let rivals =
-    List.concat_map
-      (fun f ->
-        let e = encode_segment f in
-        entries (Filename.dirname f)
-        |> List.map encode_segment
-        |> List.filter (fun r ->
-            r <> e && names_under r e && not (List.mem r encoded)))
-      folders
-  in
-  fun name ->
-    List.exists (names_under name) encoded
-    && not (List.exists (names_under name) rivals)
 
 (* The folders macOS keeps behind its privacy protection (Folder_access), and where a person's own
    files usually are: never proposed as a folder to read, though a member may choose one. *)
@@ -701,6 +688,60 @@ let outside_chosen_protected ?(home = home ()) ~folders p =
       under_any p [ d ]
       && not (List.exists (fun f -> under_any f [ d ]) folders))
     protected_folders
+
+(* The entries of [dir], [Some []] when it is not there or is no folder, and [None] when it is
+   there but cannot be listed or [keeps_out] says it must not be opened. *)
+let listing ~keeps_out dir =
+  if not (Sys.file_exists dir && Sys.is_directory dir) then Some []
+  else if keeps_out dir then None
+  else
+    match Sys.readdir dir with
+    | names -> Some (Array.to_list names |> List.map (Filename.concat dir))
+    | exception Sys_error _ -> None
+
+(* The rivals of the chosen folder [f]: the encoded paths of existing folders outside [f] whose
+   projects' names can fall under [f]'s encoded path [e]. Every folder [f]'s path passes through is
+   listed. An entry beside that path whose encoded path is [e] or under it is a rival
+   (/Users/m/work-code for /Users/m/work/code). An entry whose encoded path [e] extends
+   (/Users/m/work for /Users/m/work-x/code) is searched the same way, since a path under it can
+   encode under [e]. A folder that cannot be listed, or that [keeps_out] names, is a rival as a
+   whole: a filter that cannot tell must not read a name that may be outside [f]. *)
+let folder_rivals ~keeps_out f =
+  let e = encode_segment f in
+  let rec beside ~on_path dir =
+    match listing ~keeps_out dir with
+    | None -> [ encode_segment dir ]
+    | Some children ->
+        List.concat_map
+          (fun c ->
+            if Some c = on_path then []
+            else
+              let r = encode_segment c in
+              if names_under r e then [ r ]
+              else if names_under e r then beside ~on_path:None c
+              else [])
+          children
+  in
+  let rec ancestors p acc =
+    let d = Filename.dirname p in
+    if d = p then acc else ancestors d ((d, p) :: acc)
+  in
+  ancestors f []
+  |> List.concat_map (fun (dir, child) -> beside ~on_path:(Some child) dir)
+
+(* Whether a project directory's [name] is one the chosen [folders] (absolute or with ~) read. A
+   protected folder no chosen one is in is never listed to find rivals (outside_chosen_protected). *)
+let session_filter folders =
+  let folders = List.map (fun f -> strip_slash (untilde f)) folders in
+  let keeps_out d = outside_chosen_protected ~folders d in
+  let roots =
+    List.map (fun f -> (encode_segment f, folder_rivals ~keeps_out f)) folders
+  in
+  fun name ->
+    List.exists
+      (fun (e, rivals) ->
+        names_under name e && not (List.exists (names_under name) rivals))
+      roots
 
 (* The folders directly under the home directory that Claude Code sessions were started in, from
    the project directories' [names] and one listing of the home directory: each name is the
