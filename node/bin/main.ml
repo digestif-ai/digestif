@@ -3097,6 +3097,22 @@ let reload_service ~checked ~busy machine =
             (Time_fmt.now ()) e
     end
 
+(* What macOS holds about the service, read every pass into the health report (Service_health):
+   by the machine's own node on a Mac, the one whose health the supervisor reads, so a circle
+   folder's node does not read it again. It only reads. DIG-672 *)
+let service_reading machine =
+  if Keystore.is_macos () && Node.is_standard machine then begin
+    let started = Unix.gettimeofday () in
+    let r =
+      U.Service_health.read
+        ~release:(U.Version.to_string (U.Trust_root.version ()))
+        machine
+    in
+    U.Health.set_service machine (U.Service_health.to_json r);
+    Printf.printf "%s health: read the service in %.1fs\n%!" (Time_fmt.now ())
+      (Unix.gettimeofday () -. started)
+  end
+
 (* A 5-second sleep that took longer than this means the machine slept. *)
 let wake_threshold = 60.
 
@@ -3347,6 +3363,7 @@ let run =
                   (Digestif_web.Machine_scan.summary r)
             | None -> ());
             Digestif_web.Store.Problems.resolve bnode.log ~job:"pass" ();
+            service_reading machine;
             flush stdout
           in
           let pass () = guarded "pass" pass in
@@ -3803,6 +3820,21 @@ let adopt dir behaviors =
   | Ok _ -> ()
   | Error e -> Printf.eprintf "update state not recorded: %s\n" e);
   name
+
+let service_health =
+  cmd "health"
+    "Print what the node read of its macOS service on its last pass: the \
+     launcher, the program launchd runs, the launcher's cdhash, TCC requests \
+     and launchd's last exit reason, with the time it was read."
+    Term.(
+      const (fun dir ->
+          let d = service_dir dir in
+          match U.Health.service d with
+          | Some r -> print_endline (Yojson.Safe.pretty_to_string r)
+          | None ->
+              die "%s holds no reading of the service yet"
+                (U.Layout.health_path d))
+      $ data_dir)
 
 let service_print =
   cmd "print"
@@ -4636,7 +4668,7 @@ let main =
       supervise;
       Cmd.group
         (Cmd.info "service" ~doc:"The launchd or systemd service.")
-        [ service_print; service_install; service_uninstall ];
+        [ service_print; service_health; service_install; service_uninstall ];
       Cmd.group
         (Cmd.info "url-handler"
            ~doc:"The digestif:// link handler that opens digestif join.")

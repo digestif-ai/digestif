@@ -7715,6 +7715,257 @@ let test_launcher_written_by_good_only () =
   Unix.symlink "releases/0.2.44" (Layout.good_link dir);
   runs "once good moves to it" true (Layout.binary_in (Layout.current_link dir))
 
+(* The node's reading of its macOS service (Service_health), from a machine the test describes:
+   what launchctl, codesign and log answer. DIG-672 *)
+let service_machine ?(print = Ok "") ?(codesign = Ok "") ?(log = Ok "")
+    ?(clock = ref 1_800_000_000.) () : Service_health.ops =
+  let answer = function
+    | Ok out -> Ok { Proc.code = 0; stdout = out; stderr = "" }
+    | Error (`Exit (code, err)) -> Ok { Proc.code; stdout = ""; stderr = err }
+    | Error (`Missing e) -> Error e
+  in
+  {
+    run =
+      (fun argv ->
+        match argv.(0) with
+        | "/bin/launchctl" -> answer print
+        | "/usr/bin/codesign" -> (
+            (* codesign -d writes to stderr *)
+            match answer codesign with
+            | Ok r -> Ok { r with stdout = ""; stderr = r.stdout ^ r.stderr }
+            | e -> e)
+        | "/usr/bin/log" -> answer log
+        | p -> Error (p ^ ": not on this machine"));
+    exists = Sys.file_exists;
+    now = (fun () -> !clock);
+    uid = 501;
+  }
+
+let put_launcher dir =
+  Digestif_core.Fs.mkdir_p (Launcher.dir_in dir);
+  Out_channel.with_open_bin (Launcher.path dir) (fun oc ->
+      output_string oc "bytes");
+  Out_channel.with_open_bin (Launcher.source_path dir) (fun oc ->
+      output_string oc "digest\n")
+
+let launchctl_print ~program ~reason =
+  Printf.sprintf
+    "gui/501/com.digestif.node = {\n\
+     \tactive count = 1\n\
+     \tpath = /Users/m/Library/LaunchAgents/com.digestif.node.plist\n\
+     \tstate = running\n\n\
+     \tprogram = %s\n\
+     \targuments = {\n\
+     \t\t%s\n\
+     \t\t/x/good/bin/digestif\n\
+     \t\tsupervise\n\
+     \t}\n\n\
+     \tenvironment = {\n\
+     \t\tlast exit reason = NOT_THIS_ONE\n\
+     \t}\n\n\
+     \truns = 2\n\
+     \tpid = 821\n\
+     %s\tlast exit code = 0\n\
+     }\n"
+    program program
+    (match reason with
+    | Some r -> Printf.sprintf "\tlast exit reason = %s\n" r
+    | None -> "")
+
+let tcc_ndjson dir =
+  String.concat "\n"
+    [
+      Yojson.Safe.to_string
+        (`Assoc
+           [
+             ("timestamp", `String "2026-12-02 17:38:41.663123-0500");
+             ( "eventMessage",
+               `String
+                 (Printf.sprintf
+                    "AUTHREQ_ATTRIBUTION: msgID=266.1, \
+                     attribution={responsible={TCCDProcess: \
+                     identifier=digestif_launcher.exe, pid=821, auid=501, \
+                     euid=501, binary_path=%s}, accessing={TCCDProcess: \
+                     identifier=com.apple.git, pid=900, auid=501, euid=501, \
+                     binary_path=/usr/bin/git}, requesting={TCCDProcess: \
+                     identifier=com.apple.tccd, pid=174, auid=0, euid=0, \
+                     binary_path=/usr/libexec/tccd}, }, \
+                     service=kTCCServiceSystemPolicyDocumentsFolder"
+                    (Launcher.path dir)) );
+           ]);
+      Yojson.Safe.to_string
+        (`Assoc
+           [
+             ("timestamp", `String "2026-12-02 17:40:00.000000-0500");
+             ( "eventMessage",
+               `String
+                 "Request: { kTCCCodeIdentityIdentifier = \"digestif\"; \
+                  kTCCCodeIdentityPath = \"/x/releases/0.3.11/bin/digestif\"; \
+                  }" );
+           ]);
+      "not json";
+      Yojson.Safe.to_string
+        (`Assoc
+           [
+             ("timestamp", `String "2026-12-02 17:41:00.000000-0500");
+             ("eventMessage", `String "kTCCCodeIdentityIdentifier=com.x");
+           ]);
+    ]
+
+let member path json =
+  List.fold_left (fun j k -> Yojson.Safe.Util.member k j) json path
+
+let check_json what expected path json =
+  Alcotest.(check string)
+    what
+    (Yojson.Safe.to_string expected)
+    (Yojson.Safe.to_string (member path json))
+
+let test_service_health_reads_every_fact () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let ops =
+    service_machine
+      ~print:
+        (Ok
+           (launchctl_print ~program:(Launcher.path dir)
+              ~reason:(Some "OS_REASON_CODESIGNING")))
+      ~codesign:
+        (Ok
+           "Executable=/x/launcher/Digestif\n\
+            Identifier=digestif_launcher.exe\n\
+            CDHash=1d8efb2b9e7d0621f284ff012d194aa6760db1fc\n")
+      ~log:(Ok (tcc_ndjson dir))
+      ()
+  in
+  let r =
+    Service_health.to_json (Service_health.read ~ops ~release:"0.3.11" dir)
+  in
+  check_json "read at"
+    (`String (Time_fmt.of_unix 1_800_000_000.))
+    [ "read_at" ] r;
+  check_json "the launcher is present" (`Bool true) [ "launcher"; "present" ] r;
+  check_json "launchd runs the launcher" (`Bool true)
+    [ "program"; "is_launcher" ]
+    r;
+  check_json "the program, named"
+    (`String (Launcher.path dir))
+    [ "program"; "program" ] r;
+  check_json "the cdhash" (`String "1d8efb2b9e7d0621f284ff012d194aa6760db1fc")
+    [ "cdhash"; "cdhash" ] r;
+  check_json "no previous release yet" `Null
+    [ "cdhash"; "changed_since_previous_release" ]
+    r;
+  check_json "the top-level exit reason, not a nested one"
+    (`String "OS_REASON_CODESIGNING") [ "last_exit"; "reason" ] r;
+  check_json "a codesigning exit shows" (`Bool true)
+    [ "last_exit"; "codesigning" ]
+    r;
+  check_json "the exit code" (`String "0") [ "last_exit"; "code" ] r;
+  let requests = Yojson.Safe.Util.to_list (member [ "tcc"; "requests" ] r) in
+  Alcotest.(check int)
+    "every TCC request, the unreadable line left out" 3 (List.length requests);
+  let req i = List.nth requests i in
+  check_json "an attribution names the responsible code"
+    (`String (Launcher.path dir))
+    [ "path" ] (req 0);
+  check_json "and what accessed" (`String "/usr/bin/git") [ "accessing" ]
+    (req 0);
+  check_json "and the service"
+    (`String "kTCCServiceSystemPolicyDocumentsFolder") [ "service" ] (req 0);
+  check_json "a code identity names its path"
+    (`String "/x/releases/0.3.11/bin/digestif") [ "path" ] (req 1);
+  check_json "and its identifier" (`String "digestif") [ "identifier" ] (req 1);
+  check_json "a line with no path is kept as it is"
+    (`String "kTCCCodeIdentityIdentifier=com.x") [ "message" ] (req 2)
+
+let test_service_health_cdhash_across_releases () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let clock = ref 1_800_000_000. in
+  let read release cdhash =
+    clock := !clock +. 300.;
+    let ops =
+      service_machine ~clock
+        ~print:(Ok (launchctl_print ~program:(Launcher.path dir) ~reason:None))
+        ~codesign:(Ok ("CDHash=" ^ cdhash ^ "\n"))
+        ~log:(Ok "") ()
+    in
+    Service_health.to_json (Service_health.read ~ops ~release dir)
+  in
+  let changed = [ "cdhash"; "changed_since_previous_release" ] in
+  check_json "the first release" `Null changed (read "0.3.11" "aaa");
+  check_json "the same release again" `Null changed (read "0.3.11" "aaa");
+  let r = read "0.3.12" "aaa" in
+  check_json "an update that kept the bytes" (`Bool false) changed r;
+  check_json "names the release before" (`String "0.3.11")
+    [ "cdhash"; "previous_release"; "release" ]
+    r;
+  check_json "and no exit reason is none" `Null [ "last_exit"; "reason" ] r;
+  check_json "the TCC window starts where the last one ended"
+    (`String (Time_fmt.of_unix (1_800_000_000. +. 600.)))
+    [ "tcc"; "since" ] r;
+  check_json "a cdhash that changed under the same update" (`Bool true) changed
+    (read "0.3.12" "bbb");
+  check_json "the next update compares with the release before it" (`Bool false)
+    changed (read "0.3.13" "bbb")
+
+let test_service_health_says_what_it_could_not_read () =
+  let dir = temp_dir () in
+  let ops =
+    service_machine
+      ~print:(Error (`Exit (113, "Could not find service")))
+      ~codesign:(Error (`Missing "codesign: not found"))
+      ~log:(Error (`Missing "log: not found"))
+      ()
+  in
+  let r =
+    Service_health.to_json (Service_health.read ~ops ~release:"0.3.11" dir)
+  in
+  check_json "the launcher is missing, named"
+    (`List [ `String (Launcher.path dir); `String (Launcher.source_path dir) ])
+    [ "launcher"; "missing" ] r;
+  check_json "not present" (`Bool false) [ "launcher"; "present" ] r;
+  List.iter
+    (fun k -> check_json (k ^ " is not read") (`Bool false) [ k; "read" ] r)
+    [ "program"; "cdhash"; "tcc"; "last_exit" ];
+  check_json "launchctl's refusal, said"
+    (`String
+       (Printf.sprintf
+          "/bin/launchctl print gui/501/%s exited 113: Could not find service"
+          (Digestif_core.Service.label_of dir)))
+    [ "program"; "why" ] r;
+  check_json "the codesign reading is the launcher's absence"
+    (`String ("no launcher at " ^ Launcher.path dir))
+    [ "cdhash"; "why" ] r;
+  put_launcher dir;
+  let r =
+    Service_health.to_json (Service_health.read ~ops ~release:"0.3.11" dir)
+  in
+  check_json "a codesign that cannot run, said"
+    (`String
+       ("/usr/bin/codesign -dvvv " ^ Launcher.path dir
+      ^ " could not run: codesign: not found"))
+    [ "cdhash"; "why" ] r
+
+(* The pass puts its reading in health.json beside what the start wrote, which the supervisor
+   still reads. *)
+let test_health_carries_the_service_reading () =
+  let dir = temp_dir () in
+  Health.set_service dir (`Assoc [ ("x", `Int 1) ]);
+  Alcotest.(check bool)
+    "no report, nothing written" false
+    (Sys.file_exists (Layout.health_path dir));
+  Health.write dir { version = "0.3.11"; pid = 42; at = 1. };
+  Health.set_service dir (`Assoc [ ("x", `Int 1) ]);
+  Health.set_service dir (`Assoc [ ("x", `Int 2) ]);
+  Alcotest.(check bool)
+    "the supervisor still reads it" true
+    (Health.read dir = Some { version = "0.3.11"; pid = 42; at = 1. });
+  Alcotest.(check (option string))
+    "the last reading" (Some {|{"x":2}|})
+    (Option.map Yojson.Safe.to_string (Health.service dir))
+
 (* The launcher a macOS node binary embeds is the one ../../launcher builds, and it holds a source
    digest whatever the system. *)
 let test_launcher_embeds_its_build () =
@@ -7885,6 +8136,14 @@ let () =
           t "only the good release writes the launcher"
             test_launcher_written_by_good_only;
           t "the launcher embedded is its build" test_launcher_embeds_its_build;
+          t "the service health reads every fact"
+            test_service_health_reads_every_fact;
+          t "the service health compares the cdhash across releases"
+            test_service_health_cdhash_across_releases;
+          t "the service health says what it could not read"
+            test_service_health_says_what_it_could_not_read;
+          t "health.json carries the service reading"
+            test_health_carries_the_service_reading;
           t "the launcher exits with its child"
             test_launcher_exits_with_its_child;
           t "the launcher forwards SIGTERM" test_launcher_forwards_sigterm;

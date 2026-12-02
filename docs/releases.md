@@ -471,7 +471,8 @@ To switch, the pass records a trial in `update-trial.json` (the new release, and
 names to move back to), points `current` at the new release, and exits. The supervisor starts the
 new release and watches it:
 
-- `digestif run` writes `health.json` (its version and pid) once it has started: its store open and
+- `digestif run` writes `health.json` (its version and pid; on a Mac, each pass adds its reading of
+  the service, The launcher) once it has started: its store open and
   initialized and its web UI serving, before its first pass, whose length grows with the node's
   history and says nothing about whether the release runs. The new release is then kept: `good` moves to it,
   `installed` in `update.json` is saved, and the digest says "Updated Digestif to <version>."
@@ -544,6 +545,27 @@ running as it is: a plist that does not parse or a bootout launchd refuses is ne
 bootstrap, and only a bootstrap that keeps failing after the bootout leaves the job unloaded until
 the next login. A launcher that cannot be written leaves the job starting the supervisor directly. Linux has no such decision and runs the
 supervisor directly. DIG-492
+
+Whether a decision is keyed to the launcher is read by the node itself. On a Mac the machine's own
+node reads its service on every pass and puts the reading in `health.json` under `service`, with
+the time it was read (`node/update/lib/service_health.ml`); `digestif service health` prints it:
+
+- `launcher`: whether `launcher/` holds `Digestif` and `Digestif.source`, naming any that is missing;
+- `program`: the program `launchctl print gui/<uid>/com.digestif.node` names, and whether it is
+  `launcher/Digestif`;
+- `cdhash`: the launcher's cdhash (`codesign -dvvv`), the one read while the previous release ran,
+  and whether it changed;
+- `tcc`: the TCC log's requests since the last reading (`log show`, subsystem `com.apple.TCC`, the
+  lines naming `kTCCCodeIdentityIdentifier` and the `AUTHREQ_ATTRIBUTION` lines), each with the
+  code identity's path it named, at most fifty and the rest counted;
+- `last_exit`: launchd's last exit reason and code for the job, and whether the reason is
+  `OS_REASON_CODESIGNING`.
+
+A reading the node cannot take (a command missing, refused or past its two minutes, a job launchd
+does not hold) is `"read": false` with why, never a missing value. Every command only reads:
+nothing writes to launchd, TCC or the launcher. The previous release's cdhash and the end of the
+last TCC window are kept in `health-service.json`, which a trial does not clear. A pass after the
+first spends about two seconds on it. DIG-672
 
 ## Cutting a release
 

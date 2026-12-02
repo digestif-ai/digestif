@@ -38,3 +38,29 @@ let read dir =
           | _ -> None))
 
 let clear dir = try Sys.remove (Layout.health_path dir) with Sys_error _ -> ()
+
+(* Put the node's reading of its macOS service (Service_health) in the report, beside what the
+   start wrote, every pass. A report a trial cleared is left cleared: only a start writes one.
+   DIG-672 *)
+let set_service dir (reading : Yojson.Safe.t) =
+  match State.read_file (Layout.health_path dir) with
+  | exception Sys_error _ -> ()
+  | bytes -> (
+      match Yojson.Safe.from_string bytes with
+      | `Assoc fields ->
+          Fs.write_atomic (Layout.health_path dir)
+            (Yojson.Safe.pretty_to_string
+               (`Assoc
+                  (List.filter (fun (k, _) -> k <> "service") fields
+                  @ [ ("service", reading) ]))
+            ^ "\n")
+      | _ | (exception Yojson.Json_error _) -> ())
+
+(* The reading the last pass put in the report, if any. *)
+let service dir =
+  match State.read_file (Layout.health_path dir) with
+  | exception Sys_error _ -> None
+  | bytes -> (
+      match Yojson.Safe.from_string bytes with
+      | `Assoc fields -> List.assoc_opt "service" fields
+      | _ | (exception Yojson.Json_error _) -> None)
