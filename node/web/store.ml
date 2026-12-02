@@ -2959,7 +2959,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         | _ -> ());
       Log.set_config log k_items_z "1");
     (* DIG-219: an item's place in the Inbox, Draft and New first ([rank_sql]), stored beside the
-       columns it reads, so a page walks ui_items_inbox in its order and stops at its limit rather
+       columns it reads, so a page walks ui_items_inbox_key (DIG-679) in its order and stops at its limit rather
        than ranking and sorting every row; the index leaves out the rows this node cannot read.
        table_xinfo, since table_info does not list a generated column. *)
     if
@@ -2972,10 +2972,6 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         ("ALTER TABLE ui_items ADD COLUMN inbox_rank INTEGER GENERATED ALWAYS \
           AS (" ^ rank_sql ^ ") VIRTUAL")
         [];
-    Log.exec log
-      "CREATE INDEX IF NOT EXISTS ui_items_inbox ON ui_items (inbox_rank, \
-       created_at DESC, id DESC) WHERE kind IS NOT NULL"
-      [];
     (* DIG-673: [created_key], the order of the questions list (questions_sql), and the index it
        walks. *)
     if
@@ -2994,6 +2990,14 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       "CREATE INDEX IF NOT EXISTS ui_items_questions ON ui_items (created_key, \
        id) WHERE kind = 'question'"
       [];
+    (* DIG-679: the Inbox page's order, rank then the instant ([created_key]) newest first, under
+       its own name: CREATE INDEX IF NOT EXISTS keeps an index of an older shape under the old
+       name, which the page no longer walks and is dropped. *)
+    Log.exec log
+      "CREATE INDEX IF NOT EXISTS ui_items_inbox_key ON ui_items (inbox_rank, \
+       created_key DESC, id DESC) WHERE kind IS NOT NULL"
+      [];
+    Log.exec log "DROP INDEX IF EXISTS ui_items_inbox" [];
     (* DIG-554: the follow-ups still to decide, found without a scan. After add_columns, which an
        older store needs before the column exists. *)
     Log.exec log
@@ -3805,7 +3809,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       ^ qs subjects ^ "))",
       List.map Log.s kinds @ List.map Log.s subjects )
 
-  (* One page of the Inbox: Draft and New first, then the newest, in any of [status], of [kind],
+  (* One page of the Inbox: Draft and New first, then the newest by instant ([created_key], DIG-679),
+     never by the signed text, in any of [status], of [kind],
      named by [kinds] and [subjects] (named_condition), in any of [state] and written in any of
      [voices] when they are given, starting after the item [after] when it is given. An item with
      no voice reads as the agent's, as [Item.voice_of] reads one (DIG-128). [inbox] names the member whose Inbox it is,
@@ -3869,8 +3874,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
             (fun id ->
               ( "EXISTS (SELECT 1 FROM ui_items c WHERE c.id = ? AND c.kind IS \
                  NOT NULL AND (r.rank > c.inbox_rank OR (r.rank = c.inbox_rank \
-                 AND (r.created_at < c.created_at OR (r.created_at = \
-                 c.created_at AND r.id < c.id)))))",
+                 AND (r.created_key < c.created_key OR (r.created_key = \
+                 c.created_key AND r.id < c.id)))))",
                 [ Log.s id ] ))
             after;
         ]
@@ -3882,7 +3887,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     in
     Log.rows log
       (shown ^ "SELECT " ^ columns ^ ", status FROM r" ^ where
-     ^ " ORDER BY rank, created_at DESC, id DESC LIMIT ?")
+     ^ " ORDER BY rank, created_key DESC, id DESC LIMIT ?")
       ((Sqlite3.Data.FLOAT now :: List.concat_map snd conditions)
       @ [ Log.i limit ])
     |> List.filter_map row_of

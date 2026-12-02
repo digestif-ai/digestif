@@ -18922,6 +18922,45 @@ let questions_order_by_instant () =
     "the page after it holds the older" [ "I whole" ]
     (List.map (s "title") (list r))
 
+(* DIG-679: the Inbox is newest first by instant, not by the signed text: 12:00:00.5Z is half a
+   second after 12:00:00Z though the text sorts it before, so a page of one holds the newer and the
+   page after it the older. *)
+let inbox_order_by_instant () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  let second = String.sub (hours_ago 6.) 0 19 in
+  ignore (peer_item n pia ~created_at:(second ^ "Z") (question "I whole"));
+  ignore (peer_item n pia ~created_at:(second ^ ".5Z") (question "I half"));
+  let ours l =
+    List.filter
+      (fun t -> t = "I whole" || t = "I half")
+      (List.map (s "title") l)
+  in
+  Alcotest.(check (list string))
+    "the later instant first" [ "I half"; "I whole" ]
+    (ours (list (snd (call "items?limit=200"))));
+  (* Every page of one, each after the last: the two are adjacent, so a page boundary falls
+     between them. *)
+  let rec walk acc cursor guard =
+    if guard = 0 then List.rev acc
+    else
+      let path =
+        match cursor with
+        | None -> "items?limit=1"
+        | Some id -> "items?limit=1&cursor=" ^ enc id
+      in
+      let st, r = call path in
+      Alcotest.(check int) path 200 st;
+      match list r with
+      | [] -> List.rev acc
+      | item :: _ -> walk (item :: acc) (Some (s "id" item)) (guard - 1)
+  in
+  Alcotest.(check (list string))
+    "pages of one hold the newer first" [ "I half"; "I whole" ]
+    (ours (walk [] None 200))
+
 let questions_paging () =
   let n = demo () in
   let c = session n in
@@ -19480,6 +19519,8 @@ let () =
             questions_summary_newest_offset;
           Alcotest.test_case "questions order by instant" `Quick
             questions_order_by_instant;
+          Alcotest.test_case "inbox order by instant" `Quick
+            inbox_order_by_instant;
           Alcotest.test_case "questions has no side effects" `Quick
             questions_has_no_side_effects;
           Alcotest.test_case "questions reach property" `Quick
