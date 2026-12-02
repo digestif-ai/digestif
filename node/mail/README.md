@@ -5,12 +5,12 @@ The digest, Answer links, Mailer routes, The phone).
 
 | Module | What it does |
 |---|---|
-| `Seal` | The sealing construction: AES-256-GCM content, each recipient's key wrapped under HKDF-SHA256 of an X25519 exchange or an X-Wing encapsulation (`Digestif_core.Xwing`), by its key type; `seal_published` seals to each recipient by the key it publishes, its X-Wing key once it publishes one |
+| `Seal` | The sealing construction: AES-256-GCM content, each recipient's key wrapped under HKDF-SHA256 of an X25519 exchange or an X-Wing encapsulation (`Digestif_core.Xwing`), by its key type; `seal_published` seals a new body to X-Wing keys alone, and a reader still opens a body sealed under the X25519 alg |
 | `Ask` | The node's own choices and the pick that answers one |
 | `Link` | Pre-signs one decision per option with the chainless mail key and seals it under a link secret |
 | `Digest` | Writes the digest and the `POST /v0/mail` request; `render` is the mailing relay's half |
 | `Device` | Device bodies for a mail key and a phone key |
-| `Phone` | Pairing codes (`p2`, with the phone's X-Wing key, and `p1`) and the enrollment that hands a phone the member's encryption key, and its hybrid key to a `p2` phone |
+| `Phone` | Pairing codes (`p2`, with the phone's X-Wing key; a `p1` code is refused) and the enrollment, sealed to the phone's X-Wing key, that hands a phone the member's encryption and hybrid keys |
 
 `webcrypto/mail.mjs` is the same constructions in WebCrypto alone, with no dependency, for the
 mailing relay's Worker (opening digests, mail requests and answer links, checking a decision before

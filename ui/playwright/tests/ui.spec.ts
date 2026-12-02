@@ -283,8 +283,8 @@ test.describe('after first run', () => {
   });
 
   test('a phone is paired from Settings in three steps', async ({ page }) => {
-    const keys = Buffer.alloc(64, 9);
-    const code = 'p1.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
+    const keys = Buffer.alloc(64 + 1216, 9);
+    const code = 'p2.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
     await page.goto('/settings');
     await expect(page.getByTestId('settings-phones')).toContainText('None');
     await page.getByTestId('settings-phones').getByRole('link', { name: 'Change' }).click();

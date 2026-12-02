@@ -603,7 +603,7 @@ let digest_end_to_end () =
     (ok
        (Node.write c.host.node ~kind:"decision"
           (Ask.pick_body
-             ~keys:[ Seal.published ~x25519:enc.public () ]
+             ~keys:[ ok (Seal.published_of_key enc) ]
              ~item:ask_hash ~option:"no")));
   let _, p = run c c.host in
   (match p.settled with
@@ -1066,13 +1066,13 @@ let lapse () =
   let w = Option.get (ok p.digest) in
   let ask_hash = List.hd w.asks in
   (* An answer from another identity is not the member's. *)
-  let host_key = (ok (Node.encryption_key c.host.node)).public in
+  let host_key =
+    ok (Seal.published_of_key (ok (Node.encryption_key c.host.node)))
+  in
   ignore
     (ok
        (Node.write c.roman.node ~kind:"decision"
-          (Ask.pick_body
-             ~keys:[ Seal.published ~x25519:host_key () ]
-             ~item:ask_hash ~option:"yes")));
+          (Ask.pick_body ~keys:[ host_key ] ~item:ask_hash ~option:"yes")));
   ignore (ok (Sync.sync ~transport:c.net c.roman.node));
   let _, p = run c c.host in
   Alcotest.(check int) "open until it lapses" 0 (List.length p.settled);
@@ -1334,7 +1334,6 @@ let phone_pairing () =
   let code =
     Phone.pairing_code ~xwing:phone_xwing.hybrid_public ~ed25519:phone.pub
       ~x25519:(Mail_crypto.X25519.public phone_x_priv)
-      ()
   in
   (match Phones.add c.host.node ~phrase:c.roman.phrase ~code with
   | Error (Phones.Recovery_phrase _) -> ()

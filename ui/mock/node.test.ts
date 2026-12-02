@@ -158,12 +158,17 @@ describe('mock node', () => {
 
   it('pairs a phone from a well-formed code and refuses a mistyped one', () => {
     const node = new MockNode();
-    const keys = Buffer.alloc(64, 7);
-    const code = 'p1.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
+    const keys = Buffer.alloc(64 + 1216, 7);
+    const code = 'p2.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
+    const old = Buffer.alloc(64, 7);
+    const p1 = 'p1.' + old.toString('base64url') + '.' + createHash('sha256').update(old).digest().subarray(0, 3).toString('base64url');
     const phrase = Array.from({ length: 24 }, () => 'abandon').join(' ');
     const bad = node.handle('POST', '/api/v0/phones', { pairing_code: code.slice(0, -1) + 'A', recovery_phrase: phrase });
     expect(bad.status).toBe(422);
     expect((bad.body as NodeError[])[0]?.field).toBe('pairing_code');
+    const older = node.handle('POST', '/api/v0/phones', { pairing_code: p1, recovery_phrase: phrase });
+    expect(older.status).toBe(422);
+    expect((older.body as NodeError[])[0]?.message).toMatch(/older phone app/);
     const out = node.handle('POST', '/api/v0/phones', { pairing_code: code, recovery_phrase: phrase });
     expect(out.status).toBe(201);
     const device = out.body as Device;

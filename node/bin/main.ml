@@ -2003,7 +2003,7 @@ let phone_add =
     Arg.(
       required
       & pos 0 (some string) None
-      & info [] ~docv:"CODE" ~doc:"The pairing code the phone shows (p1....).")
+      & info [] ~docv:"CODE" ~doc:"The pairing code the phone shows (p2....).")
   in
   cmd "add"
     "Pair a phone: admit the key its pairing code carries, signed by the \
@@ -4681,6 +4681,49 @@ let conformance_sync =
           Node.close n)
       $ home $ seed_file $ relays $ root $ encryption_file $ hybrid_file)
 
+(* The conformance suite's seal adapter (conformance/README.md, The node adapter contract): the JSON
+   plaintext in one file sealed to the recipients another lists, each as a card or a relay message
+   names it, the way every writer seals a new body (Seal.seal_published), printed as the sealed
+   value. A recipient that publishes no hybrid key is refused, naming it, and nothing is printed. *)
+let conformance_seal =
+  let file name =
+    Arg.(required & opt (some string) None & info [ name ] ~docv:"FILE")
+  in
+  cmd "seal"
+    "Seal a JSON plaintext to the recipients a file lists as cards name them, \
+     as a new body is sealed, and print the sealed value."
+    Term.(
+      const (fun plaintext_file recipients_file ->
+          let read f =
+            try Yojson.Safe.from_file f
+            with Yojson.Json_error e | Sys_error e -> die "%s: %s" f e
+          in
+          let recipient = function
+            | `Assoc kvs as r -> (
+                let hybrid =
+                  match List.assoc_opt "hybrid_key" kvs with
+                  | Some (`String k) -> Some k
+                  | _ -> None
+                in
+                match Digestif_mail.Seal.published hybrid with
+                | Some p -> p
+                | None ->
+                    die "a recipient publishes no hybrid key: %s"
+                      (Yojson.Safe.to_string r))
+            | j ->
+                die "a recipient is not an object: %s" (Yojson.Safe.to_string j)
+          in
+          let recipients =
+            match read recipients_file with
+            | `List l -> List.map recipient l
+            | _ -> die "%s is not a list" recipients_file
+          in
+          print_endline
+            (Yojson.Safe.to_string
+               (Digestif_mail.Seal.seal_published ~recipients
+                  (read plaintext_file))))
+      $ file "plaintext-file" $ file "recipients-file")
+
 let main =
   Cmd.group
     (Cmd.info "digestif"
@@ -4781,7 +4824,7 @@ let main =
         [ url_print; url_install; url_uninstall ];
       Cmd.group
         (Cmd.info "conformance" ~doc:"Adapters the conformance suite drives.")
-        [ conformance_sync ];
+        [ conformance_sync; conformance_seal ];
     ]
 
 let () = exit (Cmd.eval main)

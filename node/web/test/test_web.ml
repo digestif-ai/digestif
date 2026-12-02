@@ -5,8 +5,27 @@ open Digestif_web
 
 let ok = function Ok v -> v | Error e -> Alcotest.fail e
 
-(* Raw X25519 keys as recipients that publish no hybrid key (Seal.seal_published). *)
-let pubs = List.map (fun x25519 -> Digestif_mail.Seal.published ~x25519 ())
+(* The X-Wing key each holder in these tests publishes beside its X25519 key: a peer's card names
+   it, and this node's own is the one it derived from the phrase. A writer seals a new body to the
+   X-Wing key alone (Seal.seal_published), so a fixture names its recipients by their X25519 keys
+   and is sealed to the X-Wing keys they publish. *)
+let hybrids : (string, string) Hashtbl.t = Hashtbl.create 16
+
+let register (k : Crypto.encryption_key) =
+  Option.iter
+    (fun (h : Crypto.hybrid_key) ->
+      Hashtbl.replace hybrids k.public h.hybrid_public)
+    k.hybrid;
+  k
+
+(* This node's encryption key, its hybrid key registered. *)
+let enc_of n = register (Result.get_ok (Node.encryption_key n))
+
+let pubs =
+  List.map (fun x25519 ->
+      match Hashtbl.find_opt hybrids x25519 with
+      | Some h -> { Digestif_mail.Seal.xwing_public = h }
+      | None -> Alcotest.fail "a recipient with no hybrid key registered")
 
 let contains hay needle =
   let n = String.length needle and h = String.length hay in
@@ -827,7 +846,9 @@ let phones () =
       ~x25519:
         (Digestif_mail.Mail_crypto.X25519.public
            (Digestif_mail.Mail_crypto.X25519.generate ()))
-      ()
+      ~xwing:
+        (Result.get_ok (Crypto.hybrid_key_of_secret (Crypto.random 32)))
+          .hybrid_public
   in
   let form code phrase =
     `Assoc
@@ -1547,7 +1568,7 @@ let paused_ask () =
         "by the device key"
         (Keys.public (ok (Node.device_key n)))
         r.signed.envelope.author;
-      let enc_key = ok (Node.encryption_key n) in
+      let enc_key = enc_of n in
       Alcotest.(check (pair string string))
         "on the ask, Unpause" (hash, "unpause")
         (ok
@@ -9039,7 +9060,14 @@ let join_peer n name =
     {
       p_identity = Crypto.generate_signing_key ();
       p_device = Crypto.generate_signing_key ();
-      p_enc = Result.get_ok (Crypto.encryption_key_of_secret (Crypto.random 32));
+      p_enc =
+        register
+          (Result.get_ok
+             (Crypto.encryption_key_of_secret
+                ~hybrid:
+                  (Result.get_ok
+                     (Crypto.hybrid_key_of_secret (Crypto.random 32)))
+                (Crypto.random 32)));
       p_seq = 1;
       p_prev = None;
     }
@@ -9055,6 +9083,7 @@ let join_peer n name =
     (peer_write n p ~created_at:(hours_ago 0.9) "card"
        (Bodies.make_card ~name ~agent_name:"Pax"
           ~encryption_key:(Keys.encryption_public p.p_enc)
+          ?hybrid_key:(Keys.hybrid_public p.p_enc)
           ()));
   p
 
@@ -10357,7 +10386,7 @@ let inbox_no_reply_to_self () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   let notice title = { (question title) with kind = "notice" } in
@@ -10472,7 +10501,7 @@ let inbox_closed_question_takes_no_answer () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   let yes_no ?deadline title =
@@ -11027,7 +11056,7 @@ let received_credit_names_the_message_author () =
   let pia = join_peer n "Pia Gale" in
   let rory = join_peer n "Rory Vale" in
   let held = peer_item n pia (question "A note") in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let credit ?adopted ~about title =
     let item : Item.t =
       {
@@ -11267,7 +11296,7 @@ let ideas_list_leaves_out () =
   Alcotest.(check (list string))
     "none of them is a row" before (ideas_titles call "");
   (* A note Pia sent to the member and Quinn, adopted by Quinn: a row for those who may read it. *)
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let shared =
     peer_item n pia
       ~to_:(`Members ([ me; id quinn ], [ raw_key my_key; quinn.p_enc.public ]))
@@ -11321,7 +11350,7 @@ let idea_scene role =
   let me = Option.get (Log.get_config n.log Node.k_identity) in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let own item =
     fst
       (ok
@@ -11502,7 +11531,7 @@ let idea_detail_404s () =
     (get hidden = unknown);
   (* A note this node holds, sent to the member and Quinn: Rory is not among its readers, so the
      source is found and the guard on its readers is what refuses him. *)
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let shared =
     peer_item n pia
       ~to_:(`Members ([ me; id quinn ], [ raw_key my_key; quinn.p_enc.public ]))
@@ -11884,7 +11913,7 @@ let inbox_follow_up_before_its_admission () =
   ignore
     (peer_write n quinn2 "decision"
        (Item.pick_body ~item:h
-          ~keys:(pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
+          ~keys:(pubs [ (enc_of n).public; pia.p_enc.public ])
           ~option:"yes"));
   ignore (call "items");
   Alcotest.(check (list (option bool)))
@@ -11908,9 +11937,7 @@ let item_and_approval_before_their_admission () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
-  let my_raw =
-    raw_key (Keys.encryption_public (Result.get_ok (Node.encryption_key n)))
-  in
+  let my_raw = raw_key (Keys.encryption_public (enc_of n)) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   let approval who =
@@ -12113,9 +12140,7 @@ let inbox_follow_up_rule_version_recomputes () =
   let pick o =
     ignore
       (peer_write n quinn "decision"
-         (Item.pick_body ~item:h
-            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
-            ~option:o))
+         (Item.pick_body ~item:h ~keys:(pubs [ (enc_of n).public ]) ~option:o))
   in
   pick "a";
   pick "zzz";
@@ -12205,7 +12230,7 @@ let inbox_follow_up_decided_again () =
   ignore
     (peer_write n lee2 "decision"
        (Item.pick_body ~item:choice
-          ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
+          ~keys:(pubs [ (enc_of n).public ])
           ~option:"yes"));
   answer lee2 asked;
   ignore
@@ -13192,9 +13217,7 @@ let follow_up_agreement () =
     }
   in
   let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
-  let my_key =
-    raw_key (Keys.encryption_public (Result.get_ok (Node.encryption_key n)))
-  in
+  let my_key = raw_key (Keys.encryption_public (enc_of n)) in
   (* [own]: this node's mail key, which the fold has not admitted, so is_reader reads it by
      Node.own_keys. *)
   let mail = Result.get_ok (Node.mail_key n) in
@@ -13329,8 +13352,7 @@ let follow_up_agreement () =
       else
         ( "decision",
           Item.pick_body ~item
-            ~keys:
-              (pubs [ (ok (Node.encryption_key n)).public; pia.p_enc.public ])
+            ~keys:(pubs [ (enc_of n).public; pia.p_enc.public ])
             ~option:f.option )
     in
     let wanted = tie_wanted cs i f in
@@ -13719,7 +13741,7 @@ let inbox_late_answer_is_not_new_activity () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
   let item id = snd (call ("items/" ^ id)) in
@@ -13958,67 +13980,44 @@ let inbox_reply_about () =
   Alcotest.(check int) "sent without" 201 st;
   Alcotest.(check bool) "about nothing" true (member "about" d = `Null)
 
-(* DIG-616: a named item is sealed to each reader by the keys their newest card names. Pia's card
-   names her X25519 key alone, as a node on the last release writes it: the item keeps the X25519 alg
-   and she opens it with that key alone. Once her card names a hybrid key, and this node holds one,
-   the item is sealed under the hybrid alg end to end. *)
+(* DIG-617: a named item is sealed to each reader by the X-Wing key their newest card names, under
+   the hybrid alg end to end. A reader whose newest card names no hybrid key (a node on a release
+   before it) is refused by name rather than sealed to by X25519, and so is an item to more readers
+   than a body fits. *)
 let inbox_seals_per_card () =
   let n = demo () in
   let c = session n in
   let call = call n c in
-  let enc_key = ok (Node.encryption_key n) in
+  let enc_key = enc_of n in
   Alcotest.(check bool)
     "this node holds a hybrid key" true (enc_key.hybrid <> None);
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
-  let send title =
-    let st, d =
-      call ~meth:"POST"
-        ~body:
-          (`Assoc
-             [
-               ("kind", `String "notice");
-               ("circle", `Bool false);
-               ("members", `List [ `String pia_id ]);
-               ("title", `String title);
-               ("detail", `String "Thanks.");
-               ("send", `Bool true);
-             ])
-        "items"
-    in
-    Alcotest.(check int) ("sent " ^ title) 201 st;
+  let post ids title =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("kind", `String "notice");
+             ("circle", `Bool false);
+             ("members", `List (List.map (fun i -> `String i) ids));
+             ("title", `String title);
+             ("detail", `String "Thanks.");
+             ("send", `Bool true);
+           ])
+      "items"
+  in
+  let both =
+    let st, d = post [ pia_id ] "To a new reader" in
+    Alcotest.(check int) "sent" 201 st;
     member "sealed" (body_of n (s "hash" d))
   in
-  let alg sealed = s "alg" sealed in
-  let old = send "To an old reader" in
-  Alcotest.(check string)
-    "an old reader keeps x25519" Digestif_mail.Seal.alg (alg old);
-  Alcotest.(check bool)
-    "she opens it with her X25519 key alone" true
-    (Result.is_ok (Digestif_mail.Seal.open_ ~priv:pia.p_enc.secret old));
-  Alcotest.(check bool)
-    "this node opens it by its hybrid entry" true
-    (Result.is_ok
-       (Digestif_mail.Seal.open_with (Digestif_mail.Seal.opener_of enc_key) old));
-  let hybrid = ok (Crypto.hybrid_key_of_secret (Crypto.random 32)) in
-  let pia_enc = { pia.p_enc with hybrid = Some hybrid } in
-  ignore
-    (peer_write n pia "card"
-       (Bodies.make_card ~name:"Pia Gale" ~agent_name:"Pax"
-          ~encryption_key:(Keys.encryption_public pia_enc)
-          ?hybrid_key:(Keys.hybrid_public pia_enc)
-          ()));
-  (* This node's own card names its hybrid key once the pass writes it again (Hybrid_card). *)
-  Alcotest.(check bool)
-    "the pass writes this node's card with its hybrid key" true
-    (ok (Hybrid_card.publish n) <> None);
-  let both = send "To a new reader" in
-  Alcotest.(check string) "both hybrid" Digestif_mail.Seal.hybrid_alg (alg both);
+  Alcotest.(check string) "hybrid" Digestif_mail.Seal.hybrid_alg (s "alg" both);
   Alcotest.(check bool)
     "she opens it with her hybrid key" true
     (Result.is_ok
        (Digestif_mail.Seal.open_with
-          (Digestif_mail.Seal.opener_of pia_enc)
+          (Digestif_mail.Seal.opener_of pia.p_enc)
           both));
   Alcotest.(check bool)
     "and not with her X25519 key alone" true
@@ -14028,7 +14027,60 @@ let inbox_seals_per_card () =
     (Result.is_ok
        (Digestif_mail.Seal.open_with
           (Digestif_mail.Seal.opener_of enc_key)
-          both))
+          both));
+  (* Her newest card names her X25519 key alone, as a node on an older release writes it. *)
+  ignore
+    (peer_write n pia "card"
+       (Bodies.make_card ~name:"Pia Gale" ~agent_name:"Pax"
+          ~encryption_key:(Keys.encryption_public pia.p_enc)
+          ()));
+  let st, e = post [ pia_id ] "To an old reader" in
+  Alcotest.(check int) "refused" 422 st;
+  let first = match list e with e :: _ -> e | [] -> `Null in
+  Alcotest.(check string) "no hybrid key" "no_hybrid_key" (s "code" first);
+  Alcotest.(check bool)
+    "names her" true
+    (contains (s "message" first) "Pia Gale");
+  Alcotest.(check int)
+    "nothing sealed to her X25519 key" 0
+    (List.length
+       (List.filter
+          (fun (r : Log.row) ->
+            match Option.bind r.signed.body (Content.get "sealed") with
+            | Some sealed -> s "alg" sealed = Digestif_mail.Seal.alg
+            | None -> false)
+          (Log.of_kind n.log "item")));
+  (* Her card names her hybrid key again; this member's own newest card names none: the refusal
+     says how to take it from the phrase. *)
+  ignore
+    (peer_write n pia "card"
+       (Bodies.make_card ~name:"Pia Gale" ~agent_name:"Pax"
+          ~encryption_key:(Keys.encryption_public pia.p_enc)
+          ?hybrid_key:(Keys.hybrid_public pia.p_enc)
+          ()));
+  ignore
+    (ok
+       (Node.write n ~kind:"card"
+          (Bodies.make_card ~name:"Ada Park" ~agent_name:"Hermes"
+             ~encryption_key:(Keys.encryption_public enc_key)
+             ())));
+  let st, e = post [ pia_id ] "From an old card" in
+  Alcotest.(check int) "refused for the member's own card" 422 st;
+  Alcotest.(check bool)
+    "says how to take the hybrid key" true
+    (contains
+       (s "message" (match list e with e :: _ -> e | [] -> `Null))
+       "digestif hybrid-key");
+  (* More readers than a body fits. *)
+  let crowd =
+    List.init Digestif_mail.Seal.max_recipients (fun i ->
+        Keys.public (join_peer n (Printf.sprintf "Guest %d" i)).p_identity)
+  in
+  let st, e = post crowd "To a crowd" in
+  Alcotest.(check int) "a crowd is refused" 422 st;
+  Alcotest.(check string)
+    "too many readers" "too_many_readers"
+    (s "code" (match list e with e :: _ -> e | [] -> `Null))
 
 (* ISS-52613: a prompt suggestion is a choice to its judges. Written on New item it is a draft until
    sent, addressed to the judges it names with its author taken out, and sealed to them; it is never
@@ -14039,7 +14091,7 @@ let inbox_suggestion () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   let prompt = "Write the note. {{always_on_rules}} Lead with the lesson." in
@@ -14372,9 +14424,7 @@ let member_review () =
     (List.length (review_items call));
   (* A Keep from Pia, who is no admin, is ignored. *)
   let pia = join_peer n "Pia Gale" in
-  let ada_raw =
-    raw_key (Keys.encryption_public (Result.get_ok (Node.encryption_key n)))
-  in
+  let ada_raw = raw_key (Keys.encryption_public (enc_of n)) in
   let forged =
     Member_review.make ~device:pia.p_device ~member:dee_id
       ~created_at:(Time_fmt.now ())
@@ -14713,9 +14763,7 @@ let approvals () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_raw =
-    raw_key (Keys.encryption_public (Result.get_ok (Node.encryption_key n)))
-  in
+  let my_raw = raw_key (Keys.encryption_public (enc_of n)) in
   (* The invite's effect names the relay this node reads in the guest's install command. *)
   Log.add_relay n.log "https://relay-1.example";
   let pia = join_peer n "Pia Gale" in
@@ -15116,9 +15164,7 @@ let item_read_leaves_approval_effects () =
   ok (Demo.seed n);
   let c = session n in
   let call = call n c in
-  let my_raw =
-    raw_key (Keys.encryption_public (Result.get_ok (Node.encryption_key n)))
-  in
+  let my_raw = raw_key (Keys.encryption_public (enc_of n)) in
   Log.add_relay n.log "https://relay-1.example";
   let pia = join_peer n "Pia Gale" in
   let rk_ada = Crypto.generate_signing_key ()
@@ -15239,7 +15285,7 @@ let inbox_replies_waiting_and_the_clock () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let ben = join_peer n "Ben Ortiz" in
   let pia_id = Keys.public pia.p_identity
@@ -15384,7 +15430,7 @@ let inbox_reply_is_not_a_pick () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let ben = join_peer n "Ben Ortiz" in
   let pia_id = Keys.public pia.p_identity
@@ -15424,9 +15470,7 @@ let inbox_reply_is_not_a_pick () =
   let pick p h option =
     ignore
       (peer_write n p "decision"
-         (Item.pick_body ~item:h
-            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
-            ~option))
+         (Item.pick_body ~item:h ~keys:(pubs [ (enc_of n).public ]) ~option))
   in
   let both = [ pia_id; ben_id ]
   and both_keys = [ pia.p_enc.public; ben.p_enc.public ] in
@@ -15615,7 +15659,7 @@ let inbox_reply_is_not_a_pick () =
     (ok
        (Node.write n ~kind:"decision"
           (Item.pick_body ~item:h
-             ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
+             ~keys:(pubs [ (enc_of n).public ])
              ~option:"yes")));
   Alcotest.(check (pair string bool))
     "own: no New, no Inbox" ("read", true)
@@ -15647,7 +15691,7 @@ let inbox_delivery_and_statuses () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   (* A circle question from Pia is New for Ada until she opens it. *)
@@ -15860,7 +15904,7 @@ let inbox_delivery_and_statuses () =
   ignore
     (peer_write n pia "decision"
        (Item.pick_body ~item:own_choice
-          ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
+          ~keys:(pubs [ (enc_of n).public ])
           ~option:"yes"));
   Alcotest.(check bool) "Pia's pick brings it in" true (listed choice_id);
   (* What her agent wrote to her alone is a message to her: it is in her Inbox. *)
@@ -15868,7 +15912,7 @@ let inbox_delivery_and_statuses () =
     ok
       (Node.write n ~kind:"item"
          (Item.item_body ~to_:(Members [ me ])
-            ~keys:(pubs [ (ok (Node.encryption_key n)).public ])
+            ~keys:(pubs [ (enc_of n).public ])
             { (question "Filed the relay fork as #312") with kind = "notice" }))
   in
   Alcotest.(check bool) "her agent's notice to her is in" true (listed to_her);
@@ -17486,7 +17530,7 @@ let inbox_notice_page () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let item id = snd (call ("items/" ^ enc id)) in
   let older =
     Result.get_ok
@@ -18563,7 +18607,7 @@ let inbox_node_items_and_digest () =
               (list (snd (call "items?limit=200")))))
        entries);
   (* An Acknowledge from the email is a decision under one of the member's keys. *)
-  let enc_key = ok (Node.encryption_key n) in
+  let enc_key = enc_of n in
   ignore
     (ok
        (Node.write n ~kind:"decision"
@@ -18763,7 +18807,7 @@ let questions_lists_the_readable_set () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let pia_id = Keys.public pia.p_identity in
   ignore (peer_item n pia (question "Q circle"));
@@ -18876,7 +18920,7 @@ let questions_counts_match_item_answers () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
   let quinn_id = Keys.public quinn.p_identity in
@@ -19198,7 +19242,7 @@ let questions_reach_property () =
   let c = session n in
   let call = call n c in
   let me = Option.get (Log.get_config n.Node.log Node.k_identity) in
-  let my_key = Keys.encryption_public (Result.get_ok (Node.encryption_key n)) in
+  let my_key = Keys.encryption_public (enc_of n) in
   let pia = join_peer n "Pia Gale" in
   let quinn = join_peer n "Quinn Ross" in
   let quinn2 = second_device n quinn in

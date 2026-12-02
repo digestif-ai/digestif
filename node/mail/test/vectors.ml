@@ -1,6 +1,7 @@
 (* Fixed-input vectors for the mail constructions, checked in as vectors.json. The WebCrypto
    reference (../webcrypto/mail.test.mjs) opens every one of them, which is the proof that a Worker
-   or a phone reads exactly what the node writes. Regenerate with: dune build @runtest --auto-promote *)
+   or a phone reads exactly what the node writes. The bodies under the X25519 alg are what a release
+   before the hybrid key wrote, which every reader still opens. Regenerate with: dune build @runtest --auto-promote *)
 
 open Digestif_core
 open Digestif_mail
@@ -15,9 +16,13 @@ let () =
       [ ("hello", `String "digestif"); ("n", `Int 1); ("émoji", `String "🍷") ]
   in
   let sealed =
-    Seal.seal_with ~content_key:(bytes 32 0x01) ~nonce:(bytes 12 0x02)
+    Seal.seal_to_with ~content_key:(bytes 32 0x01) ~nonce:(bytes 12 0x02)
       ~ephemerals:[ bytes 32 0x03; bytes 32 0x04 ]
-      ~recipients:[ Mail_crypto.X25519.public r1; Mail_crypto.X25519.public r2 ]
+      ~recipients:
+        [
+          Seal.X25519 (Mail_crypto.X25519.public r1);
+          Seal.X25519 (Mail_crypto.X25519.public r2);
+        ]
       plaintext
   in
   let member_priv = bytes 32 0x0d in
@@ -27,9 +32,9 @@ let () =
       [
         ("item", `String ("sha256:" ^ String.make 64 'a'));
         ( "sealed",
-          Seal.seal_with ~content_key:(bytes 32 0x0e) ~nonce:(bytes 12 0x0f)
+          Seal.seal_to_with ~content_key:(bytes 32 0x0e) ~nonce:(bytes 12 0x0f)
             ~ephemerals:[ bytes 32 0x10 ]
-            ~recipients:[ Mail_crypto.X25519.public member_priv ]
+            ~recipients:[ Seal.X25519 (Mail_crypto.X25519.public member_priv) ]
             (`Assoc [ ("option", `String "yes") ]) );
       ]
   in
@@ -140,14 +145,11 @@ let () =
             [
               ("ed25519", `String (b64 phone_ed));
               ("x25519", `String (b64 phone_x));
+              ("xwing", `String (b64 phone_xwing));
               ( "code",
                 `String
-                  (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x ()) );
-              ("xwing", `String (b64 phone_xwing));
-              ( "code_p2",
-                `String
-                  (Phone.pairing_code ~xwing:phone_xwing ~ed25519:phone_ed
-                     ~x25519:phone_x ()) );
+                  (Phone.pairing_code ~ed25519:phone_ed ~x25519:phone_x
+                     ~xwing:phone_xwing) );
             ] );
       ]
   in

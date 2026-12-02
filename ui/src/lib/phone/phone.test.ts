@@ -62,7 +62,7 @@ async function paired() {
   return {
     stage: 'paired' as const,
     keys,
-    enrollment: { encryption: k.sealing.privateKey, encryptionPublic, identity: 'me', relays: [] },
+    enrollment: { encryption: k.sealing.privateKey, encryptionPublic, hybrid: k.hybrid, identity: 'me', relays: [] },
     envelopes: [] as Stored[],
     items: []
   };

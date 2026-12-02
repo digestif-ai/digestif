@@ -2,9 +2,9 @@
    plaintext with AES-256-GCM, and each recipient gets that key wrapped under HKDF-SHA256 of a
    shared secret of its own. The recipient's key type names how that secret is made: an `x25519:`
    key's is an X25519 exchange with an ephemeral key, an `xwing:` key's an X-Wing encapsulation
-   (Digestif_core.Xwing). The sealed value's alg is the hybrid one only when every recipient is an
-   X-Wing key, so a reader on a release that knows X25519 alone still opens a body that is sealed to
-   it beside a hybrid recipient. *)
+   (Digestif_core.Xwing). A new body is sealed to X-Wing keys alone, under the hybrid alg
+   (seal_published); a reader still opens a body sealed under the X25519 alg, since bodies sealed
+   before every holder published a hybrid key exist. *)
 
 open Digestif_core
 
@@ -70,8 +70,9 @@ let alg_of recipients =
   then hybrid_alg
   else alg
 
-(* [ephemerals] supplies each recipient's randomness (see [entry]). Only the test vectors pass fixed
-   values; everything else lets them be drawn. *)
+(* [ephemerals] supplies each recipient's randomness (see [entry]). Only the test vectors and the
+   tests pass fixed values, and only they name an X25519 recipient: a writer seals through
+   [seal_published], which takes X-Wing keys alone. *)
 let seal_to_with ~content_key ~nonce ~ephemerals ~recipients
     (plaintext : Yojson.Safe.t) =
   if List.length ephemerals <> List.length recipients then
@@ -89,72 +90,44 @@ let seal_to_with ~content_key ~nonce ~ephemerals ~recipients
       ("ciphertext", `String (B64url.encode ciphertext));
     ]
 
-let draw = function
-  | X25519 _ -> Mail_crypto.X25519.generate ()
-  | Xwing _ -> Mail_crypto.random 64
-
-(* Seal [plaintext] to [recipients], each by its own construction. *)
-let seal_to ~recipients plaintext =
-  seal_to_with ~content_key:(Mail_crypto.random 32)
-    ~nonce:(Mail_crypto.random 12) ~ephemerals:(List.map draw recipients)
-    ~recipients plaintext
-
-let seal_with ~content_key ~nonce ~ephemerals ~recipients plaintext =
-  seal_to_with ~content_key ~nonce ~ephemerals
-    ~recipients:(List.map (fun r -> X25519 r) recipients)
-    plaintext
-
-(* Seal [plaintext] to the raw 32-byte X25519 public keys [recipients]. *)
-let seal ~recipients plaintext =
-  seal_to ~recipients:(List.map (fun r -> X25519 r) recipients) plaintext
-
 (* A recipient as its holder publishes it (docs/protocol.md, Sealing, Moving sealing to the hybrid
-   construction): the raw X25519 key always, and the raw X-Wing key once the holder publishes one
-   (a member's card hybrid_key, a relay's, a phone's p2 code). *)
-type published = { x25519_public : string; xwing_public : string option }
+   construction): its raw X-Wing key, a member's card hybrid_key, a relay's, this machine's own or a
+   phone's p2 code. A holder that publishes no X-Wing key is no recipient of a new body: the writer
+   refuses it and names the member or relay that has to upgrade. *)
+type published = { xwing_public : string }
 
-(* [hybrid] is the published `xwing:` text, when there is one; one that does not decode reads as
-   absent, as a card's does (Bodies.parse_hybrid). *)
-let published ~x25519 ?hybrid () =
-  {
-    x25519_public = x25519;
-    xwing_public =
-      Option.bind hybrid (fun k -> Result.to_option (Keys.decode_xwing k));
-  }
+(* [hybrid] is the published `xwing:` text. One that is absent or does not decode is no recipient,
+   as a card's reads as absent (Bodies.parse_hybrid). *)
+let published hybrid =
+  Option.bind hybrid (fun k ->
+      Result.to_option
+        (Result.map (fun raw -> { xwing_public = raw }) (Keys.decode_xwing k)))
 
-(* The holder of [k] as a recipient: its X-Wing key when it holds one, else its X25519 key. *)
+(* Why this machine's own key is no recipient: it holds no hybrid key yet. *)
+let no_hybrid_here =
+  "this machine holds no hybrid key yet: run digestif hybrid-key with the \
+   recovery phrase on stdin"
+
+(* The holder of [k] as a recipient: its X-Wing key, or [no_hybrid_here]. *)
 let published_of_key (k : Crypto.encryption_key) =
-  {
-    x25519_public = k.public;
-    xwing_public =
-      Option.map (fun (h : Crypto.hybrid_key) -> h.hybrid_public) k.hybrid;
-  }
+  match k.hybrid with
+  | Some h -> Ok { xwing_public = h.hybrid_public }
+  | None -> Error no_hybrid_here
 
-let preferred p =
-  match p.xwing_public with Some k -> Xwing k | None -> X25519 p.x25519_public
+(* The most X-Wing recipients a body names. Each X-Wing entry is about 3.2 KB of JSON (a
+   1622-character key and a 1494-character encapsulation) and a relay takes 64 KiB of envelope and
+   body (Relay limits), so sixteen entries leave the envelope and the body's own fields about 14 KB;
+   a body to more readers would be refused too_large for good, so its writer refuses it first. *)
+let max_recipients = 16
+let draw_xwing () = Mail_crypto.random 64
 
-(* The most a sealed value may encode to under the hybrid construction. Each X-Wing entry is about
-   3.2 KB of JSON (a 1622-character key and a 1494-character encapsulation), and a relay takes 64 KiB
-   of envelope and body (Relay limits), so past this a body sealed to a large reader list would be
-   refused too_large for good. The rest of the 64 KiB is the envelope and the body's other fields. *)
-let max_hybrid_bytes = 57_344
-
-(* Seal [plaintext] to each of [recipients] by the key it publishes (preferred): a recipient
-   publishing an X-Wing key gets an X-Wing entry, any other an X25519 one, so the alg is the hybrid
-   one only when every recipient publishes an X-Wing key. A value that would encode past
-   [max_hybrid_bytes] that way is sealed to every recipient's X25519 key instead, which a relay
-   takes and every reader opens. *)
-let seal_published ?(max_bytes = max_hybrid_bytes) ~recipients plaintext =
-  let rs = List.map preferred recipients in
-  if List.for_all (function X25519 _ -> true | Xwing _ -> false) rs then
-    seal_to ~recipients:rs plaintext
-  else
-    let sealed = seal_to ~recipients:rs plaintext in
-    if String.length (Yojson.Safe.to_string sealed) <= max_bytes then sealed
-    else
-      seal
-        ~recipients:(List.map (fun p -> p.x25519_public) recipients)
-        plaintext
+(* Seal [plaintext] to [recipients] under the hybrid alg: one X-Wing entry each. *)
+let seal_published ~recipients plaintext =
+  let rs = List.map (fun p -> Xwing p.xwing_public) recipients in
+  seal_to_with ~content_key:(Mail_crypto.random 32)
+    ~nonce:(Mail_crypto.random 12)
+    ~ephemerals:(List.map (fun _ -> draw_xwing ()) rs)
+    ~recipients:rs plaintext
 
 let member name = function
   | `Assoc kvs -> (
@@ -192,11 +165,6 @@ let recipients_to sealed =
           Ok (r :: acc))
         entries (Ok [])
   | _ -> Error "recipients is not a list"
-
-(* The raw X25519 recipient keys a sealed value names, in order. *)
-let recipients sealed =
-  let* rs = recipients_to sealed in
-  Ok (List.filter_map (function X25519 r -> Some r | Xwing _ -> None) rs)
 
 let find_entry entries key =
   match entries with

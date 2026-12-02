@@ -253,7 +253,7 @@ let add_items (n : Node.t) =
           if kind = "question" then (Item.Circle, [])
           else
             ( Item.Members [ me ],
-              [ Digestif_mail.Seal.published ~x25519:enc.public () ] )
+              [ Result.get_ok (Digestif_mail.Seal.published_of_key enc) ] )
         in
         let item : Digestif_web.Item.t =
           {
@@ -398,7 +398,12 @@ let add_members (n : Node.t) =
             let identity = Crypto.generate_signing_key ()
             and device = Crypto.generate_signing_key ()
             and enc =
-              Result.get_ok (Crypto.encryption_key_of_secret (Crypto.random 32))
+              Result.get_ok
+                (Crypto.encryption_key_of_secret
+                   ~hybrid:
+                     (Result.get_ok
+                        (Crypto.hybrid_key_of_secret (Crypto.random 32)))
+                   (Crypto.random 32))
             in
             let import sg = ignore (Result.get_ok (Node.import n sg)) in
             import
@@ -413,7 +418,7 @@ let add_members (n : Node.t) =
                     ~name:(Printf.sprintf "Guest %d" i)
                     ~agent_name:"Pax"
                     ~encryption_key:(Keys.encryption_public enc)
-                    ())))
+                    ?hybrid_key:(Keys.hybrid_public enc) ())))
           invites)
   end
 
@@ -436,7 +441,9 @@ let add_approvals (n : Node.t) =
                  ( "sealed",
                    Item.seal
                      ~keys:
-                       [ Digestif_mail.Seal.published ~x25519:enc.public () ]
+                       [
+                         Result.get_ok (Digestif_mail.Seal.published_of_key enc);
+                       ]
                      (Approval.request_to_json
                         {
                           kind = Invite;

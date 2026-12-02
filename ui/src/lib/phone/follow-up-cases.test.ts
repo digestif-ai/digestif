@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { b64url, importEncryptionKey, jcs, keyTextEd25519, keyTextX25519, seal, signEnvelope, type Json } from '#lib/mail.ts';
+import { b64url, importEncryptionKey, jcs, keyTextEd25519, keyTextX25519, sealAnyKeyType, signEnvelope, type Json } from '#lib/mail.ts';
 import { items } from './circle.ts';
 import type { Enrollment } from './keystore.ts';
 import type { Stored } from './relay.ts';
@@ -122,7 +122,7 @@ function append(p: Person, s: Awaited<ReturnType<typeof signEnvelope>>): string 
 const write = async (p: Person, kind: string, body: Json, created_at?: string): Promise<string> =>
   append(p, await signed(p, kind, body, created_at));
 
-const sealed = async (to: Uint8Array<ArrayBuffer>[], p: unknown): Promise<Json> => (await seal(to, p)) as unknown as Json;
+const sealed = async (to: Uint8Array<ArrayBuffer>[], p: unknown): Promise<Json> => (await sealAnyKeyType(to, p)) as unknown as Json;
 
 /** Admit [p] to the circle by a join on the dinner, and write its card. */
 async function admit(p: Person, name: string): Promise<void> {

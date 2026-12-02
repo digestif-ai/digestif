@@ -6,7 +6,7 @@ import { b64url, jcs, type Json } from "../../conformance/src/encoding.ts";
 import { envelopeHash, signEnvelope, type Author, type SignedEnvelope } from "../../conformance/src/envelope.ts";
 import type { Signer } from "../../conformance/src/keys.ts";
 import type { Member, World } from "../../conformance/src/world.ts";
-import { seal, unb64url } from "../../node/mail/webcrypto/mail.mjs";
+import { sealAnyKeyType as seal, unb64url } from "../../node/mail/webcrypto/mail.mjs";
 import { RESEND_URL } from "../src/env.ts";
 import { HOME } from "./root.ts";
 

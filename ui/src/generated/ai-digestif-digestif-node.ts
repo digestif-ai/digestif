@@ -1450,7 +1450,7 @@ export interface Paused {
  * Pairs a phone (docs/protocol.md, The phone). The node re-derives the identity from the phrase for one signature and keeps nothing of it.
  */
 export interface PhoneForm {
-  /** The code the phone web app shows: p1.<two public keys>.<check>. */
+  /** The code the phone web app shows: p2.<three public keys>.<check>. */
   pairing_code: string;
   /** The member's 24 words, used once to sign the phone's device body. */
   recovery_phrase: string;

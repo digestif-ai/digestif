@@ -77,21 +77,25 @@ export function importEd25519Private(
 export function importEncryptionKey(
   privateRaw: Uint8Array<ArrayBuffer>,
 ): Promise<{ privateKey: CryptoKey; publicRaw: Uint8Array<ArrayBuffer> }>;
+/** Seals to 1216-byte X-Wing keys under the hybrid alg; an X25519 recipient is refused. */
 export function seal(
   recipients: Uint8Array<ArrayBuffer>[],
   plaintext: unknown,
 ): Promise<Sealed>;
-/** A recipient as its holder publishes it: the X-Wing key once it publishes one. */
+/** A body as a release before the hybrid key was required sealed it: the tests' and the mock's. */
+export function sealAnyKeyType(
+  recipients: Uint8Array<ArrayBuffer>[],
+  plaintext: unknown,
+): Promise<Sealed>;
+/** A recipient as its holder publishes it: its X-Wing key. */
 export interface Published {
-  x25519: Uint8Array<ArrayBuffer>;
-  xwing?: Uint8Array<ArrayBuffer>;
+  xwing: Uint8Array<ArrayBuffer>;
 }
-export const MAX_HYBRID_BYTES: number;
-export function published(x25519Text: string, xwingText?: string): Published;
+/** Undefined for a holder that publishes no X-Wing key, or one that does not decode. */
+export function published(xwingText?: string): Published | undefined;
 export function sealPublished(
   recipients: Published[],
   plaintext: unknown,
-  maxBytes?: number,
 ): Promise<Sealed>;
 export function openSealed(
   privateKey: CryptoKey,
@@ -117,7 +121,7 @@ export function checkAnswer(
 export function pairingCode(
   ed25519Raw: Uint8Array<ArrayBuffer>,
   x25519Raw: Uint8Array<ArrayBuffer>,
-  xwingRaw?: Uint8Array<ArrayBuffer>,
+  xwingRaw: Uint8Array<ArrayBuffer>,
 ): Promise<string>;
 export function generatePhoneKeys(): Promise<PhoneKeys>;
 export function openEnrollment(

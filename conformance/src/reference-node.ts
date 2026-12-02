@@ -14,12 +14,12 @@
 // and a thief holding the key writes it.
 import "./node-crypto.ts"; // installs the node:crypto SuiteCrypto: this module only runs on Node
 import { keepId, verifiedKeep } from "./bodies.ts";
-import { hashOf, type Json } from "./encoding.ts";
+import { fromB64url, hashOf, type Json } from "./encoding.ts";
 import { envelopeHash, isCircleState, verifyEnvelope, type Envelope, type StoredEnvelope } from "./envelope.ts";
 import { Fold, type FoldBreak } from "./fold.ts";
 import { Signer } from "./keys.ts";
 import { RelayClient } from "./request.ts";
-import { openSealed, type EncryptionKey, type HybridKey } from "./sealing.ts";
+import { openSealed, seal, sealNew, type EncryptionKey, type HybridKey, type PublishedRecipient } from "./sealing.ts";
 
 /** What `<node> sync` prints, one JSON object on stdout. Every list is sorted, so two states compare as text. */
 export interface NodeState {
@@ -67,7 +67,8 @@ export type NodeBreak =
   | "join-floor"
   | "keep-admin"
   | "keep-at"
-  | "hybrid";
+  | "hybrid"
+  | "seal-x25519";
 
 interface Held {
   hash: string;
@@ -364,4 +365,18 @@ export async function sync(
   const { envelopes, invalid } = union(pages, breaks);
   if (!breaks.has("replicate")) await replicate(device, relays, pages, foldUnion(root, envelopes, breaks).folded);
   return computeState(root, envelopes, invalid, device.key, breaks, encryption, hybrid);
+}
+
+/**
+ * The node adapter's `seal` (conformance/README.md, The node adapter contract): `plaintext` sealed to
+ * `recipients` as the node seals a new body (sealNew), refusing a recipient with no hybrid key. With
+ * the `seal-x25519` break it seals as a node before every holder published a hybrid key: to the
+ * X-Wing key a recipient publishes, else to its X25519 key, under the X25519 alg beside one.
+ */
+export function sealCommand(plaintext: Json, recipients: PublishedRecipient[], breaks: ReadonlySet<NodeBreak> = new Set()): Json {
+  if (!breaks.has("seal-x25519")) return sealNew(plaintext, recipients);
+  return seal(
+    plaintext,
+    recipients.map((r) => fromB64url((r.hybrid_key ?? r.encryption_key).replace(/^(xwing|x25519):/, ""))),
+  );
 }

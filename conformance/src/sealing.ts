@@ -183,6 +183,28 @@ export function seal(plaintext: Json, recipients: Uint8Array[]): Json {
   };
 }
 
+/** A recipient as a card or a relay message names it: its `x25519:` key and, once it publishes one, its `xwing:` key. */
+export interface PublishedRecipient {
+  encryption_key: string;
+  hybrid_key?: string;
+}
+
+/**
+ * `plaintext` sealed as a node seals a new body (docs/protocol.md, Sealing): to each recipient's
+ * X-Wing key under the hybrid alg. A recipient that publishes no X-Wing key, or one that does not
+ * decode, is refused by name: nothing is sealed to its X25519 key.
+ */
+export function sealNew(plaintext: Json, recipients: PublishedRecipient[]): Json {
+  return seal(
+    plaintext,
+    recipients.map((r) => {
+      const raw = r.hybrid_key?.startsWith("xwing:") ? fromB64url(r.hybrid_key.slice("xwing:".length)) : undefined;
+      if (raw?.length !== XWING_PUBLIC_SIZE) throw new Error(`${r.encryption_key} publishes no hybrid key`);
+      return raw;
+    }),
+  );
+}
+
 /**
  * The plaintext of `sealed` when it is sealed to `key` or to `hybrid` and opens, else undefined.
  * Never throws. Under the hybrid alg an X25519 entry opens nothing.

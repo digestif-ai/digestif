@@ -27,7 +27,7 @@ let confirm_note t (c : choice) =
 
 (* ISS-52614: a pick on an item choice (docs/protocol.md, Items, Picks): the decision names the
    choice under "item" and is sealed to [keys], the picker's own key and the choice author's, each
-   as it publishes its keys (Seal.seal_published). The
+   by the X-Wing key it publishes (Seal.seal_published). The
    node's own choices are addressed to the member alone, so their picks are sealed to the member's
    key and nothing else. An Acknowledge link answers a notice the same way, naming the option
    [acknowledge]. *)

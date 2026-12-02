@@ -1315,7 +1315,7 @@
         {
           "name": "pairing_code",
           "type": "string",
-          "description": "The code the phone web app shows: p1.<two public keys>.<check>."
+          "description": "The code the phone web app shows: p2.<three public keys>.<check>."
         },
         {
           "name": "recovery_phrase",

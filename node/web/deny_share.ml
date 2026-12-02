@@ -41,7 +41,8 @@ let newest (node : Node.t) fold ~me ~(enc : Crypto.encryption_key) =
                sealed))
 
 (* Write the deny list when it differs from the one the phone would read; [Ok None] when it does not
-   or when this node is not an admitted member yet. *)
+   or when this node is not an admitted member yet. It is sealed to the member's own X-Wing key, so a
+   machine that holds none yet writes nothing and says so (Seal.no_hybrid_here). *)
 let publish (node : Node.t) =
   let fold = Node.fold node in
   match
@@ -55,16 +56,14 @@ let publish (node : Node.t) =
       if Option.fold ~none:false ~some:same (newest node fold ~me ~enc) then
         Ok None
       else
-        let body =
-          `Assoc
-            [
-              ( "sealed",
-                Digestif_mail.Seal.seal_published
-                  ~recipients:[ Digestif_mail.Seal.published_of_key enc ]
-                  want );
-            ]
-        in
-        Result.map
-          (fun (h, _) -> Some h)
-          (Node.write node ~kind:"deny_list" body)
+        Result.bind (Digestif_mail.Seal.published_of_key enc) (fun own ->
+            Result.map
+              (fun (h, _) -> Some h)
+              (Node.write node ~kind:"deny_list"
+                 (`Assoc
+                    [
+                      ( "sealed",
+                        Digestif_mail.Seal.seal_published ~recipients:[ own ]
+                          want );
+                    ])))
   | _ -> Ok None

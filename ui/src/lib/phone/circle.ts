@@ -718,17 +718,17 @@ export interface PhoneView {
   items: PhoneItem[];
   pausedSince?: string;
   deny?: DenyLayer;
-  /** The member's card names a hybrid key this phone was never handed (a p1 code's): it pairs again to read what is sealed to it. */
+  /** This phone holds no hybrid key (a p1 code's): it pairs again to read what is sealed to the member and to answer. */
   repair?: true;
 }
 
 /**
- * Whether this phone must pair again: the member's newest card names a hybrid key, so writers seal
- * to it, and the enrollment handed this phone none (docs/protocol.md, Moving sealing to the hybrid
- * construction). DIG-616
+ * Whether this phone must pair again: the enrollment handed it no hybrid key, and every new body is
+ * sealed to X-Wing keys alone (docs/protocol.md, Sealing), so it opens nothing new and seals nothing.
+ * DIG-616 DIG-617
  */
-function needsRepair(e: Enrollment, keys: Keys, envelopes: Stored[]): boolean {
-  return e.hybrid === undefined && cards(keys, envelopes).get(e.identity)?.hybridKey !== undefined;
+function needsRepair(e: Enrollment): boolean {
+  return e.hybrid === undefined;
 }
 
 export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneView> {
@@ -739,7 +739,7 @@ export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneVie
     items: await inbox(e, envelopes, keys),
     ...(since === undefined ? {} : { pausedSince: since }),
     ...(layer === undefined ? {} : { deny: layer }),
-    ...(needsRepair(e, keys, envelopes) ? { repair: true as const } : {})
+    ...(needsRepair(e) ? { repair: true as const } : {})
   };
 }
 

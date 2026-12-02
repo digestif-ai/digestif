@@ -19,6 +19,7 @@ import {
   openSealed,
   pairingCode,
   seal,
+  sealAnyKeyType,
   HYBRID_ALG,
   ALG,
   importHybridKey,
@@ -94,7 +95,11 @@ test("seals to X-Wing keys what it opens", async () => {
   const sealed = await seal([a.public], { q: 1 });
   assert.equal(sealed.alg, HYBRID_ALG);
   assert.deepEqual(await openSealed(priv, pub, sealed, a), { q: 1 });
-  const mixed = await seal([a.public, pub], { q: 2 });
+  // A new body names X-Wing keys alone (DIG-617).
+  await assert.rejects(seal([a.public, pub], { q: 2 }), /X-Wing keys alone/);
+  await assert.rejects(seal([pub], { q: 2 }), /X-Wing keys alone/);
+  // One a release before it sealed beside an X25519 key still opens.
+  const mixed = await sealAnyKeyType([a.public, pub], { q: 2 });
   assert.equal(mixed.alg, ALG);
   assert.deepEqual(await openSealed(priv, pub, mixed), { q: 2 });
   assert.deepEqual(await openSealed(priv, pub, mixed, a), { q: 2 });
@@ -113,9 +118,9 @@ test("opens what the node sealed, for every recipient", async () => {
   }
 });
 
-test("seals what it opens", async () => {
+test("opens a body sealed to its X25519 key, as a release before the hybrid key sealed one", async () => {
   const [priv, pub] = await keyOf(vectors.seal.recipients[0]);
-  const sealed = await seal([pub], { option: "yes" });
+  const sealed = await sealAnyKeyType([pub], { option: "yes" });
   assert.deepEqual(await openSealed(priv, pub, sealed), { option: "yes" });
 });
 
@@ -145,8 +150,8 @@ test("a tampered decision does not verify", async () => {
 
 test("pairing code matches the node's", async () => {
   const v = vectors.pairing;
-  assert.equal(await pairingCode(unb64url(v.ed25519), unb64url(v.x25519)), v.code);
-  assert.equal(await pairingCode(unb64url(v.ed25519), unb64url(v.x25519), unb64url(v.xwing)), v.code_p2);
+  assert.equal(await pairingCode(unb64url(v.ed25519), unb64url(v.x25519), unb64url(v.xwing)), v.code);
+  await assert.rejects(pairingCode(unb64url(v.ed25519), unb64url(v.x25519)), /X-Wing key/);
   const phone = await generatePhoneKeys();
   assert.match(phone.code, /^p2\.[A-Za-z0-9_-]{1707}\.[A-Za-z0-9_-]{4}$/);
 });
@@ -188,50 +193,44 @@ test("signs an envelope the node verifies to the same hash", async () => {
   assert.equal(await verifyEnvelope(signed), v.envelope_hash);
 });
 
-test("imports the member's encryption key and opens what is sealed to it", async () => {
+test("imports the member's encryption key and opens what was sealed to it", async () => {
   const m = vectors.link.member;
   const { privateKey, publicRaw } = await importEncryptionKey(unb64url(m.private));
   assert.deepEqual(publicRaw, unb64url(m.public));
-  const body = await pickBody([{ x25519: publicRaw }], "sha256:" + "a".repeat(64), "no");
-  assert.equal(body.item, "sha256:" + "a".repeat(64));
-  assert.deepEqual(await openSealed(privateKey, publicRaw, body.sealed), { option: "no" });
+  const sealed = await sealAnyKeyType([publicRaw], { option: "no" });
+  assert.deepEqual(await openSealed(privateKey, publicRaw, sealed), { option: "no" });
 });
 
 test("seals a pick to the picker and the choice's author", async () => {
   const picker = await generatePhoneKeys();
   const author = await generatePhoneKeys();
   const item = "sha256:" + "b".repeat(64);
-  const body = await pickBody([{ x25519: picker.x25519 }, { x25519: author.x25519 }], item, "install");
+  const body = await pickBody([{ xwing: picker.hybrid.public }, { xwing: author.hybrid.public }], item, "install");
   assert.equal(body.item, item);
-  assert.deepEqual(await openSealed(picker.sealing.privateKey, picker.x25519, body.sealed), { option: "install" });
-  assert.deepEqual(await openSealed(author.sealing.privateKey, author.x25519, body.sealed), { option: "install" });
+  assert.equal(body.sealed.alg, HYBRID_ALG);
+  assert.deepEqual(await openSealed(picker.sealing.privateKey, picker.x25519, body.sealed, picker.hybrid), { option: "install" });
+  assert.deepEqual(await openSealed(author.sealing.privateKey, author.x25519, body.sealed, author.hybrid), { option: "install" });
 });
 
-// DIG-616: each recipient by the key it publishes.
-test("seals hybrid when every recipient publishes an X-Wing key, and X25519 beside one that does not", async () => {
+// DIG-617: a new body is sealed to X-Wing keys alone; a holder that publishes none is no recipient.
+test("seals hybrid to the X-Wing key each recipient publishes, and takes no holder without one", async () => {
   const a = await generatePhoneKeys();
   const b = await generatePhoneKeys();
-  const old = await generatePhoneKeys();
-  const pub = (k) => published(keyTextX25519(k.x25519), keyTextXwing(k.hybrid.public));
+  const pub = (k) => published(keyTextXwing(k.hybrid.public));
   const both = await sealPublished([pub(a), pub(b)], { q: 1 });
-  assert.equal(both.alg, "xwing-hkdf-sha256-a256gcm");
+  assert.equal(both.alg, HYBRID_ALG);
+  assert.ok(both.recipients.every((r) => r.key.startsWith("xwing:")));
   assert.deepEqual(await openSealed(a.sealing.privateKey, a.x25519, both, a.hybrid), { q: 1 });
   assert.deepEqual(await openSealed(b.sealing.privateKey, b.x25519, both, b.hybrid), { q: 1 });
-  const mixed = await sealPublished([pub(a), published(keyTextX25519(old.x25519))], { q: 2 });
-  assert.equal(mixed.alg, "x25519-hkdf-sha256-a256gcm");
-  assert.deepEqual(await openSealed(old.sealing.privateKey, old.x25519, mixed), { q: 2 });
-  assert.deepEqual(await openSealed(a.sealing.privateKey, a.x25519, mixed, a.hybrid), { q: 2 });
-  assert.equal(mixed.recipients[0].key, keyTextXwing(a.hybrid.public));
-  assert.equal(published(keyTextX25519(a.x25519), "xwing:nope").xwing, undefined);
-  const big = await sealPublished([pub(a), pub(b)], { q: 3 }, 4000);
-  assert.equal(big.alg, "x25519-hkdf-sha256-a256gcm");
-  assert.ok(big.recipients.every((r) => r.key.startsWith("x25519:")));
-  assert.deepEqual(await openSealed(b.sealing.privateKey, b.x25519, big), { q: 3 });
+  await assert.rejects(openSealed(a.sealing.privateKey, a.x25519, both), /not sealed to this key/);
+  assert.equal(published(undefined), undefined);
+  assert.equal(published("xwing:nope"), undefined);
+  assert.equal(published(keyTextX25519(a.x25519)), undefined);
 });
 
 test("opens an enrollment sealed to the phone", async () => {
   const phone = await generatePhoneKeys();
-  const enrollment = await seal([phone.x25519], {
+  const enrollment = await sealAnyKeyType([phone.x25519], {
     encryption_key: "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
     identity_key: "ed25519:x",
     relays: ["https://relay-1.example"],
@@ -241,7 +240,8 @@ test("opens an enrollment sealed to the phone", async () => {
   assert.deepEqual(opened.relays, ["https://relay-1.example"]);
   assert.equal(opened.encryptionKey.length, 32);
   assert.equal(opened.hybridKey, undefined);
-  // A p2 phone's enrollment is sealed to its X-Wing key and carries the member's hybrid key.
+  // A p2 phone's enrollment, the one a node writes, is sealed to its X-Wing key and carries the
+  // member's hybrid key.
   const hybrid = await seal([phone.hybrid.public], {
     encryption_key: "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
     hybrid_key: "EhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhI",

@@ -13,15 +13,18 @@
 // /v0/_reset starts over. Never part of the build.
 import {
   b64url,
+  importHybridKey,
   jcs,
   keyRawEd25519,
   keyTextEd25519,
   keyTextX25519,
+  keyTextXwing,
   requestSignedString,
   seal,
   signEnvelope,
   unb64url,
   verifyEnvelope,
+  type HybridKey,
   type Json,
   type SignedEnvelope
 } from '../src/lib/mail.ts';
@@ -43,6 +46,7 @@ interface Other {
   deviceRaw: Uint8Array<ArrayBuffer>;
   identityText: string;
   encryptionPublic: Uint8Array<ArrayBuffer>;
+  hybrid: HybridKey;
   seq: number;
   last?: string;
 }
@@ -54,12 +58,15 @@ interface Member {
   laptopRaw: Uint8Array<ArrayBuffer>;
   encryptionPrivate: Uint8Array<ArrayBuffer>;
   encryptionPublic: Uint8Array<ArrayBuffer>;
+  hybrid: HybridKey;
 }
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
 const err = (status: number, code: string): RelayResponse => ({ status, body: [{ code, message: code }] });
 const rawOf = async (k: CryptoKey): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await subtle.exportKey('raw', k));
+/** A member's X-Wing key (docs/protocol.md, Sealing): every body the mock writes is sealed to these. */
+const newHybrid = (): Promise<HybridKey> => importHybridKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
 
 export class MockRelay {
   private member: Member | undefined;
@@ -96,7 +103,8 @@ export class MockRelay {
       laptop,
       laptopRaw: await rawOf(laptop.publicKey),
       encryptionPrivate: unb64url(jwk.d ?? ''),
-      encryptionPublic: await rawOf(x.publicKey)
+      encryptionPublic: await rawOf(x.publicKey),
+      hybrid: await newHybrid()
     };
     this.member = m;
     this.admitted.add(keyTextEd25519(m.laptopRaw));
@@ -106,10 +114,15 @@ export class MockRelay {
       guests: [],
       relays: [this.origin]
     });
-    await this.laptopWrites('card', { name: 'Sam Lee', agent_name: 'Hermes', encryption_key: keyTextX25519(m.encryptionPublic) });
+    await this.laptopWrites('card', {
+      name: 'Sam Lee',
+      agent_name: 'Hermes',
+      encryption_key: keyTextX25519(m.encryptionPublic),
+      hybrid_key: keyTextXwing(m.hybrid.public)
+    });
     await this.laptopWrites('item', {
       to: [m.identityText],
-      sealed: (await seal([m.encryptionPublic], {
+      sealed: (await seal([m.hybrid.public], {
         kind: 'choice',
         subject: 'join',
         voice: 'node',
@@ -125,7 +138,7 @@ export class MockRelay {
     });
     await this.laptopWrites('item', {
       to: [m.identityText],
-      sealed: (await seal([m.encryptionPublic], {
+      sealed: (await seal([m.hybrid.public], {
         kind: 'notice',
         subject: 'note_ready',
         voice: 'node',
@@ -147,6 +160,7 @@ export class MockRelay {
       deviceRaw: await rawOf(device.publicKey),
       identityText: keyTextEd25519(await rawOf(identity.publicKey)),
       encryptionPublic: await rawOf(x.publicKey),
+      hybrid: await newHybrid(),
       seq: 0
     };
     this.ada = ada;
@@ -158,10 +172,15 @@ export class MockRelay {
       { dinner: this.items[0]?.hash ?? '', identity_key: ada.identityText, device_key: keyTextEd25519(ada.deviceRaw) }
     );
     this.store(join.hash, join.signed);
-    await this.adaWrites('card', { name: 'Ada Park', agent_name: 'Juno', encryption_key: keyTextX25519(ada.encryptionPublic) });
+    await this.adaWrites('card', {
+      name: 'Ada Park',
+      agent_name: 'Juno',
+      encryption_key: keyTextX25519(ada.encryptionPublic),
+      hybrid_key: keyTextXwing(ada.hybrid.public)
+    });
     await this.adaWrites('item', {
       to: [m.identityText],
-      sealed: (await seal([m.encryptionPublic, ada.encryptionPublic], {
+      sealed: (await seal([m.hybrid.public, ada.hybrid.public], {
         kind: 'choice',
         subject: 'behavior',
         voice: 'agent',
@@ -176,7 +195,7 @@ export class MockRelay {
     });
     await this.adaWrites('item', {
       to: [m.identityText],
-      sealed: (await seal([m.encryptionPublic, ada.encryptionPublic], {
+      sealed: (await seal([m.hybrid.public, ada.hybrid.public], {
         kind: 'question',
         voice: 'person',
         title: 'Could you introduce me to Roman?',
@@ -204,7 +223,7 @@ export class MockRelay {
     if (m === undefined) return;
     await this.laptopWrites('item', {
       to: [m.identityText],
-      sealed: (await seal([m.encryptionPublic], {
+      sealed: (await seal([m.hybrid.public], {
         kind: 'choice',
         subject: 'paused',
         voice: 'node',
@@ -221,7 +240,7 @@ export class MockRelay {
 
   /** How many envelopes of [kind] the relay holds sealed to Ada: a pick on her choice, or an answer to her question, reaches its author. */
   private sealedToAda(kind: string): number {
-    const ada = this.ada === undefined ? undefined : keyTextX25519(this.ada.encryptionPublic);
+    const ada = this.ada === undefined ? undefined : keyTextXwing(this.ada.hybrid.public);
     return this.items.filter((s) => {
       const sealed = (s.body as { sealed?: { recipients?: { key: string }[] } } | null)?.sealed;
       return s.envelope.kind === kind && sealed?.recipients?.some((r) => r.key === ada) === true;
@@ -254,18 +273,20 @@ export class MockRelay {
     return s;
   }
 
-  /** The laptop admits a phone: the device body the node writes for a pairing code. */
+  /** The laptop admits a phone: the device body the node writes for a p2 pairing code, sealed to its X-Wing key. */
   private async pair(code: string): Promise<RelayResponse> {
     const m = this.member;
     const parts = code.trim().split('.');
-    if (m === undefined || parts.length !== 3 || parts[1] === undefined) return err(422, 'malformed');
+    if (m === undefined || parts.length !== 3 || parts[0] !== 'p2' || parts[1] === undefined) return err(422, 'malformed');
     const keys = unb64url(parts[1]);
+    if (keys.length !== 64 + 1216) return err(422, 'malformed');
     const phone = keys.slice(0, 32);
-    const phoneX = keys.slice(32, 64);
+    const phoneXwing = keys.slice(64);
     const triple = { identity_key: m.identityText, key: keyTextEd25519(phone), role: 'device' };
     const signature = b64url(new Uint8Array(await subtle.sign({ name: 'Ed25519' }, m.identity.privateKey, enc.encode(jcs(triple)))));
-    const enrollment = await seal([phoneX], {
+    const enrollment = await seal([phoneXwing], {
       encryption_key: b64url(m.encryptionPrivate),
+      hybrid_key: b64url(m.hybrid.secret),
       identity_key: m.identityText,
       relays: [this.origin]
     });
@@ -304,7 +325,7 @@ export class MockRelay {
       const m = this.member;
       if (m === undefined) return err(409, 'no_member');
       const entries = (JSON.parse(body) as { entries?: unknown }).entries;
-      await this.laptopWrites('deny_list', { sealed: (await seal([m.encryptionPublic], { entries: entries ?? [] })) as unknown as Json });
+      await this.laptopWrites('deny_list', { sealed: (await seal([m.hybrid.public], { entries: entries ?? [] })) as unknown as Json });
       return { status: 204 };
     }
     if (method === 'POST' && path === '/v0/_paused') {

@@ -9,14 +9,15 @@ import {
   keyTextX25519,
   keyTextXwing,
   openSealed,
-  seal,
+  sealAnyKeyType,
   signEnvelope,
+  type HybridKey,
   type Json
 } from '#lib/mail.ts';
 import { denyLayer, findEnrollment, items, itemClosed, itemDone, pausedSince, view, type PhoneItem } from './circle.ts';
 import { extend } from './log.ts';
 import type { Enrollment } from './keystore.ts';
-import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody } from './phone.ts';
+import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody, REPAIR_WORDS } from './phone.ts';
 import type { Stored } from './relay.ts';
 
 // The phone's Inbox read straight off envelopes (docs/protocol.md, Items, Picks): the member's
@@ -33,6 +34,7 @@ interface Person {
   device: CryptoKeyPair;
   deviceRaw: Uint8Array<ArrayBuffer>;
   enc: { privateKey: CryptoKey; publicRaw: Uint8Array<ArrayBuffer> };
+  hybrid: HybridKey;
   seq: number;
   prev?: string;
 }
@@ -46,6 +48,7 @@ async function person(): Promise<Person> {
     device,
     deviceRaw: await raw(device.publicKey),
     enc: await importEncryptionKey(globalThis.crypto.getRandomValues(new Uint8Array(32))),
+    hybrid: await importHybridKey(globalThis.crypto.getRandomValues(new Uint8Array(32))),
     seq: 0
   };
 }
@@ -66,7 +69,9 @@ class Log {
   }
 }
 
-const sealed = async (to: Uint8Array<ArrayBuffer>[], p: unknown): Promise<Json> => (await seal(to, p)) as unknown as Json;
+// A body as any writer sealed it, by each recipient's key type: one a release before the hybrid key
+// was required sealed to X25519 keys still opens.
+const sealed = async (to: Uint8Array<ArrayBuffer>[], p: unknown): Promise<Json> => (await sealAnyKeyType(to, p)) as unknown as Json;
 const choice = (title: string, extra: Record<string, unknown> = {}) => ({
   kind: 'choice',
   title,
@@ -92,8 +97,19 @@ async function circle() {
     { dinner: log.all[0]?.hash ?? '', identity_key: ada.identity, device_key: keyTextEd25519(ada.deviceRaw) }
   );
   log.all.push({ relay_id: log.all.length + 1, hash, envelope: signed.envelope, body: signed.body as Json });
-  await log.write(ada, 'card', { name: 'Ada', agent_name: 'Juno', encryption_key: keyTextX25519(ada.enc.publicRaw) });
-  const e: Enrollment = { encryption: me.enc.privateKey, encryptionPublic: me.enc.publicRaw, identity: me.identity, relays: [] };
+  await log.write(ada, 'card', {
+    name: 'Ada',
+    agent_name: 'Juno',
+    encryption_key: keyTextX25519(ada.enc.publicRaw),
+    hybrid_key: keyTextXwing(ada.hybrid.public)
+  });
+  const e: Enrollment = {
+    encryption: me.enc.privateKey,
+    encryptionPublic: me.enc.publicRaw,
+    hybrid: me.hybrid,
+    identity: me.identity,
+    relays: []
+  };
   return { me, ada, log, e };
 }
 
@@ -149,61 +165,51 @@ describe("the member's hybrid key (docs/protocol.md, Sealing)", () => {
   });
 });
 
-// DIG-616: the phone seals to each reader by the keys their card names, and a phone with no hybrid
-// key pairs again once the member's card names one.
-describe("the phone's writers seal per reader (docs/protocol.md, Moving sealing to the hybrid construction)", () => {
-  const hybridKey = () => importHybridKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
-
-  it("seals a pick hybrid when the author's card and the member both hold a hybrid key", async () => {
+// DIG-617: the phone seals to each reader by the hybrid key their card names, refuses a reader whose
+// card names none, and a phone with no hybrid key pairs again and seals nothing.
+describe("the phone's writers seal hybrid alone (docs/protocol.md, Sealing)", () => {
+  it("seals a pick hybrid to the member and the author's card", async () => {
     const { me, ada, log, e } = await circle();
-    const mine = await hybridKey();
-    const adas = await hybridKey();
-    await log.write(ada, 'card', {
-      name: 'Ada',
-      agent_name: 'Juno',
-      encryption_key: keyTextX25519(ada.enc.publicRaw),
-      hybrid_key: keyTextXwing(adas.public)
-    });
     await log.write(ada, 'item', {
       to: [me.identity],
-      sealed: await sealed([mine.public, adas.public], choice('Hybrid pick?', { subject: 'behavior' }))
+      sealed: await sealed([me.hybrid.public, ada.hybrid.public], choice('Hybrid pick?', { subject: 'behavior' }))
     });
-    const he = { ...e, hybrid: mine };
-    const read = find(await items(he, log.all), 'Hybrid pick?');
-    expect(read.authorHybridCard).toBe(keyTextXwing(adas.public));
-    const body = (await answerBody(he, read, 'yes')) as { sealed: Parameters<typeof openSealed>[2] };
+    const read = find(await items(e, log.all), 'Hybrid pick?');
+    expect(read.authorHybridCard).toBe(keyTextXwing(ada.hybrid.public));
+    const body = (await answerBody(e, read, 'yes')) as { sealed: Parameters<typeof openSealed>[2] };
     expect(body.sealed.alg).toBe('xwing-hkdf-sha256-a256gcm');
-    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed, adas)).toEqual({ option: 'yes' });
-    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, mine)).toEqual({ option: 'yes' });
+    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed, ada.hybrid)).toEqual({ option: 'yes' });
+    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, me.hybrid)).toEqual({ option: 'yes' });
+    await expect(openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed)).rejects.toThrow();
   });
 
-  it('keeps the X25519 alg beside a reader whose card names no hybrid key, which opens it with that key alone', async () => {
+  it('refuses to seal to a reader whose card names no hybrid key, naming them', async () => {
     const { me, ada, log, e } = await circle();
-    const mine = await hybridKey();
+    await log.write(ada, 'card', { name: 'Ada', agent_name: 'Juno', encryption_key: keyTextX25519(ada.enc.publicRaw) });
     await log.write(ada, 'item', {
       to: [me.identity],
       sealed: await sealed([me.enc.publicRaw, ada.enc.publicRaw], { kind: 'question', title: 'Old reader?', detail: '' })
     });
-    const he = { ...e, hybrid: mine };
-    const read = find(await items(he, log.all), 'Old reader?');
-    const body = (await itemAnswerBody(he, read, 'Yes.')) as { sealed: Parameters<typeof openSealed>[2] };
-    expect(body.sealed.alg).toBe('x25519-hkdf-sha256-a256gcm');
-    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed)).toEqual({ text: 'Yes.', voice: 'person' });
-    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, mine)).toEqual({ text: 'Yes.', voice: 'person' });
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: await sealed([me.enc.publicRaw, ada.enc.publicRaw], choice('Old author?', { subject: 'behavior' }))
+    });
+    const read = await items(e, log.all);
+    expect(await itemAnswerBody(e, find(read, 'Old reader?'), 'Yes.')).toBe(
+      "Ada's card names no hybrid key yet, so nothing can be sealed to them until they update Digestif."
+    );
+    expect(await answerBody(e, find(read, 'Old author?'), 'yes')).toBe(
+      "The member who wrote this choice's card names no hybrid key yet, so nothing can be sealed to them until they update Digestif."
+    );
   });
 
-  it("asks a phone with no hybrid key to pair again once the member's card names one", async () => {
+  it('asks a phone with no hybrid key to pair again, and seals nothing from it', async () => {
     const { me, log, e } = await circle();
-    const mine = await hybridKey();
     expect((await view(e, log.all)).repair).toBeUndefined();
-    await log.write(me, 'card', {
-      name: 'Me',
-      agent_name: 'Otto',
-      encryption_key: keyTextX25519(me.enc.publicRaw),
-      hybrid_key: keyTextXwing(mine.public)
-    });
-    expect((await view(e, log.all)).repair).toBe(true);
-    expect((await view({ ...e, hybrid: mine }, log.all)).repair).toBeUndefined();
+    const { hybrid: _, ...old } = e;
+    expect((await view(old, log.all)).repair).toBe(true);
+    await log.write(me, 'item', { to: [me.identity], sealed: await sealed([me.enc.publicRaw], choice('Mine?', { subject: 'join' })) });
+    expect(await answerBody(old, find(await items(old, log.all), 'Mine?'), 'yes')).toBe(REPAIR_WORDS);
   });
 });
 
@@ -249,8 +255,8 @@ describe('the phone reads the choices and notices sealed to the member', () => {
 
     const body = (await answerBody(e, read, 'yes')) as { item: string; sealed: Parameters<typeof openSealed>[2] };
     expect(body.item).toBe(read.hash);
-    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed)).toEqual({ option: 'yes' });
-    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed)).toEqual({ option: 'yes' });
+    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed, ada.hybrid)).toEqual({ option: 'yes' });
+    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, me.hybrid)).toEqual({ option: 'yes' });
   });
 
   it('refuses to write a pick on a choice whose author has no card', async () => {
@@ -554,8 +560,8 @@ describe('the phone reads circle items and questions, and answers a question', (
     const body = (await itemAnswerBody(e, read, 'Sure')) as { item: string; to: string[]; sealed: Parameters<typeof openSealed>[2] };
     expect(body.item).toBe(h);
     expect(body.to).toEqual([me.identity]);
-    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed)).toEqual({ text: 'Sure', voice: 'person' });
-    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed)).toEqual({ text: 'Sure', voice: 'person' });
+    expect(await openSealed(ada.enc.privateKey, ada.enc.publicRaw, body.sealed, ada.hybrid)).toEqual({ text: 'Sure', voice: 'person' });
+    expect(await openSealed(me.enc.privateKey, me.enc.publicRaw, body.sealed, me.hybrid)).toEqual({ text: 'Sure', voice: 'person' });
 
     await log.write(me, 'item_answer', body as unknown as Json);
     const again = find(await items(e, log.all), 'Intro me?');

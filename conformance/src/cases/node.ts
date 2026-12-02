@@ -2,13 +2,13 @@
 // the adapter contract, and checks what the node concluded. Two checked relays play honest relays
 // that saw different subsets; an unchecked one plays a relay that accepted what it should not have.
 import { keepId, namedItemBody, pickBody, retractBody, signKeep, summaryBody, type Keep } from "../bodies.ts";
-import { isoTime, jcs } from "../encoding.ts";
+import { isoTime, jcs, type Json } from "../encoding.ts";
 import { envelopeHash, signEnvelope, unsignedPart, type Author, type SignedEnvelope } from "../envelope.ts";
 import { accepted, check, equal, type Case } from "../harness.ts";
 import { Signer } from "../keys.ts";
 import type { NodeRunner } from "../node-runner.ts";
 import type { NodeState } from "../reference-node.ts";
-import { EncryptionKey, HybridKey, seal } from "../sealing.ts";
+import { EncryptionKey, HYBRID_ALG, HybridKey, openSealed, seal } from "../sealing.ts";
 import type { Member, World } from "../world.ts";
 import { LINES } from "./lines.ts";
 
@@ -446,6 +446,33 @@ export const nodeCases: Case<NodeContext>[] = [
       await post(mixedKeep, [other.raw, reader.raw]);
       const state = await context.node.sync(world.host.device.signer, [a], reader, hybrid);
       equal(state.keeps, [keepId(hybridKeep), keepId(mixedKeep)].sort(), "the Keeps the node honours: the one sealed to its X-Wing key and the one sealed to its X25519 key");
+    },
+  },
+  {
+    id: "node.seal.hybrid-only",
+    covers: LINES.sealing,
+    title:
+      "A node seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key rather than sealing to its X25519 key",
+    async run(context) {
+      const readers = [0, 1].map(() => ({ encryption: EncryptionKey.random(), hybrid: HybridKey.random() }));
+      const plaintext: Json = { option: "yes", tag: context.world.tag };
+      const published = readers.map((r) => ({ encryption_key: r.encryption.key, hybrid_key: r.hybrid.key }));
+      const out = await context.node.seal(plaintext, published);
+      check("sealed" in out, `the node seals to recipients that publish hybrid keys${"refused" in out ? `, but refused: ${out.refused}` : ""}`);
+      const body = out.sealed as { alg?: unknown; recipients?: { key?: unknown }[] };
+      equal(body.alg, HYBRID_ALG, "the sealed value's alg");
+      equal(
+        (body.recipients ?? []).map((r) => String(r.key)).sort(),
+        readers.map((r) => r.hybrid.key).sort(),
+        "its recipient entries: each reader's X-Wing key, and no X25519 key",
+      );
+      for (const r of readers) {
+        equal(openSealed(out.sealed, r.encryption, r.hybrid), plaintext, "a reader opens it with its X-Wing key");
+        check(openSealed(out.sealed, r.encryption) === undefined, "no reader opens it with its X25519 key alone");
+      }
+      const old = EncryptionKey.random();
+      const refused = await context.node.seal(plaintext, [published[0]!, { encryption_key: old.key }]);
+      check("refused" in refused, "the node refuses a recipient that publishes no hybrid key, sealing nothing to its X25519 key");
     },
   },
   {

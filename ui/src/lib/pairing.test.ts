@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { pairingCode } from '#lib/mail.ts';
-import { CHECK_MISMATCH, NOT_A_CODE, checkPairingCode } from './pairing.ts';
+import { CHECK_MISMATCH, NOT_A_CODE, OLD_CODE, checkPairingCode } from './pairing.ts';
 
-const keys = Buffer.alloc(64, 9);
-const code = 'p1.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
+const codeOf = (prefix: string, keys: Buffer) =>
+  prefix + '.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
+const code = codeOf('p2', Buffer.alloc(64 + 1216, 9));
+const p1 = codeOf('p1', Buffer.alloc(64, 9));
 
 describe('checkPairingCode', () => {
-  it('accepts the code the phone web app builds', async () => {
-    const built = await pairingCode(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2));
-    expect(await checkPairingCode(built)).toEqual({ state: 'ok' });
+  it('accepts a p2 code and refuses a p1 one, from a phone app before the hybrid key', async () => {
     expect(await checkPairingCode(code)).toEqual({ state: 'ok' });
+    expect(await checkPairingCode(p1)).toEqual({ state: 'mistyped', message: OLD_CODE });
   });
 
   it("accepts a p2 code, which carries the phone's X-Wing key, wrapped over lines as a long paste is", async () => {
@@ -18,7 +19,7 @@ describe('checkPairingCode', () => {
     expect(built.startsWith('p2.')).toBe(true);
     expect(await checkPairingCode(built)).toEqual({ state: 'ok' });
     expect(await checkPairingCode(built.replace(/(.{64})/g, '$1\n'))).toEqual({ state: 'ok' });
-    expect(await checkPairingCode('p1' + built.slice(2))).toEqual({ state: 'mistyped', message: NOT_A_CODE });
+    expect(await checkPairingCode('p2' + p1.slice(2))).toEqual({ state: 'mistyped', message: NOT_A_CODE });
   });
 
   it('ignores the spaces a paste picked up', async () => {
@@ -35,7 +36,7 @@ describe('checkPairingCode', () => {
   });
 
   it('says what is not a pairing code at all', async () => {
-    for (const bad of ['hello', 'p1.AAAA.AAAA', 'p2' + code.slice(2), code.slice(0, 40), code + '.x', 'p1.' + '+'.repeat(86) + '.AAAA'])
+    for (const bad of ['hello', 'p2.AAAA.AAAA', code.slice(0, 40), code + '.x', 'p2.' + '+'.repeat(86) + '.AAAA'])
       expect(await checkPairingCode(bad)).toEqual({ state: 'mistyped', message: NOT_A_CODE });
   });
 });

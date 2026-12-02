@@ -76,7 +76,7 @@ let hybrid_key_of_secret secret =
 (* An X25519 key is its 32-byte secret; the public half is derived. [hybrid] is the member's X-Wing
    key beside it, when this holder has one: a node set up before the hybrid key existed has none
    until the member next enters the phrase (Node.cache_hybrid), and a phone enrolled with a [p1]
-   code never does. *)
+   code, which a node no longer enrolls, never does. *)
 type encryption_key = {
   secret : string;
   public : string;

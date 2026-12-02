@@ -119,10 +119,11 @@ async function sealEntry(recipient, contentKey) {
   };
 }
 
-// Seal a JSON value to raw public keys, each by its own construction (sealEntry). The alg is the
-// hybrid one only when every recipient is an X-Wing key, so a reader on a release that knows X25519
-// alone still opens a body sealed to it beside a hybrid recipient.
-export async function seal(recipients, plaintext) {
+// A body sealed to raw public keys, each by its own construction (sealEntry), as a release before
+// the hybrid key was required sealed one: the alg is the hybrid one only when every recipient is an
+// X-Wing key. The tests and the UI's mock write such bodies, which every reader still opens; a
+// writer seals through `seal`, which takes X-Wing keys alone.
+export async function sealAnyKeyType(recipients, plaintext) {
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await gcm("encrypt", contentKey, nonce, enc.encode(jcs(plaintext)), CONTENT_ADATA);
@@ -132,37 +133,31 @@ export async function seal(recipients, plaintext) {
   return { alg: hybrid ? HYBRID_ALG : ALG, recipients: entries, nonce: b64url(nonce), ciphertext: b64url(ciphertext) };
 }
 
-// The most a sealed value may encode to under the hybrid construction, as the node's
-// Seal.max_hybrid_bytes: an X-Wing entry is about 3.2 KB of JSON and a relay takes 64 KiB of envelope
-// and body, so past this a body sealed to a large reader list would be refused too_large for good.
-export const MAX_HYBRID_BYTES = 57344;
+// Seal a JSON value to raw 1216-byte X-Wing keys under the hybrid alg (docs/protocol.md, Sealing):
+// a new body is sealed to X-Wing keys alone, so an X25519 recipient is refused.
+export async function seal(recipients, plaintext) {
+  if (!recipients.every((r) => r.length === xwing.PUBLIC_SIZE))
+    throw new Error("a new body is sealed to X-Wing keys alone");
+  return sealAnyKeyType(recipients, plaintext);
+}
 
-// A recipient as its holder publishes it: { x25519, xwing? }, raw bytes, the X-Wing key once the
-// holder publishes one (a member's card hybrid_key, a relay's, a phone's p2 code). `published` takes
-// the `x25519:` text and the `xwing:` text when there is one; one that does not decode reads as absent.
-export function published(x25519Text, xwingText) {
+// A recipient as its holder publishes it: { xwing }, the raw X-Wing key (a member's card hybrid_key,
+// a relay's, a phone's p2 code). `published` takes the `xwing:` text and answers undefined for one
+// that is absent or does not decode: such a holder is no recipient of a new body.
+export function published(xwingText) {
   let xwingRaw;
   try {
     xwingRaw = typeof xwingText === "string" ? keyRaw("xwing", xwingText) : undefined;
   } catch {
     xwingRaw = undefined;
   }
-  if (xwingRaw !== undefined && xwingRaw.length !== xwing.PUBLIC_SIZE) xwingRaw = undefined;
-  const x25519 = keyRaw("x25519", x25519Text);
-  return xwingRaw === undefined ? { x25519 } : { x25519, xwing: xwingRaw };
+  return xwingRaw !== undefined && xwingRaw.length === xwing.PUBLIC_SIZE ? { xwing: xwingRaw } : undefined;
 }
 
-// Seal to each recipient by the key it publishes: its X-Wing key when it publishes one, else its
-// X25519 key (docs/protocol.md, Moving sealing to the hybrid construction), so the alg is the hybrid
-// one only when every recipient publishes an X-Wing key. A value that would encode past [maxBytes]
-// that way is sealed to every recipient's X25519 key instead.
-export async function sealPublished(recipients, plaintext, maxBytes = MAX_HYBRID_BYTES) {
-  const preferred = recipients.map((r) => r.xwing ?? r.x25519);
-  const sealed = await seal(preferred, plaintext);
-  if (recipients.every((r) => r.xwing === undefined)) return sealed;
-  if (enc.encode(JSON.stringify(sealed)).length <= maxBytes) return sealed;
+// Seal to each recipient by the X-Wing key it publishes, under the hybrid alg.
+export async function sealPublished(recipients, plaintext) {
   return seal(
-    recipients.map((r) => r.x25519),
+    recipients.map((r) => r.xwing),
     plaintext,
   );
 }
@@ -240,10 +235,11 @@ export async function checkAnswer(payload, { mailKeys, ask }) {
   return payload.signed;
 }
 
-// `p2.` with the phone's X-Wing key after its Ed25519 and X25519 keys; `p1.` without one.
+// `p2.` with the phone's X-Wing key after its Ed25519 and X25519 keys.
 export async function pairingCode(ed25519Raw, x25519Raw, xwingRaw) {
-  const keys = xwingRaw ? concat(ed25519Raw, x25519Raw, xwingRaw) : concat(ed25519Raw, x25519Raw);
-  return `${xwingRaw ? "p2" : "p1"}.${b64url(keys)}.${b64url((await sha256(keys)).slice(0, 3))}`;
+  if (xwingRaw?.length !== xwing.PUBLIC_SIZE) throw new Error("a pairing code carries the phone's X-Wing key");
+  const keys = concat(ed25519Raw, x25519Raw, xwingRaw);
+  return `p2.${b64url(keys)}.${b64url((await sha256(keys)).slice(0, 3))}`;
 }
 
 // The phone's keys: the Ed25519 and X25519 private halves stay non-extractable in the browser
@@ -353,8 +349,8 @@ export async function verifyDevice(body) {
 }
 
 // A pick on an item choice, or an Acknowledge on a notice (docs/protocol.md, Items, Picks): the
-// decision names the item under "item" and is sealed to [recipients] ({ x25519, xwing? }, as
-// sealPublished takes them), the picker's own and, on another member's choice, its author's.
+// decision names the item under "item" and is sealed to [recipients] ({ xwing }, as sealPublished
+// takes them), the picker's own and, on another member's choice, its author's.
 export async function pickBody(recipients, item, option) {
   return { item, sealed: await sealPublished(recipients, { option }) };
 }

@@ -42,12 +42,12 @@ let section_json s =
 type action =
   | Page of { label : string; url : string }
   | Pick of {
-      keys : string list;  (** raw X25519 keys the pick is sealed to *)
+      keys : Seal.published list;  (** the keys the pick is sealed to *)
       options : Ask.choice list;
       default : string option;
       deadline : string option;
     }
-  | Acknowledge of { keys : string list }
+  | Acknowledge of { keys : Seal.published list }
 
 type entry = {
   item : string;  (** the item's id on the member's node *)

@@ -50,23 +50,33 @@ export async function read(): Promise<Phone> {
  * notice is sealed to the member alone.
  */
 export async function answerBody(e: Enrollment, item: PhoneItem, option: string): Promise<object | string> {
-  if (item.kind === 'notice' || item.author === e.identity) return pickBody([own(e)], item.hash, option);
+  const me = own(e);
+  if (me === undefined) return REPAIR_WORDS;
+  if (item.kind === 'notice' || item.author === e.identity) return pickBody([me], item.hash, option);
   if (item.authorCard === undefined) return 'The member who wrote this choice has no card to seal a pick to.';
-  return pickBody([own(e), published(item.authorCard, item.authorHybridCard)], item.hash, option);
+  const author = published(item.authorHybridCard);
+  if (author === undefined) return noHybridWords('The member who wrote this choice');
+  return pickBody([me, author], item.hash, option);
 }
 
 /**
- * The member as a recipient of what this phone seals: by the hybrid key when the enrollment handed
- * one over, so the phone reads back what it wrote; else by the X25519 key (docs/protocol.md, Moving
- * sealing to the hybrid construction). Another reader is sealed to by the keys their card names.
+ * The member as a recipient of what this phone seals: by the hybrid key the enrollment handed over,
+ * so the phone reads back what it wrote. A new body is sealed to X-Wing keys alone (docs/protocol.md,
+ * Sealing), so a phone paired with a p1 code, which holds none, seals nothing and pairs again.
+ * Another reader is sealed to by the hybrid key their card names.
  */
-function own(e: Enrollment): Published {
-  return e.hybrid === undefined ? { x25519: e.encryptionPublic } : { x25519: e.encryptionPublic, xwing: e.hybrid.public };
+function own(e: Enrollment): Published | undefined {
+  return e.hybrid === undefined ? undefined : { xwing: e.hybrid.public };
 }
 
-/** Why a phone paired with a p1 code pairs again once the member's card names a hybrid key (DIG-616). */
+/** Why nothing is sealed to a reader whose newest card names no hybrid key: they upgrade first. */
+function noHybridWords(who: string): string {
+  return who + "'s card names no hybrid key yet, so nothing can be sealed to them until they update Digestif.";
+}
+
+/** Why a phone paired with a p1 code pairs again: it holds no hybrid key, so it opens and seals nothing new (DIG-616, DIG-617). */
 export const REPAIR_WORDS =
-  "Your machine now seals to a newer key this phone does not hold, so new items will not open here. Pair again, then on your laptop open Settings, then Phones: add the new code and remove this phone's old entry.";
+  "Your machine now seals to a newer key this phone does not hold, so new items will not open here and this phone cannot answer. Pair again, then on your laptop open Settings, then Phones: add the new code and remove this phone's old entry.";
 
 /** Why the phone cannot answer a circle question yet: its answer is plaintext, and the machine has not shared its deny list. */
 export const CIRCLE_ANSWER_ON_MACHINE =
@@ -77,8 +87,7 @@ export const CIRCLE_ANSWER_ON_MACHINE =
  * through the deny layer the member's node shared, as the machine checks every answer before it
  * signs one: on a circle question the signed plaintext, which needs that layer; on a question
  * addressed to them by name the question's own `to` and the words sealed to every reader of it,
- * each by the card keys from their newest card (its hybrid key when it names one) and the member by
- * their own. A trip names the rule
+ * each by the hybrid key their newest card names and the member by their own. A trip names the rule
  * that tripped, never the words. ISS-52907
  */
 export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: string, deny?: DenyLayer): Promise<object | string> {
@@ -91,11 +100,17 @@ export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: strin
     if (rule !== undefined) return 'Refused before signing: ' + rule + '.';
   }
   if (item.to === 'circle') return { item: item.hash, text: words, voice: 'person' };
+  const me = own(e);
+  if (me === undefined) return REPAIR_WORDS;
   const keys: Published[] = [];
   for (const r of item.readers) {
-    if (r.identity === e.identity) keys.push(own(e));
+    if (r.identity === e.identity) keys.push(me);
     else if (r.card === undefined) return (r.name ?? 'A member it is addressed to') + ' has no card to seal an answer to.';
-    else keys.push(published(r.card, r.hybridCard));
+    else {
+      const k = published(r.hybridCard);
+      if (k === undefined) return noHybridWords(r.name ?? 'A member it is addressed to');
+      keys.push(k);
+    }
   }
   return { item: item.hash, to: item.to, sealed: await sealPublished(keys, { text: words, voice: 'person' }) };
 }

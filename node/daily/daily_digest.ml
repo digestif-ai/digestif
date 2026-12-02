@@ -129,12 +129,12 @@ let append (node : Node.t) ~member_key (a : Asks.t) =
    finds it, so it is in the member's Inbox at once rather than at the digest hour. Answers the
    hashes appended. *)
 let append_open (node : Node.t) =
-  match Node.encryption_key node with
+  match Result.bind (Node.encryption_key node) Seal.published_of_key with
   | Error _ -> []
-  | Ok enc ->
+  | Ok member_key ->
       List.filter_map
         (fun (a : Asks.t) ->
-          match append node ~member_key:(Seal.published_of_key enc) a with
+          match append node ~member_key a with
           | Ok h -> Some h
           | Error e ->
               Printf.eprintf "%s digest: ask %s: %s\n" (Time_fmt.now ()) a.key e;
@@ -146,14 +146,13 @@ let append_open (node : Node.t) =
    hold it. *)
 let ask_now (node : Node.t) ~key (ask : Ask.t) =
   let* encryption = Node.encryption_key node in
+  let* member_key = Seal.published_of_key encryption in
   Log.transaction node.log (fun () ->
       let* key = Asks_mail.add ~key node.log ask in
       let* a =
         Option.to_result ~none:("no ask " ^ key) (Asks.find node.log key)
       in
-      let* hash =
-        append node ~member_key:(Seal.published_of_key encryption) a
-      in
+      let* hash = append node ~member_key a in
       set_carried node (key :: List.filter (( <> ) key) (carried node));
       Ok hash)
 
@@ -235,7 +234,9 @@ let register_resign_check () =
 
 let () = register_resign_check ()
 
-(* The relay whose relay body says mailer: true and carries its encryption key. *)
+(* The relay whose relay body says mailer: true and carries its encryption key, with the hybrid key
+   the digest and the mail request are sealed to. A mailing relay that publishes none is named, since
+   its operator has to upgrade it before it mails again. *)
 let mailer (node : Node.t) (fold : Fold.t) =
   let ours =
     List.map (fun (r : Log.relay_row) -> r.url) (Log.relays node.log)
@@ -258,9 +259,14 @@ let mailer (node : Node.t) (fold : Fold.t) =
             ("the mailing relay "
             ^ fst (List.hd candidates)
             ^ " is not one of this node's relays")
-      | Some (url, (key, hybrid)) ->
-          let* raw = Keys.decode_x25519 key in
-          Ok (url, Seal.published ~x25519:raw ?hybrid ()))
+      | Some (url, (_, hybrid)) -> (
+          match Seal.published hybrid with
+          | Some k -> Ok (url, k)
+          | None ->
+              Error
+                ("the mailing relay " ^ url
+               ^ " publishes no hybrid key; its operator upgrades it and \
+                  writes its relay message again")))
 
 let card_of (fold : Fold.t) author =
   Option.bind (Fold.identity_of fold author) (fun id ->
@@ -597,8 +603,7 @@ let write ?machine (node : Node.t) ~now =
     | Some { role = Mail; revoked_by = None; _ } -> Ok ()
     | _ -> Error "this machine's mail key is not admitted yet"
   in
-  let member_key = encryption.public in
-  let member = Seal.published_of_key encryption in
+  let* member_key = Seal.published_of_key encryption in
   let report_path = Digestif_update.Schedule.report_path node.dir in
   let updates =
     Digestif_update.Report.digest_section
@@ -691,7 +696,7 @@ let write ?machine (node : Node.t) ~now =
                 Digest.write ~device_key ~seq ?prev ~epoch:fold.epoch
                   ~created_at ~date:(local_date now) ~to_
                   ~subject:(subject ~now) ~sections ~inbox ~mail_key
-                  ~next_mail_seq:(Mail_key.next_seq node) ~member_key:member
+                  ~next_mail_seq:(Mail_key.next_seq node) ~member_key
                   ~mailer_key ())
           in
           let digest = Node.store node w.signed in

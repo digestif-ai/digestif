@@ -2838,13 +2838,17 @@ module Pause = struct
       | None -> ()
       | Some a -> (
           let via =
-            match (a.envelope, Node.encryption_key c.node) with
-            | Some ask, Ok enc -> (
+            match
+              ( a.envelope,
+                Result.bind
+                  (Node.encryption_key c.node)
+                  Digestif_mail.Seal.published_of_key )
+            with
+            | Some ask, Ok own -> (
                 match
                   sign c ~kind:"decision"
-                    (Digestif_mail.Ask.pick_body
-                       ~keys:[ Digestif_mail.Seal.published_of_key enc ]
-                       ~item:ask ~option:unpause)
+                    (Digestif_mail.Ask.pick_body ~keys:[ own ] ~item:ask
+                       ~option:unpause)
                 with
                 | Ok d -> Some (Asks.Decision d)
                 | Error e ->
@@ -3120,33 +3124,57 @@ module Inbox = struct
           List.find_opt (fun (x : I.close) -> x.c_hash = h) closes)
         close_counts I.decide_close
 
-  (* The recipients a named body is sealed to: [readers], deduplicated, each by the keys its newest
-     card publishes, so a reader whose card names a hybrid key gets an X-Wing entry and any other an
-     X25519 one (Seal.seal_published); the first identity with no published card when one has
-     none. *)
+  (* Why a named body cannot be sealed to its readers: one has no published card, one's newest card
+     names no hybrid key (they upgrade, and their node writes the card again), or there are more
+     readers than a body fits (Seal.max_recipients). *)
+  type unsealable = No_card of string | No_hybrid of string | Too_many of int
+
+  (* The recipients a named body is sealed to: [readers], deduplicated, each by the X-Wing key its
+     newest card publishes (Seal.seal_published). *)
   let keys_for c readers =
-    List.fold_right
-      (fun id acc ->
-        let* acc = acc in
-        match
-          Option.bind (card c id) (fun (k : Bodies.card) ->
-              Option.map
-                (fun x25519 ->
-                  Digestif_mail.Seal.published ~x25519 ?hybrid:k.card_hybrid_key
-                    ())
-                (Content.raw_x25519 k.encryption_key))
-        with
-        | Some k -> Ok (k :: acc)
-        | None -> Error id)
-      (List.sort_uniq compare readers)
-      (Ok [])
+    let readers = List.sort_uniq compare readers in
+    let n = List.length readers in
+    if n > Digestif_mail.Seal.max_recipients then Error (Too_many n)
+    else
+      List.fold_right
+        (fun id acc ->
+          let* acc = acc in
+          match card c id with
+          | None -> Error (No_card id)
+          | Some (k : Bodies.card) -> (
+              match Digestif_mail.Seal.published k.card_hybrid_key with
+              | Some p -> Ok (p :: acc)
+              | None -> Error (No_hybrid id)))
+        readers (Ok [])
 
   let readers (r : I.row) = r.author :: Item.to_list r.to_
 
-  let no_card _ =
-    invalid "no_card"
-      "Everyone it is addressed to needs a published card before it can be \
-       sealed."
+  (* What the member reads when a named body cannot be sealed: who holds it up, by name. *)
+  let unsealable_words c = function
+    | No_card id ->
+        ( "no_card",
+          fst (names c id)
+          ^ " has not published a card yet, so nothing can be sealed to them."
+        )
+    | No_hybrid id when self_identity c = Some id ->
+        ( "no_hybrid_key",
+          "Your card names no hybrid key yet, so nothing can be sealed to you. \
+           Run digestif hybrid-key with your recovery phrase on stdin; the \
+           next pass publishes it on your card." )
+    | No_hybrid id ->
+        ( "no_hybrid_key",
+          fst (names c id)
+          ^ "'s card names no hybrid key yet, so nothing can be sealed to them \
+             until they update Digestif." )
+    | Too_many n ->
+        ( "too_many_readers",
+          Printf.sprintf
+            "A sealed item reaches at most %d members; this one names %d."
+            Digestif_mail.Seal.max_recipients n )
+
+  let no_card c e =
+    let code, words = unsealable_words c e in
+    invalid code words
 
   (* DIG-99: the order follow-ups are listed in, the phone's followUpOrder: one signed in the Z
      form first, by its signed time and then hash; any other after, by its time and hash as bytes. *)
@@ -4335,7 +4363,7 @@ module Inbox = struct
                 (keys_for c (readers r))
         in
         match body with
-        | Error id -> no_card id
+        | Error e -> no_card c e
         | Ok body -> (
             (* The draft is stamped with its envelope before anything is told of the write: a pass
                on_write runs (the demo's send_notes) indexes the Inbox, and would open the new
@@ -4550,7 +4578,7 @@ module Inbox = struct
           | Error (`Refused rule) ->
               invalid ~field:"text" "refused"
                 ("Refused before signing: " ^ rule ^ ".")
-          | Error (`No_card id) -> no_card id
+          | Error (`No_card e) -> no_card c e
           | Error (`Not_signed e) -> invalid "not_signed" e
           | Ok _ ->
               if r.item.kind = "question" && not (own c r) then
@@ -4577,7 +4605,7 @@ module Inbox = struct
         when List.exists (fun (x : Item.option_) -> x.id = o) r.item.options ->
           sent_only r (fun h ->
               match keys_for c [ me; r.author ] with
-              | Error id -> no_card id
+              | Error e -> no_card c e
               | Ok keys -> (
                   match
                     sign c ~kind:"decision"
@@ -4638,7 +4666,7 @@ module Inbox = struct
                         (fun keys -> fields ~to_:r.to_ ~keys ())
                         (keys_for c (readers r))
                 in
-                match Result.map_error no_card body with
+                match Result.map_error (no_card c) body with
                 | Error e -> e
                 | Ok body -> (
                     match sign c ~kind:"item_close" body with
@@ -4710,10 +4738,8 @@ module Inbox = struct
           Ok id)
         else
           match
-            sign c ~kind:"item"
-              (Item.item_body ~to_
-                 ~keys:[ Digestif_mail.Seal.published_of_key enc ]
-                 item)
+            Result.bind (Digestif_mail.Seal.published_of_key enc) (fun own ->
+                sign c ~kind:"item" (Item.item_body ~to_ ~keys:[ own ] item))
           with
           | Error e -> Error e
           | Ok hash ->
@@ -4818,18 +4844,17 @@ module Inbox = struct
           match r.hash with
           | None -> None
           | Some _ -> (
-              (* A pick an answer link pre-signs is sealed to X25519 keys (Link.presign_pick). *)
+              (* A pick an answer link pre-signs is sealed as every pick is (Link.presign_pick). *)
               match keys_for c [ me; r.author ] with
-              | Ok k ->
-                  Some
-                    (List.map
-                       (fun (p : Digestif_mail.Seal.published) ->
-                         p.x25519_public)
-                       k)
+              | Ok k -> Some k
               | Error _ -> (
                   (* An own item, the node's included: the member's own key alone. *)
                   match encryption c with
-                  | Some enc when r.author = me -> Some [ enc.public ]
+                  | Some enc when r.author = me ->
+                      Result.to_option
+                        (Result.map
+                           (fun k -> [ k ])
+                           (Digestif_mail.Seal.published_of_key enc))
                   | _ -> None))
         in
         let action =
@@ -5762,7 +5787,7 @@ module Inbox_agent = struct
             Ok `Sent
         | Error (`Refused rule) ->
             keep (Some ("Refused before signing: " ^ rule ^ "."))
-        | Error (`No_card id) -> keep (Some (id ^ " has no published card."))
+        | Error (`No_card e) -> keep (Some (snd (Inbox.unsealable_words c e)))
         | Error (`Not_signed e) -> keep (Some e))
 
   (* One item the agent wrote: an intro, a share or a behavior as a draft its member sends; work as
@@ -7873,7 +7898,7 @@ module Approvals = struct
                     List.sort_uniq compare (me :: (admin_ids @ more))
                   in
                   match Inbox.keys_for c readers with
-                  | Error id -> Inbox.no_card id
+                  | Error e -> Inbox.no_card c e
                   | Ok keys -> (
                       let wire =
                         `Assoc
@@ -7905,7 +7930,7 @@ module Approvals = struct
   (* An answer sealed to the approval's readers. *)
   let write_answer c (a : A.row) reply =
     match Inbox.keys_for c a.readers with
-    | Error id -> Inbox.no_card id
+    | Error e -> Inbox.no_card c e
     | Ok keys -> (
         match
           sign c ~kind:"approval_answer"
@@ -8472,9 +8497,7 @@ module Review = struct
                   List.sort_uniq compare ((me :: v.admins) @ [ k.key ])
                 in
                 match (Inbox.keys_for c readers, Node.device_key c.node) with
-                | Error who, _ ->
-                    invalid "no_card"
-                      (fst (names c who) ^ " has not published a card yet.")
+                | Error e, _ -> Inbox.no_card c e
                 | _, Error e -> invalid "not_signed" e
                 | Ok keys, Ok device -> (
                     let keep =

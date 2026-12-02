@@ -25,7 +25,12 @@ let other name agent =
     agent;
     identity = Crypto.generate_signing_key ();
     device = Crypto.generate_signing_key ();
-    enc = Result.get_ok (Crypto.encryption_key_of_secret (Crypto.random 32));
+    enc =
+      Result.get_ok
+        (Crypto.encryption_key_of_secret
+           ~hybrid:
+             (Result.get_ok (Crypto.hybrid_key_of_secret (Crypto.random 32)))
+           (Crypto.random 32));
   }
 
 (* Every table the demo writes, cleared for a reset; the UI's sessions and address survive it. *)
@@ -309,7 +314,8 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   let card m h =
     write m.device ~created_at:(at h) "card"
       (Bodies.make_card ~name:m.name ~agent_name:m.agent
-         ~encryption_key:(enc_public m) ())
+         ~encryption_key:(enc_public m) ?hybrid_key:(Keys.hybrid_public m.enc)
+         ())
   in
   let* _ = card ada 599.9 in
   let* _ = card ben 589.9 in

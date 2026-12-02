@@ -999,16 +999,25 @@ To seal a JSON plaintext `P` to recipient keys `R1..Rn`:
 4. `alg` is `xwing-hkdf-sha256-a256gcm` when every recipient is an `xwing:` key, and
    `x25519-hkdf-sha256-a256gcm` otherwise.
 
+**A new body is hybrid only.** A writer seals to `xwing:` keys alone, so every body it writes is
+under `xwing-hkdf-sha256-a256gcm`. A recipient that publishes no hybrid key is refused, named, and
+sealed to by no other key: a member whose newest card names no `hybrid_key` updates Digestif (its node
+writes the card again), a mailing relay whose newest `relay` message names none is upgraded by its
+operator, a machine that holds none yet takes it from the phrase (`digestif hybrid-key`), and a phone
+paired with a `p1` code pairs again. A body names at most 16 recipients: each X-Wing entry is about
+3.2 KB of JSON and a relay takes 64 KiB of envelope and body (Relay limits), so a writer refuses a
+named item, approval or Keep to more readers than that before it signs.
+
 A reader finds its own key in `recipients`, preferring its `xwing:` key's entry when the body names
 both of its keys, recomputes `W`, unwraps `K` and decrypts. Under the hybrid alg an `x25519:` entry
 opens nothing: that alg says every recipient's key survives a break of X25519. The recipient keys
 are in the clear: a relay host sees whom a sealed body is for, never what it says.
 
-The alg names the hybrid construction only when the whole body is hybrid, so a reader on a release
-that knows X25519 alone, which refuses any other alg, still opens a body sealed to its X25519 key
-beside another recipient's X-Wing key, and passes over the entry it cannot read. Each recipient's
-entry is about 3.2 KB of JSON under X-Wing (a 1494-character encapsulation, 1120 bytes in base64url,
-and a 1622-character key), against about 200 bytes under X25519.
+A reader opens both algs: bodies sealed under the X25519 alg, to X25519 keys alone or to an X25519
+key beside another recipient's X-Wing key, were written before every holder published a hybrid key,
+and stay in every log. Each recipient's entry is about 3.2 KB of JSON under X-Wing (a 1494-character
+encapsulation, 1120 bytes in base64url, and a 1622-character key), against about 200 bytes under
+X25519.
 
 Every primitive but ML-KEM is WebCrypto's (X25519, HKDF-SHA256, AES-256-GCM). WebCrypto has no
 ML-KEM, so the mailing relay's Worker and the phone run ML-KEM-768, SHA3 and SHAKE in plain
@@ -1031,14 +1040,7 @@ deployed nodes:
    keeps working. A member is sealed to by the keys their newest card names, a mailing relay by its
    newest `relay` message, and a writer's own member key by the hybrid key it holds. Every writer
    follows the rule: the node's items, answers, closes, picks, approvals and keeps, its own asks and
-   deny list, the digest and its mail request, and the phone's picks and answers. Two exceptions:
-   - A sealed value that would encode past 56 KiB with its X-Wing entries is sealed to every
-     recipient's `x25519:` key instead, since each X-Wing entry is about 3.2 KB of JSON and a relay
-     takes 64 KiB of envelope and body (Relay limits). Seventeen X-Wing recipients fit.
-   - A pick an answer link pre-signs stays under the X25519 construction: a digest carries one per
-     option, and an X-Wing entry in each would leave a 64 KiB digest room for a handful of Inbox
-     entries. The link's secret reaches the mailing relay only inside the hybrid-sealed digest and
-     mail request.
+   deny list, the digest and its mail request, and the phone's picks and answers.
 
    A `relay` message written before its relay published a hybrid key names the X25519 key alone, so
    the relay's operator (whose device wrote its newest `relay` message) writes it again with the
@@ -1046,7 +1048,11 @@ deployed nodes:
    once a day. A phone paired with a `p1` code holds no hybrid key, so once the member's card names
    one, the phone asks the member to pair it again: it forgets its keys and shows a `p2` code.
 4. **Sealing under the X25519 construction stops** once every member, mailing relay and phone holds a
-   hybrid key. Opening a body sealed under it does not stop.
+   hybrid key: a new body is hybrid only (Sealing), and a recipient with no hybrid key is refused by
+   name. A pick an answer link pre-signs is sealed like every other pick, so each link carries an
+   X-Wing entry per recipient and a digest fits fewer Inbox entries (The digest). A
+   pairing code without the phone's X-Wing key (`p1`) is refused. Opening a body sealed under the
+   X25519 construction does not stop.
 
 **What this does not reach.** A body sealed to an X25519 key, under either alg, is open to whoever
 breaks X25519, and a quantum computer running Shor's algorithm does. Every body sealed before a
@@ -1071,7 +1077,7 @@ and a second envelope with a `seq` already held is a `fork`.
 ```json
 {
   "date": "2026-10-29",
-  "sealed": { "alg": "x25519-hkdf-sha256-a256gcm", "recipients": [ "<member card key>", "<mailing relay key>" ] },
+  "sealed": { "alg": "xwing-hkdf-sha256-a256gcm", "recipients": [ "<member hybrid key>", "<mailing relay hybrid key>" ] },
   "links": [
     { "id": "<base64url, 16 bytes>", "ask": "sha256:<choice or notice hash>",
       "expires_at": "2026-11-01T15:00:00.000Z", "sealed_answer": "<base64url>" }
@@ -1283,18 +1289,18 @@ circle does not move a phone that keeps one.
    the 32-byte X25519 public key and the 1216-byte X-Wing public key>.<base64url of the first 3
    bytes of the sha256 of those 1280 bytes>`. The check catches a mistyped or truncated paste; the
    code is pasted, and whitespace or line breaks a paste picked up are ignored. A phone app before
-   the hybrid key shows `p1.` with the first 64 bytes alone, which a node still takes.
+   the hybrid key shows `p1.` with the first 64 bytes alone, which a node refuses, saying the app is
+   reloaded for a `p2` code: nothing would seal its enrollment under the hybrid alg.
 2. The member pastes the code into the local UI. The node derives the identity key from the phrase,
    signs a `device` body admitting the phone's key with `role: "device"`, and adds an `enrollment`
-   field outside the signed triple. For a `p2` code it is sealed to the phone's X-Wing key alone,
-   the plaintext `{ "encryption_key": "<the member's X25519 private key, base64url>",
-   "hybrid_key": "<the member's X-Wing decapsulation key, base64url>", "identity_key", "relays" }`.
-   For a `p1` code it is sealed to the phone's X25519 key and carries no `hybrid_key`, since anything
-   sealed to an X25519 key alone is open to whoever breaks X25519. The laptop's device key appends it.
+   field outside the signed triple, sealed to the phone's X-Wing key alone, the plaintext
+   `{ "encryption_key": "<the member's X25519 private key, base64url>", "hybrid_key": "<the member's
+   X-Wing decapsulation key, base64url>", "identity_key", "relays" }`. The laptop's device key
+   appends it.
 3. The phone signs `GET /v0/envelopes` with its own key until the relay admits it, finds its
-   `device` envelope, opens the enrollment and keeps the encryption key in IndexedDB, and the
-   hybrid key beside it when the enrollment carries one. A phone paired with a `p1` code holds no
-   hybrid key: pairing it again is how it gets one.
+   `device` envelope, opens the enrollment and keeps the encryption and hybrid keys in IndexedDB. A
+   phone paired with a `p1` code before the node refused one holds no hybrid key, so it opens no
+   new body and seals nothing: it asks the member to pair it again, which is how it gets one.
 
 From then on the phone reads the member's Inbox: every `item` another member addressed to the
 circle, read as the signed plaintext it is; every `item` addressed to the member by name, opened with
@@ -1480,7 +1486,7 @@ The repo's conformance suite runs these against any relay and any node:
   bound to an identity, and authored by a device of the identity its key is bound to, revokes a
   member whose identity holds no key of the set; one of an identity a key of the set is bound to, by
   a key outside the set, or authored by another member's device is refused.
-- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, and one sealed to its X25519 key beside another recipient's X-Wing key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
+- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
 - Keep: a relay accepts a `keep` from an admitted author as content, checking only the envelope, and
   serves it, its sealed body intact, to a reader admitted before it; a node honours a Keep only from
   a device of an identity bound to a key of the signer set at its `created_at`, and ignores any

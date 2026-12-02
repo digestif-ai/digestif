@@ -129,6 +129,20 @@ secret is in that file, in the same form, and opens with it every body sealed to
 
 `keys`, `faults`, `gaps` and `keeps` may come in any order; the suite sorts them. `feed` order is checked.
 
+The suite also runs the command with
+
+```
+seal --plaintext-file <file> --recipients-file <file>
+```
+
+The first file holds a JSON plaintext; the second a JSON list of recipients, each as a card or a
+`relay` message names it: `{ "encryption_key": "x25519:...", "hybrid_key": "xwing:..." }`, the
+`hybrid_key` absent for a recipient that publishes none. The node seals the plaintext the way it
+seals every new body (docs/protocol.md, Sealing), prints the sealed value on stdout and exits 0. When
+a recipient publishes no hybrid key the node refuses: it prints nothing on stdout and exits nonzero,
+naming the recipient on stderr. `node.seal.hybrid-only` checks that the value is under the hybrid alg,
+names each recipient's X-Wing key and no X25519 key, and opens with each X-Wing key.
+
 ## Self-test
 
 ```sh
