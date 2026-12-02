@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { fileAll, lockTiming, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
+import { fileAll, lockTiming, processStart, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
 
 let dir = "";
 let calls: string[] = [];
@@ -178,6 +178,38 @@ test("a lock whose owner is another live run, touched lately, is not taken", asy
   rmSync(lock, { recursive: true });
   await waiting;
   assert.equal(got, true);
+});
+
+test("a live holder whose recorded start matches its process keeps its lock however long it goes untouched (a suspended filing)", async () => {
+  const start = processStart(process.ppid);
+  assert.notEqual(start, undefined, "ps reads the parent's start");
+  const lock = leave(`${process.ppid} live-token ${start}`, 3 * 60 * 60 * 1000);
+  let got = false;
+  const waiting = withFilingLock(dir, async () => {
+    got = true;
+  });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(got, false, "not taken: the same process still holds it");
+  rmSync(lock, { recursive: true });
+  await waiting;
+  assert.equal(got, true);
+});
+
+test("a live pid whose start differs from the recorded one is a reused number, and its lock is taken though touched lately", async () => {
+  const start = processStart(process.ppid);
+  assert.notEqual(start, undefined);
+  leave(`${process.ppid} old-token ${start! - 60 * 60 * 1000}`, 1000);
+  let got = false;
+  await withFilingLock(dir, async () => {
+    got = true;
+  });
+  assert.equal(got, true);
+});
+
+test("processStart reads this process's own start to within the slack ps allows", () => {
+  const start = processStart(process.pid);
+  assert.notEqual(start, undefined);
+  assert.ok(Math.abs(start! - performance.timeOrigin) <= 3000, `${start} vs ${performance.timeOrigin}`);
 });
 
 test("a waiter whose new lock directory turns out to hold a live owner file never overwrites it, and waits", async () => {

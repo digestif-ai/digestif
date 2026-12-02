@@ -27,6 +27,7 @@
 // filed. Each practice carries the credit to its author, written and checked here as a filed idea's
 // is, with `adopted` saying how; the node sends it only once it saves the line (ISS-85004).
 
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -395,13 +396,38 @@ export const lockTiming = { heartbeatMs: 10 * 1000, staleMs: 2 * 60 * 1000 };
 /** The tokens of the locks this process holds now: an owner file with this pid and another token was left by an earlier run. */
 const heldHere = new Set<string>();
 
-/** Whether the owner `held` of a lock last touched at `touched` (ms) is gone, so the lock may be taken over. */
+/** When this process started, in ms since the epoch: recorded in a lock's owner file so a waiter can tell this run from a later process reusing its pid. */
+const startedHere = Math.round(performance.timeOrigin);
+/** How far apart two readings of one process's start (ms) may be: `ps` reports elapsed time in whole seconds. */
+const START_SLACK_MS = 3000;
+
+/** When process `pid` started (ms since the epoch), from `ps -o etime=` (`[[dd-]hh:]mm:ss`); undefined when it cannot be read. */
+export function processStart(pid: number): number | undefined {
+  const r = spawnSync("/bin/ps", ["-o", "etime=", "-p", String(pid)], { encoding: "utf8", timeout: 5000 });
+  const m = r.status === 0 ? /^\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s*$/.exec(r.stdout) : null;
+  if (m === null) return undefined;
+  const [days, hours, minutes, seconds] = [m[1], m[2], m[3], m[4]].map((x) => Number(x ?? "0")) as [number, number, number, number];
+  return Date.now() - (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+}
+
+/**
+ * Whether the owner `held` of a lock last touched at `touched` (ms) is gone, so the lock may be taken over.
+ * A live pid is its holder's while that process's start matches the one the owner file records, and its
+ * lock is then never taken however long it goes untouched: a holder suspended mid-filing (a sleeping
+ * machine) keeps it, so no second filing runs beside it. A live pid with a different start is a later
+ * process reusing the number. Only when the start cannot be compared (no recorded start, or `ps`
+ * unreadable) does an untouched lock count as left after staleMs.
+ */
 function lockLeft(held: string | undefined, touched: number): boolean {
-  const [pidText, token] = (held ?? "").split(" ");
+  const [pidText, token, startText] = (held ?? "").split(" ");
   if (pidText === undefined || !/^[1-9]\d*$/.test(pidText) || token === undefined || token === "") return Date.now() - touched > LOCK_UNOWNED_MS;
   const pid = Number(pidText);
-  if (pid === process.pid && !heldHere.has(token)) return true;
-  return !alive(pid) || Date.now() - touched > lockTiming.staleMs;
+  if (pid === process.pid) return !heldHere.has(token);
+  if (!alive(pid)) return true;
+  const recorded = startText !== undefined && /^\d+$/.test(startText) ? Number(startText) : undefined;
+  const now = recorded === undefined ? undefined : processStart(pid);
+  if (recorded !== undefined && now !== undefined) return Math.abs(now - recorded) > START_SLACK_MS;
+  return Date.now() - touched > lockTiming.staleMs;
 }
 
 /**
@@ -409,7 +435,7 @@ function lockLeft(held: string | undefined, touched: number): boolean {
  * retry's) takes, so no two of them file at once (DIG-824). A lock directory is made atomically and
  * holds its holder's pid and a token; the holder touches it every few seconds while `fn` runs. A lock
  * is taken over only when its holder is gone (its process is, or it is this process's and no longer
- * held here, or it has not been touched for LOCK_STALE_MS), by renaming it away first so that two
+ * held here, or its pid now names a process that started at another time, or, where that cannot be read, it has not been touched for staleMs), by renaming it away first so that two
  * waiters never both remove it. The holder lets go of its own lock only.
  */
 export async function withFilingLock<T>(stateDir: string, fn: () => Promise<T>): Promise<T> {
@@ -417,7 +443,7 @@ export async function withFilingLock<T>(stateDir: string, fn: () => Promise<T>):
   const lock = join(stateDir, "filing.lock");
   const owner = join(lock, "owner");
   const token = randomUUID();
-  const mine = `${process.pid} ${token}`;
+  const mine = `${process.pid} ${token} ${startedHere}`;
   for (;;) {
     try {
       mkdirSync(lock);
