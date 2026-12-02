@@ -1772,14 +1772,20 @@ let circle_node_ops ~machine ~stand_in (base : U.Supervisor.ops) :
 
 (* This binary's launcher at the node's fixed path (Launcher), when the one there was built from
    other source. A launcher that cannot be written leaves the service starting the supervisor
-   directly, as before there was one. *)
-let ensure_launcher dir =
+   directly, as before there was one; [launcher_written] says whether it was, so a caller can try
+   again. *)
+let launcher_written dir =
   match U.Launcher.ensure dir with
   | Ok U.Launcher.Installed ->
       Printf.printf "%s service: installed the launcher %s\n%!"
-        (Time_fmt.now ()) (U.Launcher.path dir)
-  | Ok (Unchanged | Not_used) -> ()
-  | Error e -> Printf.eprintf "%s service: %s\n%!" (Time_fmt.now ()) e
+        (Time_fmt.now ()) (U.Launcher.path dir);
+      true
+  | Ok (Unchanged | Not_used) -> true
+  | Error e ->
+      Printf.eprintf "%s service: %s\n%!" (Time_fmt.now ()) e;
+      false
+
+let ensure_launcher dir = ignore (launcher_written dir)
 
 (* The service's process (Supervisor): the last healthy release's binary, running the current one,
    and under the machine's service every circle folder's node beside it (Circle_nodes). *)
@@ -3006,16 +3012,22 @@ let refresh_service dir =
    supervisor: a node an update brought to a release carrying the launcher runs on under a
    supervisor that never wrote one until its next login. So the node launchd started writes it
    too, once its own release is good, and names it in the plist (refresh_service), which launchd
-   reads at the next load, which reload_service asks for. [done_] keeps it to once per process.
-   DIG-498 *)
-let launcher_once_good ~done_ machine =
+   reads at the next load, which reload_service asks for. [next] is when it may try: once written
+   it never tries again in this process, and a write that fails tries again after
+   [launcher_retry_after] rather than leaving the plist starting the supervisor directly until the
+   process restarts. DIG-498 *)
+let launcher_retry_after = 300.0
+
+let launcher_once_good ~next machine =
+  let now = Unix.gettimeofday () in
   if
-    (not !done_)
+    now >= !next
     && Sys.getenv_opt "XPC_SERVICE_NAME" = Some (Service.label_of machine)
     && U.Launcher.runs_good ~exe:(exe ()) machine
   then begin
-    done_ := true;
-    ensure_launcher machine;
+    next :=
+      if launcher_written machine then Float.infinity
+      else now +. launcher_retry_after;
     refresh_service (Some machine)
   end
 
@@ -3415,7 +3427,7 @@ let run =
           (* Sleep in short steps and compare wall clocks: a jump means the machine slept, so sync
              now and look for a release. *)
           let last = ref (Unix.gettimeofday ()) in
-          let launcher_done = ref false in
+          let launcher_next = ref 0.0 in
           let reload_checked = ref None in
           while not !stop do
             (* Measured across the sleep alone: a long pass or update check before it is not a
@@ -3441,7 +3453,7 @@ let run =
               pass ()
             end;
             report_finished (B.reap behaviors);
-            launcher_once_good ~done_:launcher_done machine;
+            launcher_once_good ~next:launcher_next machine;
             if not !stop then
               reload_service ~checked:reload_checked
                 ~busy:(fun () -> B.busy behaviors)
