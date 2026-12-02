@@ -1989,6 +1989,29 @@ let test_signers_channel () =
     "the build's set refuses the new set's release" 1 (verify "");
   Alcotest.(check int)
     "the channel's chain accepts it" 0
+    (verify ("--channel " ^ Filename.quote dir));
+  let index = path "index.json" in
+  let listed = In_channel.with_open_bin index In_channel.input_all in
+  write_file index
+    (Yojson.Safe.to_string
+       (match Yojson.Safe.from_string listed with
+       | `Assoc fields ->
+           `Assoc
+             (List.remove_assoc "revocations" fields
+             @ [
+                 ( "revocations",
+                   `List
+                     [
+                       `Assoc
+                         [
+                           ("document", `String "revocations/gone.json");
+                           ("signatures", `String "revocations/gone.sig.json");
+                         ];
+                     ] );
+               ])
+       | _ -> Alcotest.fail "index.json is not an object"));
+  Alcotest.(check int)
+    "a listed revocation it cannot read refuses" 1
     (verify ("--channel " ^ Filename.quote dir))
 
 let test_signer_halt () =
@@ -6067,6 +6090,7 @@ let empty_channel : Feed.t =
     recalls = [];
     signer_sets = [];
     problems = [];
+    trust_problems = [];
   }
 
 let run_out_of_date ?(running = "0.2.0") ?(channel = Ok empty_channel) ~gh self

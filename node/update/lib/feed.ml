@@ -218,6 +218,10 @@ type t = {
           (Policy.adopt_sets). *)
   problems : string list;
       (** Entries that could not be fetched or parsed, skipped. *)
+  trust_problems : string list;
+      (** The revocations and signer-set changes among [problems]: entries the
+          trust a reader holds is built from, so a check of a signature against
+          that trust cannot pass while one is unread. *)
 }
 
 (* Every revocation, recall and signer-set change, and every release the index says is newer than [installed]. An entry that
@@ -259,4 +263,5 @@ let read (fetch : fetch) ~base ~installed =
         List.rev_append bad_revocations
           (List.rev_append bad_recalls
              (List.rev_append bad_sets (List.rev bad_releases)));
+      trust_problems = List.rev_append bad_revocations (List.rev bad_sets);
     }

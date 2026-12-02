@@ -703,7 +703,9 @@ let revoke_cmd =
    The trust is the build's set (or --signers'). With [channel] it is the one a node reading that
    channel holds (Signers_channel.trust): the set the channel's signers/ chain leaves, each change
    checked against the set before it, with the channel's revocations applied, so a revoked signer
-   refuses the release as it halts every node. Without [channel] no revocation is known. *)
+   refuses the release as it halts every node. A revocation or signer-set change the channel lists
+   but this cannot read refuses too: the trust it would leave is unknown, and judging by the rest
+   would accept a release a revoked key signed. Without [channel] no revocation is known. *)
 let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
   let ( let* ) = Result.bind in
   let bytes = read manifest in
@@ -730,10 +732,19 @@ let verify_signatures ~manifest ~sig_files ~signers ~channel ~version ~out =
     let* feed =
       match channel with
       | None -> Ok None
-      | Some base ->
-          Result.map Option.some
-            (Feed.read Feed.default_fetch ~base
-               ~installed:(Trust_root.version ()))
+      | Some base -> (
+          let* feed =
+            Feed.read Feed.default_fetch ~base
+              ~installed:(Trust_root.version ())
+          in
+          match feed.trust_problems with
+          | [] -> Ok (Some feed)
+          | unread ->
+              Error
+                (Printf.sprintf
+                   "the channel lists a revocation or signer-set change that \
+                    cannot be read, so the trust it leaves is unknown: %s"
+                   (String.concat "; " unread)))
     in
     let trust = Signers_channel.trust ~build:set ~channel:feed ~held:[] in
     let* lists =
