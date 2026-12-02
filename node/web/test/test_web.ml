@@ -9216,6 +9216,21 @@ let inbox_ages_out () =
   add ~kind:"question" ~at:(ago 20.) "member-archived";
   Store.Items.settle log "member-archived" ~why:"answered" ~at:(ago 8.);
   Store.Items.archive log "member-archived" ~at:(ago 3.);
+  (* DIG-683: a question its author closed, with no settlement stored. *)
+  let closed_by_author id ~at =
+    add ~kind:"question" ~at:(ago 20.) id;
+    Store.Items.put_close log ~hash:("sha256:close-" ^ id) ~created_at:(ago at)
+      (Some ("sha256:" ^ id, roman, true, None, "person"));
+    Store.Items.set_closed log id ~closed:true ~closes_unix:None
+  in
+  closed_by_author "closed-long" ~at:8.;
+  closed_by_author "closed-lately" ~at:2.;
+  (* DIG-683: moved back to the Inbox by the member, it stays there. *)
+  add ~kind:"question" ~at:(ago 20.) "kept";
+  Store.Items.settle log "kept" ~why:"answered" ~at:(ago 8.);
+  Store.Items.age_out log ~now;
+  Alcotest.(check string) "settled long ago, it leaves" "settled" (why "kept");
+  Store.Items.unarchive log "kept" ~at:(Time_fmt.of_unix now);
   Store.Items.age_out log ~now;
   Alcotest.(check (list (pair string string)))
     "what waits on nobody leaves, with its reason"
@@ -9232,6 +9247,9 @@ let inbox_ages_out () =
       ("node-cause-holds", "in");
       ("node-resolved", "settled");
       ("member-archived", "archived");
+      ("closed-long", "settled");
+      ("closed-lately", "in");
+      ("kept", "in");
     ]
     (List.map
        (fun id -> (id, why id))
@@ -9248,7 +9266,15 @@ let inbox_ages_out () =
          "node-cause-holds";
          "node-resolved";
          "member-archived";
+         "closed-long";
+         "closed-lately";
+         "kept";
        ]);
+  Store.Items.archive log "kept" ~at:(Time_fmt.of_unix now);
+  Store.Items.unarchive log "kept" ~at:(Time_fmt.of_unix now);
+  Store.Items.age_out log ~now;
+  Alcotest.(check string)
+    "archived and moved back again, it still stays" "in" (why "kept");
   Store.Items.freshen log "sha256:settled-long" ~me:(Some roman);
   Alcotest.(check string)
     "new activity brings it back" "in" (why "settled-long");
@@ -15317,6 +15343,41 @@ let inbox_replies_waiting_and_the_clock () =
       member "archived_at" r = `Null,
       member "closed" r = `Bool true )
 
+(* DIG-683: Move to Inbox on an item the node archived by itself keeps it in the Inbox, through
+   the very request that moves it and every Inbox read after. *)
+let inbox_kept_after_age_out () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let _, q =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("kind", `String "question");
+             ("title", `String "Who has the spare key?");
+             ("send", `Bool true);
+           ])
+      "items"
+  in
+  let id = s "id" q in
+  Store.Items.settle n.log id ~why:"answered"
+    ~at:(Time_fmt.of_unix (Unix.gettimeofday () -. (8. *. 86400.)));
+  keep_up n;
+  let _, r = call ("items/" ^ id) in
+  Alcotest.(check bool)
+    "settled a week ago, the node archived it" true
+    (member "archived_at" r <> `Null);
+  let _, r = call ~meth:"DELETE" ("items/" ^ id ^ "/archive") in
+  Alcotest.(check bool)
+    "Move to Inbox answers it in the Inbox" true
+    (member "archived_at" r = `Null);
+  keep_up n;
+  let _, r = call ("items/" ^ id) in
+  Alcotest.(check bool)
+    "and it stays there" true
+    (member "archived_at" r = `Null)
+
 (* DIG-535: a reply is not a pick, and only a counted follow-up is new activity. *)
 let inbox_reply_is_not_a_pick () =
   let n = demo () in
@@ -19601,6 +19662,8 @@ let () =
             `Quick inbox_replies_waiting_and_the_clock;
           Alcotest.test_case "the Inbox: a reply is not a pick" `Quick
             inbox_reply_is_not_a_pick;
+          Alcotest.test_case "the Inbox: Move to Inbox keeps an aged item"
+            `Quick inbox_kept_after_age_out;
           Alcotest.test_case "search" `Quick search;
           Alcotest.test_case "search excerpt" `Quick excerpt;
           Alcotest.test_case "note query plans" `Quick notes_query_plans;

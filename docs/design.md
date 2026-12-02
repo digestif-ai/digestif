@@ -391,13 +391,15 @@ deadline, a question when its asker's agent closes it naming the answer that unb
 itself after a week with no answer, the week starting again when its asker reopens it. Settling never takes an item out of the Inbox; the member's Archive
 does, until new activity brings it back. So a long Inbox stays one the member can trust, the node
 archives by itself, each time it reads the Inbox, what has waited on nobody for long enough, and
-the item says why in one line: an item the member has opened that settled, or that the clock
-closed, a week before with no answer or pick since (settled); and a notice from a member or an
+the item says why in one line: an item the member has opened that settled, or that the clock,
+its author or its picks closed, a week before with no answer, pick or close since (settled); and a notice from a member or an
 agent, which nothing settles but the member, opened and with no answer for 30 days (unchanged).
 It never archives a draft, a New item, a question, choice or approval still open, or a notice
 from the node while what it told of still holds, and an item it cannot read is never settled, so
 never archived. New activity brings it back as it brings back what the member archived, and a
-node's notice told anew is New again and out of the Archive (DIG-507). A reply to a notice or a choice joins it as an answer does,
+node's notice told anew is New again and out of the Archive (DIG-507). An item the member moves
+back to their Inbox stays there: the node archives it by itself no more, until the member archives
+it themselves (DIG-683). A reply to a notice or a choice joins it as an answer does,
 so a conversation is one row. An item only the member reads takes no reply. And a digest, once a
 day, in every stage, only on days with
 something in it: its Inbox part (every Draft and New item, each linking to where it is answered, a

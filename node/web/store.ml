@@ -2843,7 +2843,8 @@ CREATE TABLE IF NOT EXISTS ui_items (
   credit TEXT,
   archived_at TEXT,
   clock_due INTEGER NOT NULL DEFAULT 0,
-  archived_why TEXT
+  archived_why TEXT,
+  kept_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ui_items_created ON ui_items (created_at, id);
 CREATE INDEX IF NOT EXISTS ui_items_about ON ui_items (about);
@@ -2910,7 +2911,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      ISS-88476: [archived_at], when the member archived it out of their Inbox, and [clock_due], set
      on the member's own question or choice until the clock closing it has made it New again.
      DIG-507: [archived_why], why the node archived it by itself (age_out); NULL when the member
-     did. *)
+     did. DIG-683: [kept_at], when the member moved it back to their Inbox; the node archives it by
+     itself no more. *)
   let init (log : Log.t) =
     Log.check log.db (Sqlite3.exec log.db schema);
     add_columns log
@@ -2922,6 +2924,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         ("ui_items", "archived_at", "TEXT");
         ("ui_items", "clock_due", "INTEGER NOT NULL DEFAULT 0");
         ("ui_items", "archived_why", "TEXT");
+        ("ui_items", "kept_at", "TEXT");
         ("ui_item_answers", "counts", "INTEGER");
         ("ui_item_picks", "counts", "INTEGER");
         ("ui_item_answers", "in_time", "INTEGER");
@@ -3339,18 +3342,21 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       [ Log.s why; Log.s at; bool read; Log.s at; bool read; Log.s id ]
 
   (* ISS-88476: Archive takes the item out of the member's Inbox, for them alone; new activity on
-     it brings it back (freshen). *)
+     it brings it back (freshen). The member's own Archive ends a keep (unarchive). *)
   let archive (log : Log.t) id ~at =
     Log.exec log
       "UPDATE ui_items SET archived_why = CASE WHEN archived_at IS NULL THEN \
-       NULL ELSE archived_why END, archived_at = COALESCE(archived_at, ?) \
-       WHERE id = ?"
+       NULL ELSE archived_why END, archived_at = COALESCE(archived_at, ?), \
+       kept_at = NULL WHERE id = ?"
       [ Log.s at; Log.s id ]
 
-  let unarchive (log : Log.t) id =
+  (* DIG-683: the member moving an item back to their Inbox at [at] keeps it there: age_out never
+     archives it again, until the member archives it themselves. *)
+  let unarchive (log : Log.t) id ~at =
     Log.exec log
-      "UPDATE ui_items SET archived_at = NULL, archived_why = NULL WHERE id = ?"
-      [ Log.s id ]
+      "UPDATE ui_items SET archived_at = NULL, archived_why = NULL, kept_at = \
+       COALESCE(kept_at, ?) WHERE id = ?"
+      [ Log.s at; Log.s id ]
 
   (* DIG-507: days a settled item stays in the Inbox with nothing new on it, and days a notice
      nobody acts on stays there unchanged, before the node archives it by itself. *)
@@ -3363,26 +3369,35 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      ui_item_answers a WHERE a.item = ui_items.hash UNION ALL SELECT \
      p.created_at FROM ui_item_picks p WHERE p.item = ui_items.hash)), '')"
 
+  (* DIG-683: the newest close or reopen of the item being updated, else ''. *)
+  let last_close =
+    "COALESCE((SELECT MAX(c.created_at) FROM ui_item_closes c WHERE c.item = \
+     ui_items.hash), '')"
+
   (* DIG-507: the node archives by itself, at [now], every item the member has opened (never a
      draft or a New one) that waits on nobody any more: [settled] once it has been settled, or shut
-     by the clock, for [settled_days] with no answer or pick since; [unchanged] once a notice from a
+     by the clock, or closed (by its author, or by its picks), for [settled_days] with no answer,
+     pick or close since; [unchanged] once a notice from a
      member or an agent, which nothing settles but the member, has had no answer for
      [unchanged_days]. A notice from the node is settled by its own cause and never ages out
      while that cause holds. New activity brings either back, as it brings back what the member
-     archived (freshen, revise, clock_close). *)
+     archived (freshen, revise, clock_close). Never an item the member moved back to their Inbox
+     (unarchive, DIG-683). *)
   let age_out (log : Log.t) ~now =
     let before days = Time_fmt.of_unix (now -. (float_of_int days *. 86400.)) in
     let settled = before settled_days and unchanged = before unchanged_days in
     let opened =
       "archived_at IS NULL AND sent_at IS NOT NULL AND read_at IS NOT NULL AND \
-       fresh = 0 AND kind IS NOT NULL AND subject IS NOT 'adoption'"
+       fresh = 0 AND kind IS NOT NULL AND subject IS NOT 'adoption' AND \
+       kept_at IS NULL"
     in
     Log.exec log
       ("UPDATE ui_items SET archived_at = ?1, archived_why = 'settled' WHERE "
      ^ opened
      ^ " AND ((done IS NOT NULL AND done_at <= ?2) OR (done IS NULL AND \
-        closes_unix IS NOT NULL AND closes_unix <= ?3)) AND " ^ last_follow_up
-     ^ " <= ?2")
+        closes_unix IS NOT NULL AND closes_unix <= ?3) OR (done IS NULL AND \
+        closed = 1 AND created_at <= ?2 AND " ^ last_close ^ " <= ?2)) AND "
+     ^ last_follow_up ^ " <= ?2")
       [
         Log.s (Time_fmt.of_unix now);
         Log.s settled;

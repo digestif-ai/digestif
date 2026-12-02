@@ -4675,7 +4675,7 @@ module Inbox = struct
                   I.archive (log c) r.id ~at:(Time_fmt.now ());
                   answer_with c r.id)
             | "DELETE", [ "archive" ] ->
-                I.unarchive (log c) r.id;
+                I.unarchive (log c) r.id ~at:(Time_fmt.now ());
                 answer_with c r.id
             | "POST", [ "answers" ] -> answer c r body
             | "POST", [ "picks" ] -> pick c r body
