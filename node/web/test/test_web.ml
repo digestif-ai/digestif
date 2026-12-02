@@ -18053,7 +18053,21 @@ let nightly_note_log () =
       "2026-11-25T12:29:59.000Z killed by SIGTERM at write (try 1/3)";
       "2026-11-25T12:30:00.000Z digestif: exited 143";
     ]
-    (lines ())
+    (lines ());
+  (* DIG-682: two open problems that read as one sentence are one row, the page's key. *)
+  let failures () =
+    List.map
+      (function `String l -> l | _ -> "")
+      (list (member "failures" (snd (call "settings/note_log"))))
+  in
+  ignore
+    (Store.Problems.report n.log ~job:"pii_check" ~kind:"model_unavailable" ());
+  ignore
+    (Store.Problems.report n.log ~job:"rules_check" ~kind:"model_unavailable" ());
+  Alcotest.(check int)
+    "two open problems" 2
+    (List.length (Api.Problems.open_note_problems n.log));
+  Alcotest.(check int) "one sentence" 1 (List.length (failures ()))
 
 (* ISS-85467: Settings, Inbox agent, Log: the read behavior's log, its last lines, oldest first. *)
 let inbox_agent_log () =

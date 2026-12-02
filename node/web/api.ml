@@ -5597,11 +5597,18 @@ module Inbox_agent = struct
     ok
       (`Assoc
          [
+           (* DIG-682: two open problems can read as one sentence (a PII check and then a Rules
+              check each without a model), and the page keys its rows by the sentence: each is
+              shown once, where it first appears. *)
            ( "failures",
              `List
-               (List.map
-                  (fun p -> str (Problems.note_sentence p))
-                  (Problems.open_note_problems (log c))) );
+               (List.map str
+                  (List.fold_left
+                     (fun acc p ->
+                       let f = Problems.note_sentence p in
+                       if List.mem f acc then acc else acc @ [ f ])
+                     []
+                     (Problems.open_note_problems (log c)))) );
            ("lines", `List (List.map str (note_log_lines c)));
          ])
 
