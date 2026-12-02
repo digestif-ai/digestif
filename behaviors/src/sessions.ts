@@ -40,18 +40,27 @@ export interface Session {
 export const MAX_ITEM_CHARS = 1000;
 
 /** The promptSource values Claude Code records for a prompt the member typed, queued or accepted. */
-const MEMBER_PROMPT_SOURCES = new Set(["typed", "queued", "suggestion_accepted"]);
+const MEMBER_PROMPT_SOURCES = new Set([
+  "typed",
+  "queued",
+  "suggestion_accepted",
+]);
 
 /** The text a member typed in a "user" entry, or undefined when the entry is not that. */
 export function promptText(entry: unknown): string | undefined {
   if (typeof entry !== "object" || entry === null) return undefined;
   const e = entry as Record<string, unknown>;
-  if (e.type !== "user" || e.isMeta === true || e.isSidechain === true) return undefined;
+  if (e.type !== "user" || e.isMeta === true || e.isSidechain === true)
+    return undefined;
   // A compaction summary is the assistant's account of the conversation so far, recorded as the
   // user. A prompt a program sent (the Agent SDK, an auto-continuation) is not the member's either:
   // when Claude Code records where a prompt came from, only the member's own kinds are read.
   if (e.isCompactSummary === true) return undefined;
-  if (typeof e.promptSource === "string" && !MEMBER_PROMPT_SOURCES.has(e.promptSource)) return undefined;
+  if (
+    typeof e.promptSource === "string" &&
+    !MEMBER_PROMPT_SOURCES.has(e.promptSource)
+  )
+    return undefined;
   const message = e.message;
   if (typeof message !== "object" || message === null) return undefined;
   const m = message as Record<string, unknown>;
@@ -64,7 +73,9 @@ export function promptText(entry: unknown): string | undefined {
     const texts = m.content.flatMap((b: unknown) => {
       if (typeof b !== "object" || b === null) return [];
       const block = b as Record<string, unknown>;
-      return block.type === "text" && typeof block.text === "string" ? [block.text] : [];
+      return block.type === "text" && typeof block.text === "string"
+        ? [block.text]
+        : [];
     });
     if (texts.length === 0) return undefined;
     text = texts.join("\n");
@@ -75,7 +86,12 @@ export function promptText(entry: unknown): string | undefined {
   // Claude Code records slash commands, their output and its own notices as the user, in angle
   // brackets (<command-name>, <local-command-stdout>, <system-reminder>) or square ones
   // ([Request interrupted by user]). None of them is something the member said.
-  if (text === "" || text.startsWith("<") || /^\[Request interrupted/.test(text)) return undefined;
+  if (
+    text === "" ||
+    text.startsWith("<") ||
+    /^\[Request interrupted/.test(text)
+  )
+    return undefined;
   return text;
 }
 
@@ -83,7 +99,9 @@ export function promptText(entry: unknown): string | undefined {
 export function itemLine(text: string): string {
   const whole = text.replace(/\s+/g, " ").trim();
   const chars = Array.from(whole);
-  return chars.length <= MAX_ITEM_CHARS ? whole : chars.slice(0, MAX_ITEM_CHARS - 1).join("") + "…";
+  return chars.length <= MAX_ITEM_CHARS
+    ? whole
+    : chars.slice(0, MAX_ITEM_CHARS - 1).join("") + "…";
 }
 
 function nonEmpty(v: unknown): string | undefined {
@@ -141,7 +159,9 @@ export const DEFAULT_MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
 const TITLE_HEAD_BYTES = 1024 * 1024;
 
 /** The per-file cap: DIGESTIF_MAX_TRANSCRIPT_BYTES when it is a positive whole number, else the default. */
-export function maxTranscriptBytes(env: NodeJS.ProcessEnv = process.env): number {
+export function maxTranscriptBytes(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
   const v = env["DIGESTIF_MAX_TRANSCRIPT_BYTES"];
   const n = v === undefined || !/^\d+$/.test(v.trim()) ? NaN : Number(v.trim());
   return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_TRANSCRIPT_BYTES;
@@ -184,14 +204,25 @@ export interface TranscriptOptions {
 
 // A line that names none of these cannot be a prompt or a title, and is not parsed: most of a long
 // session's bytes are tool results and assistant text, and JSON.parse is most of a read's time.
-const mayMatter = (line: string): boolean => line.includes('"user"') || line.includes('"aiTitle"') || line.includes('"summary"');
+const mayMatter = (line: string): boolean =>
+  line.includes('"user"') ||
+  line.includes('"aiTitle"') ||
+  line.includes('"summary"');
 
 /**
  * Streams the lines of `file` from byte `start` (to `end`, inclusive, when given), dropping the
  * first line when the start is not the file's own: it is the end of a line begun before it.
  */
-async function* linesOf(file: string, start: number, options: { end?: number; budget?: Budget; onBytes?: (n: number) => void }): AsyncGenerator<string> {
-  const input = createReadStream(file, { encoding: "utf8", start, ...(options.end === undefined ? {} : { end: options.end }) });
+async function* linesOf(
+  file: string,
+  start: number,
+  options: { end?: number; budget?: Budget; onBytes?: (n: number) => void },
+): AsyncGenerator<string> {
+  const input = createReadStream(file, {
+    encoding: "utf8",
+    start,
+    ...(options.end === undefined ? {} : { end: options.end }),
+  });
   let bytes = 0;
   if (options.onBytes !== undefined) {
     const onBytes = options.onBytes;
@@ -232,7 +263,10 @@ function entryOf(line: string): unknown {
  * and its first megabyte for the title it recorded when it began. Lines that are not JSON objects
  * are skipped.
  */
-export async function readTranscript(file: string, options: TranscriptOptions = {}): Promise<Transcript> {
+export async function readTranscript(
+  file: string,
+  options: TranscriptOptions = {},
+): Promise<Transcript> {
   const maxBytes = options.maxBytes ?? maxTranscriptBytes();
   const size = (await stat(file)).size;
   const start = size > maxBytes ? size - maxBytes : 0;
@@ -247,7 +281,10 @@ export async function readTranscript(file: string, options: TranscriptOptions = 
   let headBytes = 0;
   if (start > 0) {
     const end = Math.min(TITLE_HEAD_BYTES, start) - 1;
-    for await (const line of linesOf(file, 0, { end, ...(options.budget === undefined ? {} : { budget: options.budget }) })) {
+    for await (const line of linesOf(file, 0, {
+      end,
+      ...(options.budget === undefined ? {} : { budget: options.budget }),
+    })) {
       title(entryOf(line));
       if (aiTitle !== undefined) break;
     }
@@ -259,7 +296,10 @@ export async function readTranscript(file: string, options: TranscriptOptions = 
     options.onBytes?.(headBytes + n);
   };
   // From the byte before the tail, so a tail that begins on a line's first byte keeps that line.
-  for await (const line of linesOf(file, start > 0 ? start - 1 : 0, { onBytes, ...(options.budget === undefined ? {} : { budget: options.budget }) })) {
+  for await (const line of linesOf(file, start > 0 ? start - 1 : 0, {
+    onBytes,
+    ...(options.budget === undefined ? {} : { budget: options.budget }),
+  })) {
     const entry = entryOf(line);
     if (entry === undefined) continue;
     title(entry);
@@ -269,7 +309,9 @@ export async function readTranscript(file: string, options: TranscriptOptions = 
   }
   const t = aiTitle ?? summary;
   const counts = { bytesRead, skippedBytes: start, headBytes };
-  return t === undefined ? { prompts, ...counts } : { title: t, prompts, ...counts };
+  return t === undefined
+    ? { prompts, ...counts }
+    : { title: t, prompts, ...counts };
 }
 
 async function isDir(p: string): Promise<boolean> {
@@ -345,7 +387,8 @@ const isAbsent = (e: unknown): boolean => {
 export class JudgingKeptOut extends JudgingCapped {
   constructor() {
     super("", 0);
-    this.message = "a transcript was started inside a protected folder no chosen folder lies in";
+    this.message =
+      "a transcript was started inside a protected folder no chosen folder lies in";
   }
 }
 
@@ -355,7 +398,12 @@ export class JudgingFailed extends JudgingCapped {
   constructor(folder: string, cause: unknown) {
     super(folder, 0);
     const code = (cause as { code?: unknown } | null)?.code;
-    this.why = typeof code === "string" ? code : cause instanceof Error ? cause.message : String(cause);
+    this.why =
+      typeof code === "string"
+        ? code
+        : cause instanceof Error
+          ? cause.message
+          : String(cause);
     this.message = `${folder} could not be read (${this.why})`;
   }
 }
@@ -384,8 +432,14 @@ export class JudgingTimedOut extends JudgingFailed {
 }
 
 /** The one of two give-ups to carry: a folder that could not be read is kept over a plain cap, so no later branch excuses it. */
-const worse = (kept: JudgingCapped | undefined, e: JudgingCapped): JudgingCapped =>
-  kept === undefined || (e instanceof JudgingFailed && !(kept instanceof JudgingFailed)) ? e : kept;
+const worse = (
+  kept: JudgingCapped | undefined,
+  e: JudgingCapped,
+): JudgingCapped =>
+  kept === undefined ||
+  (e instanceof JudgingFailed && !(kept instanceof JudgingFailed))
+    ? e
+    : kept;
 
 /** A judgement of one project that takes longer than this many milliseconds is reported (DIG-295). */
 export const SLOW_JUDGEMENT_MS = 2_000;
@@ -407,7 +461,11 @@ function refuseBlocked(path: string, j: Judging): void {
  * per-listing limit, no entries when it is not there, and JudgingFailed when it cannot be read
  * (DIG-295, DIG-413).
  */
-async function readFolder(dir: string, max: number, j: Judging): Promise<{ names: string[]; over: boolean }> {
+async function readFolder(
+  dir: string,
+  max: number,
+  j: Judging,
+): Promise<{ names: string[]; over: boolean }> {
   refuseBlocked(dir, j);
   j.onListing?.(dir);
   const began = j.clock();
@@ -422,7 +480,8 @@ async function readFolder(dir: string, max: number, j: Judging): Promise<{ names
     if (isAbsent(e)) return { names: [], over: false };
     throw new JudgingFailed(dir, e);
   }
-  if (!read.over && j.clock() - began > j.maxListingMs) throw new JudgingTimedOut(dir, j.maxListingMs);
+  if (!read.over && j.clock() - began > j.maxListingMs)
+    throw new JudgingTimedOut(dir, j.maxListingMs);
   return read;
 }
 
@@ -438,7 +497,14 @@ async function judgedNames(dir: string, j: Judging): Promise<string[]> {
  * itself and its repository only, and the folders enclosing it are never listed (DIG-295).
  */
 export function systemTempRoots(): string[] {
-  const roots = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/var/tmp", "/private/var/tmp"];
+  const roots = [
+    "/tmp",
+    "/private/tmp",
+    "/var/folders",
+    "/private/var/folders",
+    "/var/tmp",
+    "/private/var/tmp",
+  ];
   const t = tmpdir();
   roots.push(t);
   try {
@@ -446,10 +512,17 @@ export function systemTempRoots(): string[] {
   } catch {
     // A temp folder that cannot be resolved is judged as it is named.
   }
-  return [...new Set(roots.map((r) => (r.length > 1 ? r.replace(/\/+$/, "") : r)).filter((r) => r.length > 1))];
+  return [
+    ...new Set(
+      roots
+        .map((r) => (r.length > 1 ? r.replace(/\/+$/, "") : r))
+        .filter((r) => r.length > 1),
+    ),
+  ];
 }
 
-const underAny = (path: string, roots: string[]): boolean => roots.some((r) => path === r || path.startsWith(r + "/"));
+const underAny = (path: string, roots: string[]): boolean =>
+  roots.some((r) => path === r || path.startsWith(r + "/"));
 
 /**
  * What one reading of the projects directory has learned of the file system, shared by the judging
@@ -482,9 +555,21 @@ interface Seen {
   blocked: Set<string>;
 }
 
-const newSeen = (): Seen => ({ listings: new Map(), encoded: new Map(), streamed: new Map(), dirs: new Map(), present: new Map(), verdicts: new Map(), blocked: new Set() });
+const newSeen = (): Seen => ({
+  listings: new Map(),
+  encoded: new Map(),
+  streamed: new Map(),
+  dirs: new Map(),
+  present: new Map(),
+  verdicts: new Map(),
+  blocked: new Set(),
+});
 
-function once<T>(m: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+function once<T>(
+  m: Map<string, Promise<T>>,
+  key: string,
+  read: () => Promise<T>,
+): Promise<T> {
   let v = m.get(key);
   if (v === undefined) {
     v = read();
@@ -502,7 +587,11 @@ const listed = (dir: string, j: Judging): Promise<string[]> =>
  * JudgingFailed, not gone. One that takes longer than the per-listing limit is JudgingTimedOut on
  * `folder`, the folder the call was blocked in.
  */
-async function judgedStat(p: string, j: Judging, folder = p): Promise<{ dir: boolean } | undefined> {
+async function judgedStat(
+  p: string,
+  j: Judging,
+  folder = p,
+): Promise<{ dir: boolean } | undefined> {
   refuseBlocked(p, j);
   try {
     return { dir: await j.folders.isDirectory(p, j.maxListingMs) };
@@ -516,11 +605,16 @@ async function judgedStat(p: string, j: Judging, folder = p): Promise<{ dir: boo
   }
 }
 
-const isJudgedDir = (p: string, j: Judging): Promise<boolean> => once(j.seen.dirs, p, async () => (await judgedStat(p, j))?.dir === true);
+const isJudgedDir = (p: string, j: Judging): Promise<boolean> =>
+  once(j.seen.dirs, p, async () => (await judgedStat(p, j))?.dir === true);
 
 /** Whether a folder holds an entry of this name. */
 const judgedHolds = (dir: string, name: string, j: Judging): Promise<boolean> =>
-  once(j.seen.present, join(dir, name), async () => (await judgedStat(join(dir, name), j, dir)) !== undefined);
+  once(
+    j.seen.present,
+    join(dir, name),
+    async () => (await judgedStat(join(dir, name), j, dir)) !== undefined,
+  );
 
 /** A folder's entries by their encoded names, sorted under each. */
 function byEncodedName(names: string[]): Map<string, string[]> {
@@ -536,7 +630,10 @@ function byEncodedName(names: string[]): Map<string, string[]> {
 }
 
 /** A folder's children by their encoded names (node/web/sources.ml, all_children); JudgingCapped past the cap. */
-const encodedChildren = (dir: string, j: Judging): Promise<Map<string, string[]>> =>
+const encodedChildren = (
+  dir: string,
+  j: Judging,
+): Promise<Map<string, string[]>> =>
   once(j.seen.encoded, dir, async () => byEncodedName(await listed(dir, j)));
 
 /**
@@ -546,7 +643,10 @@ const encodedChildren = (dir: string, j: Judging): Promise<Map<string, string[]>
 export const MAX_STREAMED_ENTRIES = 100_000;
 
 /** Every child of a folder past the listing cap by encoded name, streamed once per reading within the per-listing limit. */
-const streamedChildren = (dir: string, j: Judging): Promise<Map<string, string[]>> =>
+const streamedChildren = (
+  dir: string,
+  j: Judging,
+): Promise<Map<string, string[]>> =>
   once(j.seen.streamed, dir, async () => {
     const { names, over } = await readFolder(dir, j.maxStreamed, j);
     checkBudget(j);
@@ -558,7 +658,11 @@ const streamedChildren = (dir: string, j: Judging): Promise<Map<string, string[]
  * The children of a folder past the listing cap whose encoded names can begin `rest`, read from its
  * one streaming: JudgingCapped when the matches themselves pass the cap (DIG-413).
  */
-async function prefixChildren(dir: string, rest: string, j: Judging): Promise<Map<string, string[]>> {
+async function prefixChildren(
+  dir: string,
+  rest: string,
+  j: Judging,
+): Promise<Map<string, string[]>> {
   const all = await streamedChildren(dir, j);
   const m = new Map<string, string[]>();
   let matches = 0;
@@ -576,7 +680,11 @@ async function prefixChildren(dir: string, rest: string, j: Judging): Promise<Ma
 
 /** Whether a folder holds a financial record at its top level, read once per folder per reading. */
 const topHoldsRecords = (dir: string, j: Judging): Promise<boolean> =>
-  once(j.seen.verdicts, `top:${dir}`, async () => (await listed(dir, j)).some((n) => !n.startsWith(".") && isFinancialFile(n)));
+  once(j.seen.verdicts, `top:${dir}`, async () =>
+    (await listed(dir, j)).some(
+      (n) => !n.startsWith(".") && isFinancialFile(n),
+    ),
+  );
 
 /**
  * Claude Code names a project's directory after the project's path, every UTF-16 code unit but an
@@ -589,7 +697,11 @@ const topHoldsRecords = (dir: string, j: Judging): Promise<boolean> =>
  * and hold books the resolved ones do not (ISS-80253). A cap with nothing resolved, or a folder
  * that could not be read, is thrown.
  */
-async function decodeProjectDir(root: string, name: string, j: Judging): Promise<Decoded> {
+async function decodeProjectDir(
+  root: string,
+  name: string,
+  j: Judging,
+): Promise<Decoded> {
   // Decoding against the real file system never lists the system temp folder either, whatever temp
   // roots the caller chose: it can hold millions of entries (DIG-413).
   // Whatever the root: a caller whose fixtures sit under the system temp folder opts out with `systemTempRoots: []`.
@@ -629,7 +741,11 @@ async function decodeProjectDir(root: string, name: string, j: Judging): Promise
       }
     }
     // A cap on one branch is carried beside a branch that resolved, but a folder that cannot be read always ends the decode.
-    if (capped instanceof JudgingFailed || (found.length === 0 && capped !== undefined)) throw capped;
+    if (
+      capped instanceof JudgingFailed ||
+      (found.length === 0 && capped !== undefined)
+    )
+      throw capped;
     if (capped !== undefined) excused = worse(excused, capped);
     return found;
   };
@@ -642,7 +758,8 @@ async function decodeProjectDir(root: string, name: string, j: Judging): Promise
   if (name.length > 1) {
     for (const lead of leads) {
       if (!name.startsWith(lead)) continue;
-      for (const p of await go(root, name.slice(lead.length))) if (!paths.includes(p)) paths.push(p);
+      for (const p of await go(root, name.slice(lead.length)))
+        if (!paths.includes(p)) paths.push(p);
     }
   }
   return excused === undefined ? { paths } : { paths, capped: excused };
@@ -671,7 +788,8 @@ const FINANCIAL_RECORD_SUFFIXES = [
   ".mny",
 ];
 
-const isFinancialFile = (n: string) => FINANCIAL_RECORD_SUFFIXES.some((s) => n.toLowerCase().endsWith(s));
+const isFinancialFile = (n: string) =>
+  FINANCIAL_RECORD_SUFFIXES.some((s) => n.toLowerCase().endsWith(s));
 
 /** Whether a directory holds financial records at its top level or one level below (node/web/sources.ml, holds_financial_records). */
 function holdsFinancialRecords(dir: string, j: Judging): Promise<boolean> {
@@ -702,7 +820,11 @@ function homeHoldsRecords(home: string, j: Judging): Promise<boolean> {
   return once(j.seen.verdicts, `home:${home}`, async () => {
     if (await topHoldsRecords(home, j)) return true;
     let capped: JudgingCapped | undefined;
-    for (const n of (await listed(home, j)).filter((n) => !n.startsWith(".") && readsAsFinance(n))) {
+    for (const n of (await listed(home, j)).filter(
+      (n) => !n.startsWith(".") && readsAsFinance(n),
+    )) {
+      // Each child may take a whole listing limit, so the budget is checked before every one (node/web/sources.ml, home_holds_records).
+      checkBudget(j);
       try {
         if (await topHoldsRecords(join(home, n), j)) return true;
       } catch (e) {
@@ -722,7 +844,13 @@ function homeHoldsRecords(home: string, j: Judging): Promise<boolean> {
 async function transcriptCwd(file: string): Promise<string | undefined> {
   // Only the first megabyte is looked at: a session records its cwd on its first lines, and a file that
   // has none there is not read through to find one (DIG-361).
-  const lines = createInterface({ input: createReadStream(file, { encoding: "utf8", end: TITLE_HEAD_BYTES - 1 }), crlfDelay: Infinity });
+  const lines = createInterface({
+    input: createReadStream(file, {
+      encoding: "utf8",
+      end: TITLE_HEAD_BYTES - 1,
+    }),
+    crlfDelay: Infinity,
+  });
   let n = 0;
   try {
     for await (const line of lines) {
@@ -733,7 +861,8 @@ async function transcriptCwd(file: string): Promise<string | undefined> {
       } catch {
         continue;
       }
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry))
+        continue;
       const cwd = (entry as Record<string, unknown>).cwd;
       if (typeof cwd === "string" && isAbsolute(cwd)) return cwd;
     }
@@ -820,7 +949,9 @@ function booksOneLevelDown(dir: string, j: Judging): Promise<boolean> {
   return once(j.seen.verdicts, `below:${dir}`, async () => {
     let seen = 0;
     let capped: JudgingCapped | undefined;
-    for (const n of (await listed(dir, j)).filter((n) => !n.startsWith(".")).sort()) {
+    for (const n of (await listed(dir, j))
+      .filter((n) => !n.startsWith("."))
+      .sort()) {
       if (seen++ % 100 === 0) checkBudget(j);
       const d = join(dir, n);
       // A child past the cap or unreadable does not hide books in a sibling: it is thrown only when none showed any (DIG-413).
@@ -847,14 +978,19 @@ function booksOneLevelDown(dir: string, j: Judging): Promise<boolean> {
  * at home. A path under a system temp root is judged by itself and its repository only, and the walk never lists a
  * temp root or a folder above one (DIG-295).
  */
-async function financialPath(path: string, home: string, j: Judging): Promise<boolean> {
+async function financialPath(
+  path: string,
+  home: string,
+  j: Judging,
+): Promise<boolean> {
   const underHome = home.length > 1 && path.startsWith(home + "/");
   const boundary = underHome ? home : "/";
   // The walk up stops after the decode root, and never lists a folder above it; the real root is "/".
   const stop = underHome || j.root === "/" ? boundary : dirname(j.root);
   // A project named for a temp root itself is judged as holding none, without listing the root.
   if (j.tempRoots.includes(path)) return false;
-  const holds = (d: string): Promise<boolean> => (d === home ? homeHoldsRecords(d, j) : holdsFinancialRecords(d, j));
+  const holds = (d: string): Promise<boolean> =>
+    d === home ? homeHoldsRecords(d, j) : holdsFinancialRecords(d, j);
   if ((await isJudgedDir(path, j)) && (await holds(path))) return true;
   let repo: string | undefined;
   for (let d = path; ; d = dirname(d)) {
@@ -866,8 +1002,13 @@ async function financialPath(path: string, home: string, j: Judging): Promise<bo
     if (dirname(d) === d || d === j.root) break;
   }
   if (path === home || underAny(path, j.tempRoots)) return false;
-  const inRepo = (d: string) => repo !== undefined && (d === repo || d.startsWith(repo + "/"));
-  for (let up = dirname(path), d = path; up !== d && up !== stop; d = up, up = dirname(up)) {
+  const inRepo = (d: string) =>
+    repo !== undefined && (d === repo || d.startsWith(repo + "/"));
+  for (
+    let up = dirname(path), d = path;
+    up !== d && up !== stop;
+    d = up, up = dirname(up)
+  ) {
     if (underAny(up, j.tempRoots)) break;
     // The enclosing walk lists each folder up to the cap but has no cap of its own on how many it visits.
     checkBudget(j);
@@ -889,7 +1030,8 @@ async function financialPath(path: string, home: string, j: Judging): Promise<bo
 export const FINANCIAL_MARK = ".digestif-financial";
 
 /** The mark as it is now: it is written and removed during the reading, so it is never kept as judged paths are. */
-const isMarked = async (dir: string, j: Judging): Promise<boolean> => (await judgedStat(join(dir, FINANCIAL_MARK), j, dir)) !== undefined;
+const isMarked = async (dir: string, j: Judging): Promise<boolean> =>
+  (await judgedStat(join(dir, FINANCIAL_MARK), j, dir)) !== undefined;
 
 async function rememberFinancial(dir: string, j: Judging): Promise<void> {
   const mark = join(dir, FINANCIAL_MARK);
@@ -899,7 +1041,10 @@ async function rememberFinancial(dir: string, j: Judging): Promise<void> {
     return; // A mark that cannot be looked at is not overwritten.
   }
   try {
-    await writeFile(mark, "Digestif: this project held financial records when last seen, so its sessions are not read.\n");
+    await writeFile(
+      mark,
+      "Digestif: this project held financial records when last seen, so its sessions are not read.\n",
+    );
   } catch {
     return;
   }
@@ -962,7 +1107,8 @@ async function financialProject(
   const marked = await isMarked(dir, j);
   if (capped !== undefined) {
     // A project the mark already skips, with a path gone, is skipped on that and not reported as capped.
-    if (marked && paths.size > 0) for (const path of paths) if (!(await isJudgedDir(path, j))) return true;
+    if (marked && paths.size > 0)
+      for (const path of paths) if (!(await isJudgedDir(path, j))) return true;
     throw capped;
   }
   if (!marked) return false;
@@ -980,9 +1126,21 @@ async function financialProject(
  * set here (node/web/sources.ml, note_financial). A project that cannot be judged past the cap
  * throws JudgingCapped and keeps no verdict (DIG-413).
  */
-async function noteFinancial(root: string, dir: string, home: string, j: Judging): Promise<void> {
+async function noteFinancial(
+  root: string,
+  dir: string,
+  home: string,
+  j: Judging,
+): Promise<void> {
   if (await isMarked(dir, j)) return;
-  if (await anyFinancialPath((await decodeProjectDir(root, basename(dir), j)).paths, home, j)) await rememberFinancial(dir, j);
+  if (
+    await anyFinancialPath(
+      (await decodeProjectDir(root, basename(dir), j)).paths,
+      home,
+      j,
+    )
+  )
+    await rememberFinancial(dir, j);
 }
 
 /**
@@ -990,7 +1148,11 @@ async function noteFinancial(root: string, dir: string, home: string, j: Judging
  * capped does not end the look: the other paths are still judged, so books seen on one of them are
  * a real verdict, and the cap is thrown only when none held any (DIG-413).
  */
-async function anyFinancialPath(paths: Iterable<string>, home: string, j: Judging): Promise<boolean> {
+async function anyFinancialPath(
+  paths: Iterable<string>,
+  home: string,
+  j: Judging,
+): Promise<boolean> {
   let capped: JudgingCapped | undefined;
   for (const path of paths) {
     try {
@@ -1004,7 +1166,10 @@ async function anyFinancialPath(paths: Iterable<string>, home: string, j: Judgin
   return false;
 }
 
-async function modifiedSinceAt(files: string[], since: number): Promise<{ file: string; at: number }[]> {
+async function modifiedSinceAt(
+  files: string[],
+  since: number,
+): Promise<{ file: string; at: number }[]> {
   const recent: { file: string; at: number }[] = [];
   for (const f of files) {
     try {
@@ -1018,7 +1183,10 @@ async function modifiedSinceAt(files: string[], since: number): Promise<{ file: 
 }
 
 // Ties by path from the last, so the reading, reversed, answers them by path.
-const newestFirst = (a: { file: string; at: number }, b: { file: string; at: number }): number => b.at - a.at || (a.file < b.file ? 1 : -1);
+const newestFirst = (
+  a: { file: string; at: number },
+  b: { file: string; at: number },
+): number => b.at - a.at || (a.file < b.file ? 1 : -1);
 
 export interface JudgingOptions {
   /** The system temp roots no judging lists or walks above; defaults to systemTempRoots(). */
@@ -1061,15 +1229,19 @@ export interface JudgingOptions {
 }
 
 /** Why a project's transcripts were skipped without being read: not the member's, or unjudged past the listing cap, an unreadable folder, a slow listing (DIG-413) or a start folder inside an unchosen protected folder (DIG-629). */
-export type SkipReason = "factory" | "temp" | "capped" | "unreadable" | "slow" | "protected";
+export type SkipReason =
+  "factory" | "temp" | "capped" | "unreadable" | "slow" | "protected";
 
 /** The Dev Factory's own directories under `home`, whose projects are never the member's (DIG-361). */
-export const factoryRoots = (home: string): string[] => [join(home, ".devfactory")];
+export const factoryRoots = (home: string): string[] => [
+  join(home, ".devfactory"),
+];
 
 const encodedPath = (p: string): string => p.replace(/[^a-zA-Z0-9]/g, "-");
 
 /** Whether an encoded project name is the encoded path `e` or a path under it. */
-const namesUnder = (name: string, e: string): boolean => name === e || name.startsWith(e + "-");
+const namesUnder = (name: string, e: string): boolean =>
+  name === e || name.startsWith(e + "-");
 
 /**
  * Whether a project's directory name is one the chosen folders read (DIG-512): the encoded path of a
@@ -1088,8 +1260,17 @@ export async function folderFilter(
   keepsOut: (dir: string) => boolean = () => false,
 ): Promise<(name: string) => boolean> {
   const roots = folders.map((f) => (f.length > 1 ? f.replace(/\/+$/, "") : f));
-  const filters = await Promise.all(roots.map(async (root) => ({ e: encodedPath(root), rivals: await folderRivals(root, list, keepsOut) })));
-  return (name) => filters.some(({ e, rivals }) => namesUnder(name, e) && !rivals.some((r) => namesUnder(name, r)));
+  const filters = await Promise.all(
+    roots.map(async (root) => ({
+      e: encodedPath(root),
+      rivals: await folderRivals(root, list, keepsOut),
+    })),
+  );
+  return (name) =>
+    filters.some(
+      ({ e, rivals }) =>
+        namesUnder(name, e) && !rivals.some((r) => namesUnder(name, r)),
+    );
 }
 
 /**
@@ -1101,9 +1282,16 @@ export async function folderFilter(
  * `keepsOut` names, is a rival as a whole: a filter that cannot tell must not read a name that may
  * be outside the root.
  */
-async function folderRivals(root: string, list: (dir: string) => Promise<string[]>, keepsOut: (dir: string) => boolean): Promise<string[]> {
+async function folderRivals(
+  root: string,
+  list: (dir: string) => Promise<string[]>,
+  keepsOut: (dir: string) => boolean,
+): Promise<string[]> {
   const e = encodedPath(root);
-  const beside = async (dir: string, onPath: string | undefined): Promise<string[]> => {
+  const beside = async (
+    dir: string,
+    onPath: string | undefined,
+  ): Promise<string[]> => {
     let names: string[];
     if (keepsOut(dir)) return [encodedPath(dir)];
     try {
@@ -1122,14 +1310,20 @@ async function folderRivals(root: string, list: (dir: string) => Promise<string[
     return out;
   };
   const rivals: string[] = [];
-  for (let child = root, dir = dirname(root); dir !== child; child = dir, dir = dirname(dir)) rivals.push(...(await beside(dir, child)));
+  for (
+    let child = root, dir = dirname(root);
+    dir !== child;
+    child = dir, dir = dirname(dir)
+  )
+    rivals.push(...(await beside(dir, child)));
   return rivals;
 }
 
 /** The folders macOS keeps behind its privacy protection (node/web/sources.ml, protected_folders). */
 const PROTECTED_FOLDERS = ["Documents", "Desktop", "Downloads"];
 
-const under = (p: string, d: string): boolean => p === d || p.startsWith(d + "/");
+const under = (p: string, d: string): boolean =>
+  p === d || p.startsWith(d + "/");
 
 /**
  * Whether opening `p` would open a protected folder of `home` the member never pointed a source
@@ -1137,8 +1331,13 @@ const under = (p: string, d: string): boolean => p === d || p.startsWith(d + "/"
  * member for a protected folder the first time the node or a process it starts opens a path inside
  * it (node/web/sources.ml, outside_chosen_protected, DIG-628).
  */
-export function outsideChosenProtected(p: string, home: string, folders: string[]): boolean {
-  const strip = (f: string): string => (f.length > 1 ? f.replace(/\/+$/, "") : f);
+export function outsideChosenProtected(
+  p: string,
+  home: string,
+  folders: string[],
+): boolean {
+  const strip = (f: string): string =>
+    f.length > 1 ? f.replace(/\/+$/, "") : f;
   const path = strip(p);
   const chosen = folders.map(strip);
   return PROTECTED_FOLDERS.some((name) => {
@@ -1160,12 +1359,21 @@ export interface SkipRoot {
  * /tmp-scratch beside /tmp). A root that is the home directory or encloses it is no root at all:
  * every project would be under it (a TMPDIR set to the home directory).
  */
-export async function skipRoots(o: { factoryRoots: string[]; tempRoots: string[]; home: string; list: (dir: string) => Promise<string[]> }): Promise<SkipRoot[]> {
+export async function skipRoots(o: {
+  factoryRoots: string[];
+  tempRoots: string[];
+  home: string;
+  list: (dir: string) => Promise<string[]>;
+}): Promise<SkipRoot[]> {
   const out: SkipRoot[] = [];
-  for (const [reason, roots] of [["factory", o.factoryRoots], ["temp", o.tempRoots]] as const) {
+  for (const [reason, roots] of [
+    ["factory", o.factoryRoots],
+    ["temp", o.tempRoots],
+  ] as const) {
     for (const raw of roots) {
       const root = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
-      if (root.length <= 1 || o.home === root || o.home.startsWith(root + "/")) continue;
+      if (root.length <= 1 || o.home === root || o.home.startsWith(root + "/"))
+        continue;
       const encoded = encodedPath(root);
       const parent = dirname(root);
       let siblings: string[] = [];
@@ -1176,7 +1384,12 @@ export async function skipRoots(o: { factoryRoots: string[]; tempRoots: string[]
       }
       const rivals = siblings
         .map((n) => encodedPath(join(parent, n)))
-        .filter((e) => e !== encoded && e.length > encoded.length && namesUnder(e, encoded));
+        .filter(
+          (e) =>
+            e !== encoded &&
+            e.length > encoded.length &&
+            namesUnder(e, encoded),
+        );
       out.push({ reason, encoded, rivals });
     }
   }
@@ -1194,7 +1407,11 @@ export async function skipRoots(o: { factoryRoots: string[]; tempRoots: string[]
  */
 function skipReason(name: string, roots: SkipRoot[]): SkipReason | undefined {
   for (const r of roots) {
-    if (namesUnder(name, r.encoded) && !r.rivals.some((e) => namesUnder(name, e))) return r.reason;
+    if (
+      namesUnder(name, r.encoded) &&
+      !r.rivals.some((e) => namesUnder(name, e))
+    )
+      return r.reason;
   }
   return undefined;
 }
@@ -1216,7 +1433,11 @@ export async function sessionFiles(
   budget?: Budget,
   options: JudgingOptions = {},
 ): Promise<string[]> {
-  return inReading(async (reading) => (await sessionFilesAt(path, root, since, home, budget, options, reading)).map((f) => f.file));
+  return inReading(async (reading) =>
+    (
+      await sessionFilesAt(path, root, since, home, budget, options, reading)
+    ).map((f) => f.file),
+  );
 }
 
 /**
@@ -1230,10 +1451,17 @@ interface Reading {
   folders: Folders;
 }
 
-const newReading = (): Reading => ({ seen: newSeen(), toldOf: new Set(), systemRoots: systemTempRoots(), folders: new Folders() });
+const newReading = (): Reading => ({
+  seen: newSeen(),
+  toldOf: new Set(),
+  systemRoots: systemTempRoots(),
+  folders: new Folders(),
+});
 
 /** Runs one reading and lets go of the process it read folders in, however it ended. */
-async function inReading<T>(read: (reading: Reading) => Promise<T>): Promise<T> {
+async function inReading<T>(
+  read: (reading: Reading) => Promise<T>,
+): Promise<T> {
   const reading = newReading();
   try {
     return await read(reading);
@@ -1252,33 +1480,54 @@ async function sessionFilesAt(
   options: JudgingOptions,
   reading: Reading,
 ): Promise<{ file: string; at: number }[]> {
-  const order = (fs: { file: string; at: number }[]): { file: string; at: number }[] => fs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const order = (
+    fs: { file: string; at: number }[],
+  ): { file: string; at: number }[] =>
+    fs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   if (!(await isDir(path))) return [];
   const own = await jsonlFiles(path);
   if (own.length > 0) return modifiedSinceAt(own, since);
   const found: { file: string; at: number }[] = [];
   const { seen, toldOf } = reading;
   // A temp root that is the home directory or encloses it is no root at all, as in skipRoots.
-  const notHome = (roots: string[]): string[] => roots.filter((r) => home !== r && !home.startsWith(r + "/"));
+  const notHome = (roots: string[]): string[] =>
+    roots.filter((r) => home !== r && !home.startsWith(r + "/"));
   const tempRoots = notHome(options.tempRoots ?? reading.systemRoots);
   const systemRoots = notHome(options.systemTempRoots ?? reading.systemRoots);
   const maxEntries = options.maxJudgedEntries ?? MAX_JUDGED_ENTRIES;
   const clock = options.clock ?? Date.now;
   const slowMs = options.slowJudgementMs ?? SLOW_JUDGEMENT_MS;
   const maxListingMs = options.maxListingMs ?? MAX_LISTING_MS;
-  const list = async (dir: string): Promise<string[]> => (await reading.folders.list(dir, Number.MAX_SAFE_INTEGER, maxListingMs)).names;
-  const skipping = await skipRoots({ factoryRoots: options.factoryRoots ?? [], tempRoots, home, list });
+  const list = async (dir: string): Promise<string[]> =>
+    (await reading.folders.list(dir, Number.MAX_SAFE_INTEGER, maxListingMs))
+      .names;
+  const skipping = await skipRoots({
+    factoryRoots: options.factoryRoots ?? [],
+    tempRoots,
+    home,
+    list,
+  });
   // The chosen folders name paths under the root a project's name is decoded from, as the transcripts' cwds do.
   const chosen = options.folders?.map((f) => join(root, f));
-  const keepsOut = chosen === undefined ? (): boolean => false : (p: string): boolean => outsideChosenProtected(p, home, chosen);
-  const reads = options.folders === undefined ? (): boolean => true : await folderFilter(options.folders, list, (d) => keepsOut(join(root, d)));
+  const keepsOut =
+    chosen === undefined
+      ? (): boolean => false
+      : (p: string): boolean => outsideChosenProtected(p, home, chosen);
+  const reads =
+    options.folders === undefined
+      ? (): boolean => true
+      : await folderFilter(options.folders, list, (d) =>
+          keepsOut(join(root, d)),
+        );
   // Each project's window is read first, and a project that is not the member's is skipped before
   // judging it or reading a transcript of it. The rest are judged newest first, so a budget that
   // runs out leaves the oldest unjudged.
   const active: { sub: string; recent: { file: string; at: number }[] }[] = [];
   const idle: string[] = [];
   // A project outside the chosen folders is passed over before anything of it is looked at (DIG-512).
-  for (const n of (await names(path)).filter((n) => !n.startsWith(".") && reads(n)).sort()) {
+  for (const n of (await names(path))
+    .filter((n) => !n.startsWith(".") && reads(n))
+    .sort()) {
     const sub = join(path, n);
     if (budget?.spent() === true) throw new ReadingOverran(sub);
     if (!(await isDir(sub))) continue;
@@ -1291,7 +1540,8 @@ async function sessionFilesAt(
     if (recent.length === 0) idle.push(sub);
     else active.push({ sub, recent });
   }
-  const newest = (r: { recent: { at: number }[] }): number => Math.max(...r.recent.map((x) => x.at));
+  const newest = (r: { recent: { at: number }[] }): number =>
+    Math.max(...r.recent.map((x) => x.at));
   active.sort((a, b) => newest(b) - newest(a) || (a.sub < b.sub ? -1 : 1));
   const judging = (sub: string): Judging => ({
     seen,
@@ -1316,7 +1566,13 @@ async function sessionFilesAt(
     const began = clock();
     let financial: boolean;
     try {
-      financial = await financialProject(root, sub, recent.map((r) => r.file), home, judging(sub));
+      financial = await financialProject(
+        root,
+        sub,
+        recent.map((r) => r.file),
+        home,
+        judging(sub),
+      );
     } catch (e) {
       if (!(e instanceof JudgingCapped)) throw e;
       // Past the cap the skip fails closed: nothing of the project is read, and no verdict is kept.
@@ -1324,10 +1580,19 @@ async function sessionFilesAt(
         options.onSkipped?.(sub, "protected", recent.length);
         continue;
       }
-      options.onSkipped?.(sub, e instanceof JudgingTimedOut ? "slow" : e instanceof JudgingFailed ? "unreadable" : "capped", recent.length);
+      options.onSkipped?.(
+        sub,
+        e instanceof JudgingTimedOut
+          ? "slow"
+          : e instanceof JudgingFailed
+            ? "unreadable"
+            : "capped",
+        recent.length,
+      );
       if (!toldOf.has(e.folder)) {
         toldOf.add(e.folder);
-        if (e instanceof JudgingFailed) options.onUnreadableJudgement?.(sub, e.folder, e.why);
+        if (e instanceof JudgingFailed)
+          options.onUnreadableJudgement?.(sub, e.folder, e.why);
         else options.onCappedJudgement?.(sub, e.folder, e.max);
       }
       financial = true;
@@ -1423,11 +1688,13 @@ const SKIP_WORDS: Record<SkipReason, string> = {
   capped: "left unjudged past the listing cap",
   unreadable: "left unjudged for a folder that could not be read",
   slow: "left unjudged for a folder too slow to list",
-  protected: "left unjudged for a start folder inside a protected folder no chosen folder is in",
+  protected:
+    "left unjudged for a start folder inside a protected folder no chosen folder is in",
 };
 
 /** Why a folder kept a project unjudged, as the node's notice names it (node/web/skipped.ml). */
-export type UnjudgedReason = "no_access" | "too_many" | "too_long" | "could_not_read";
+export type UnjudgedReason =
+  "no_access" | "too_many" | "too_long" | "could_not_read";
 
 /**
  * The projects a reading left unjudged and so unread, and each folder that could not be judged,
@@ -1441,13 +1708,27 @@ export interface Unjudged {
 
 /** The reason a folder that could not be judged is named by: no access for a refused open, took too long for a slow listing (JudgingTimedOut), else could not be read. */
 export const unreadableReason = (why: string): UnjudgedReason =>
-  why === "EACCES" || why === "EPERM" ? "no_access" : why === TOO_SLOW_TO_LIST ? "too_long" : "could_not_read";
+  why === "EACCES" || why === "EPERM"
+    ? "no_access"
+    : why === TOO_SLOW_TO_LIST
+      ? "too_long"
+      : "could_not_read";
 
 /** The one line a reading logs for the projects it skipped unread, with why. */
-export function skippedLine(counts: Record<SkipReason, number>): string | undefined {
-  const total = counts.factory + counts.temp + counts.capped + counts.unreadable + counts.slow + counts.protected;
+export function skippedLine(
+  counts: Record<SkipReason, number>,
+): string | undefined {
+  const total =
+    counts.factory +
+    counts.temp +
+    counts.capped +
+    counts.unreadable +
+    counts.slow +
+    counts.protected;
   if (total === 0) return undefined;
-  const why = (Object.keys(SKIP_WORDS) as SkipReason[]).filter((r) => counts[r] > 0).map((r) => `${counts[r]} ${SKIP_WORDS[r]}`);
+  const why = (Object.keys(SKIP_WORDS) as SkipReason[])
+    .filter((r) => counts[r] > 0)
+    .map((r) => `${counts[r]} ${SKIP_WORDS[r]}`);
   return `skipped ${total} transcript${total === 1 ? "" : "s"} before reading, ${why.join(", ")}`;
 }
 
@@ -1467,55 +1748,106 @@ export function skippedLine(counts: Record<SkipReason, number>): string | undefi
  * When it runs out before any session was yielded, in judging or in reading, it throws
  * ReadingOverran and the source fails, so its window is read again. ISS-74092 DIG-214
  */
-export async function sessionsSince(path: string | string[], since: number, until = Infinity, options: SessionsOptions = {}): Promise<Session[]> {
+export async function sessionsSince(
+  path: string | string[],
+  since: number,
+  until = Infinity,
+  options: SessionsOptions = {},
+): Promise<Session[]> {
   const clock = options.clock ?? Date.now;
   const home = options.home ?? homedir();
   const began = clock();
   const sessions: Session[] = [];
-  const skipped: Record<SkipReason, number> = { factory: 0, temp: 0, capped: 0, unreadable: 0, slow: 0, protected: 0 };
+  const skipped: Record<SkipReason, number> = {
+    factory: 0,
+    temp: 0,
+    capped: 0,
+    unreadable: 0,
+    slow: 0,
+    protected: 0,
+  };
   const unjudged: Unjudged = { projects: 0, folders: [] };
   let total = 0;
-  const report = (file: string, bytes: number): void => void options.onProgress?.({ file, bytes: total + bytes, elapsedMs: clock() - began });
+  const report = (file: string, bytes: number): void =>
+    void options.onProgress?.({
+      file,
+      bytes: total + bytes,
+      elapsedMs: clock() - began,
+    });
   const tell = (line: string): void => {
     if (options.log) options.log(line);
     else console.error(`digestif: ${line}`);
   };
   const judging: JudgingOptions = {
-    ...(options.tempRoots === undefined ? {} : { tempRoots: options.tempRoots }),
-    ...(options.systemTempRoots === undefined ? {} : { systemTempRoots: options.systemTempRoots }),
+    ...(options.tempRoots === undefined
+      ? {}
+      : { tempRoots: options.tempRoots }),
+    ...(options.systemTempRoots === undefined
+      ? {}
+      : { systemTempRoots: options.systemTempRoots }),
     ...(options.folders === undefined ? {} : { folders: options.folders }),
     factoryRoots: factoryRoots(home),
-    ...(options.maxJudgedEntries === undefined ? {} : { maxJudgedEntries: options.maxJudgedEntries }),
+    ...(options.maxJudgedEntries === undefined
+      ? {}
+      : { maxJudgedEntries: options.maxJudgedEntries }),
     onSkipped: (_dir, reason, n) => {
       skipped[reason] += n;
-      if (reason === "capped" || reason === "unreadable" || reason === "slow" || reason === "protected") unjudged.projects += 1;
+      if (
+        reason === "capped" ||
+        reason === "unreadable" ||
+        reason === "slow" ||
+        reason === "protected"
+      )
+        unjudged.projects += 1;
     },
     onProject: (dir) => {
       report(dir, 0);
     },
-    onSlowJudgement: options.onSlowJudgement ?? ((dir, ms) => tell(`judging ${dir} took ${ms} ms`)),
+    onSlowJudgement:
+      options.onSlowJudgement ??
+      ((dir, ms) => tell(`judging ${dir} took ${ms} ms`)),
     onCappedJudgement: (dir, folder, max) => {
       unjudged.folders.push({ folder, reason: "too_many" });
-      if (options.onCappedJudgement) options.onCappedJudgement(dir, folder, max);
-      else tell(`judging ${dir} gave up: ${folder} has more than ${max} entries, the project is not read this run`);
+      if (options.onCappedJudgement)
+        options.onCappedJudgement(dir, folder, max);
+      else
+        tell(
+          `judging ${dir} gave up: ${folder} has more than ${max} entries, the project is not read this run`,
+        );
     },
     onUnreadableJudgement: (dir, folder, why) => {
       unjudged.folders.push({ folder, reason: unreadableReason(why) });
-      if (options.onUnreadableJudgement) options.onUnreadableJudgement(dir, folder, why);
+      if (options.onUnreadableJudgement)
+        options.onUnreadableJudgement(dir, folder, why);
       else
         tell(
           `judging ${dir} gave up: ${folder} could not be read (${why}), the project is not read this run` +
-            (why === "EPERM" ? ". On macOS this usually means the process lacks Full Disk Access to that folder" : ""),
+            (why === "EPERM"
+              ? ". On macOS this usually means the process lacks Full Disk Access to that folder"
+              : ""),
         );
     },
   };
   // One reading across every path: a folder two paths' projects reach is listed and told of once.
   const listed = await inReading(async (reading) => {
     const found: { file: string; at: number }[] = [];
-    for (const p of typeof path === "string" ? [path] : path) found.push(...(await sessionFilesAt(p, options.root ?? "/", since, home, options.budget, judging, reading)));
+    for (const p of typeof path === "string" ? [path] : path)
+      found.push(
+        ...(await sessionFilesAt(
+          p,
+          options.root ?? "/",
+          since,
+          home,
+          options.budget,
+          judging,
+          reading,
+        )),
+      );
     return found;
   });
-  const listing = [...new Map(listed.map((f) => [f.file, f])).values()].sort(newestFirst);
+  const listing = [...new Map(listed.map((f) => [f.file, f])).values()].sort(
+    newestFirst,
+  );
   const files = listing.map((f) => f.file);
   const line = skippedLine(skipped);
   if (line !== undefined) options.log?.(line);
@@ -1552,7 +1884,9 @@ export async function sessionsSince(path: string | string[], since: number, unti
     try {
       transcript = await readTranscript(file, {
         onBytes: progress,
-        ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+        ...(options.maxBytes === undefined
+          ? {}
+          : { maxBytes: options.maxBytes }),
         ...(options.budget === undefined ? {} : { budget: options.budget }),
       });
     } catch (e) {
@@ -1565,17 +1899,27 @@ export async function sessionsSince(path: string | string[], since: number, unti
     total += transcript.bytesRead + transcript.headBytes;
     report(file, 0);
     const { title, prompts, skippedBytes, bytesRead } = transcript;
-    if (skippedBytes > 0) options.log?.(`skipped ${megabytes(skippedBytes)} of session ${file}: read its last ${megabytes(bytesRead)}`);
+    if (skippedBytes > 0)
+      options.log?.(
+        `skipped ${megabytes(skippedBytes)} of session ${file}: read its last ${megabytes(bytesRead)}`,
+      );
     const first = prompts[0];
     if (first === undefined) continue;
     if (!prompts.some((p) => p.at > since && p.at <= until)) continue;
-    sessions.push(title === undefined ? { file, title: first.text, titlePrompt: first, prompts } : { file, title, prompts });
+    sessions.push(
+      title === undefined
+        ? { file, title: first.text, titlePrompt: first, prompts }
+        : { file, title, prompts },
+    );
   }
   if (partial !== undefined) {
     // Counted in sessions yielded, not transcripts read: transcripts with nothing in the window
     // tell the member nothing, and a reading that yielded nothing fails rather than reading its window through.
     if (sessions.length === 0) throw new ReadingOverran(stoppedAt);
-    options.onPartial?.(partial, { sessions: unread.length, lastActive: Math.max(...unread.map((f) => f.at)) });
+    options.onPartial?.(partial, {
+      sessions: unread.length,
+      lastActive: Math.max(...unread.map((f) => f.at)),
+    });
   }
   // Read newest first, answered oldest first, as the record reads.
   return sessions.reverse();
