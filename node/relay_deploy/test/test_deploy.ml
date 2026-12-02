@@ -123,6 +123,11 @@ type world = {
   mutable lost : string option;
       (** a path whose writes Cloudflare carries out and then answers 500, as an
           answer lost on the way back *)
+  mutable dropped : string option;
+      (** a path whose writes Cloudflare answers 500 without carrying out; its
+          reads answer *)
+  mutable dropped_writes : int;  (** writes [dropped] answered 500 *)
+  mutable serving_reads : int;  (** GETs of the Worker's deployments *)
   mutable fail_status : int;
   mutable fail_code : int;
   mutable fail_message : string;
@@ -158,6 +163,9 @@ let world () =
     served = [ ("ver-now", Some "0.1.0"); ("ver-new", Some "0.2.0") ];
     fail = None;
     lost = None;
+    dropped = None;
+    dropped_writes = 0;
+    serving_reads = 0;
     fail_status = 503;
     fail_code = 7500;
     fail_message = "no";
@@ -202,12 +210,19 @@ let refuse_token () = refuse ~code:10000 ~message:"Authentication error" 403
 let failing w = refuse ~code:w.fail_code ~message:w.fail_message w.fail_status
 let starts_with ~prefix s = String.starts_with ~prefix s
 
-(* [w.lost]: the write [made] carried out, answered 500. *)
+(* [w.lost]: the write [made] carried out, answered 500. [w.dropped]: the write answered 500 and
+   not carried out. *)
 let lost_answer w ~meth ~path made =
-  match w.lost with
-  | Some p when meth <> "GET" && path = p ->
+  let unknown () =
+    refuse ~code:10013 ~message:"An unknown error has occurred" 500
+  in
+  match (w.lost, w.dropped) with
+  | Some p, _ when meth <> "GET" && path = p ->
       ignore (made ());
-      refuse ~code:10013 ~message:"An unknown error has occurred" 500
+      unknown ()
+  | _, Some p when meth <> "GET" && path = p ->
+      w.dropped_writes <- w.dropped_writes + 1;
+      unknown ()
   | _ -> made ()
 
 let rec cloudflare w : Cf.transport =
@@ -314,6 +329,7 @@ and cloudflare_made w : Cf.transport =
               (`Assoc
                  [ ("jwt", `String "upload-jwt"); ("buckets", `List buckets) ])
         | "GET", p when p = script ^ "/deployments" ->
+            w.serving_reads <- w.serving_reads + 1;
             answer
               (`Assoc
                  [
@@ -1061,8 +1077,13 @@ let a_deploy_answered_500_that_serves_is_deployed () =
 let a_deploy_answered_500_that_does_not_serve_is_pending () =
   let n = operator_node () and w = world () in
   let m, bytes = bundle "0.2.0" in
-  w.fail <- Some deployments;
+  w.dropped <- Some deployments;
   (match pass w n bytes m with [ D.Pending _ ] -> () | os -> fail_outcomes os);
+  Alcotest.(check int) "the deploy was sent" 1 w.dropped_writes;
+  Alcotest.(check int)
+    "the serving version read before the deploy and read back after it" 2
+    w.serving_reads;
+  Alcotest.(check (list string)) "nothing deployed" [] w.deployed;
   Alcotest.(check string) "still serving" "ver-now" w.serving;
   Alcotest.(check bool)
     "pending at the deploy" true
