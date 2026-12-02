@@ -2964,6 +2964,35 @@ let fs_write_atomic_failure_keeps_old () =
     "its temporary file is removed" false
     (Sys.file_exists (d ^ ".tmp"))
 
+let fs_write_atomic_sync_failure_raises () =
+  let dir = tmpdir () in
+  Fs.mkdir_p dir;
+  let p = Filename.concat dir "f" in
+  Fs.write_atomic p "old";
+  (* The temporary file's sync failing (EIO) is a failed write: no rename, the old bytes stay. *)
+  let eio _ = raise (Unix.Unix_error (Unix.EIO, "fsync", "")) in
+  (match Fs.write_atomic ~fsync:eio p "new" with
+  | () -> Alcotest.fail "a write whose sync failed reported success"
+  | exception Unix.Unix_error (Unix.EIO, _, _) -> ());
+  Alcotest.(check string) "the old bytes stay" "old" (read_all p);
+  Alcotest.(check bool)
+    "its temporary file is removed" false
+    (Sys.file_exists (p ^ ".tmp"));
+  (* The directory's sync failing with EIO is raised too; one its file system cannot do is not. *)
+  let calls = ref 0 in
+  let dir_fails e fd =
+    incr calls;
+    if !calls = 2 then raise (Unix.Unix_error (e, "fsync", ""))
+    else Unix.fsync fd
+  in
+  (match Fs.write_atomic ~fsync:(dir_fails Unix.EIO) p "new" with
+  | () -> Alcotest.fail "a write whose directory sync failed reported success"
+  | exception Unix.Unix_error (Unix.EIO, _, _) -> ());
+  calls := 0;
+  Fs.write_atomic ~fsync:(dir_fails Unix.EINVAL) p "newer";
+  Alcotest.(check string)
+    "a directory that cannot sync is not an error" "newer" (read_all p)
+
 let fs_mkdir_p_concurrent () =
   let dir = tmpdir () in
   let deep = Filename.concat dir "a/b/c/d/e" in
@@ -3153,6 +3182,8 @@ let () =
             fs_write_atomic_keeps_mode;
           Alcotest.test_case "write_atomic failure keeps the old file" `Quick
             fs_write_atomic_failure_keeps_old;
+          Alcotest.test_case "write_atomic sync failure raises" `Quick
+            fs_write_atomic_sync_failure_raises;
           Alcotest.test_case "mkdir_p by many processes at once" `Quick
             fs_mkdir_p_concurrent;
         ] );
