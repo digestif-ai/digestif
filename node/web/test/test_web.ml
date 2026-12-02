@@ -793,6 +793,19 @@ let phones () =
   Alcotest.(check string)
     "the mailing relay's phone app" "https://relay-1.example/app/"
     (s "phone_app_url" (snd (call n c "status")));
+  (* A mailing relay this node reads at a circle's address serves the app at its base url, naming
+     the circle the phone reads. *)
+  let hex = String.make 64 'a' in
+  let address = "https://relay-0.example/c/" ^ hex in
+  ignore
+    (ok
+       (Node.write n ~kind:"relay"
+          (Bodies.make_relay ~url:address ~mailer:true ())));
+  Log.add_relay n.log address;
+  Alcotest.(check string)
+    "a circle's address: the app at the base url, naming the circle"
+    ("https://relay-0.example/app/?circle=" ^ hex)
+    (s "phone_app_url" (snd (call n c "status")));
   let writes = ref 0 in
   let post body =
     let r =

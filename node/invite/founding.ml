@@ -90,7 +90,11 @@ let voucher ?now others ~base ~root =
 type answer =
   | Hosted of string  (** the circle's address there *)
   | Refused of { code : string; message : string }
-  | Failed of string  (** no answer, or one that names no refusal *)
+  | Failed of string
+      (** no answer, or one that names no refusal: the relay may hold the root,
+          so the founding's outcome there is unknown *)
+  | Not_asked of string
+      (** the append was never sent: no voucher could be made *)
 
 (* What a refusal means for this founder, and when it clears where it has a time: the relay's own
    message carries the day for too_many_circles. *)
@@ -113,17 +117,25 @@ let meaning ~code ~message =
 
 (* Ask the relay at [base] to host the circle [root], whose root envelope is [signed]: the bootstrap
    append at the circle's address, carrying [voucher]. A duplicate is hosted too: the relay already
-   holds the root. *)
-let ask ?(transport = Relay_client.curl) ?voucher ~base ~root
-    (signed : Envelope.signed) =
+   holds the root. An answer that names no refusal (no answer, a lost one, a 500 after the relay
+   committed the root) leaves the outcome unknown, so the same append is sent again, [attempts] in
+   all, [pause] seconds apart: a relay that took the root answers the repeat as a duplicate. *)
+let ask ?(transport = Relay_client.curl) ?(attempts = 3) ?(pause = 2.0) ?voucher
+    ~base ~root (signed : Envelope.signed) =
   let address = Relay_url.address ~base ~root in
-  match
-    Relay_client.append ?voucher transport ~base:address ~key:None signed
-  with
-  | Ok _ -> Hosted address
-  | Error (Relay_client.Refused (_, (code, message) :: _)) ->
-      Refused { code; message }
-  | Error e -> Failed (Relay_client.error_to_string e)
+  let rec go left =
+    match
+      Relay_client.append ?voucher transport ~base:address ~key:None signed
+    with
+    | Ok _ -> Hosted address
+    | Error (Relay_client.Refused (_, (code, message) :: _)) ->
+        Refused { code; message }
+    | Error e when left <= 1 -> Failed (Relay_client.error_to_string e)
+    | Error _ ->
+        if pause > 0. then Unix.sleepf pause;
+        go (left - 1)
+  in
+  go attempts
 
 (* The line a founding prints for one relay's answer: the relay, then what it answered, the circle's
    root in its short form. *)
@@ -134,18 +146,22 @@ let answer_line ~base ~root = function
         address
   | Refused { code; message } ->
       Printf.sprintf "%s\trefused %s: %s" base code (meaning ~code ~message)
-  | Failed e -> Printf.sprintf "%s\tdid not answer: %s" base e
+  | Failed e ->
+      Printf.sprintf "%s\tdid not answer, so it may hold the root: %s" base e
+  | Not_asked e -> Printf.sprintf "%s\tnot asked: %s" base e
 
 (* Ask every relay in [relays] for [root]: each with a voucher from the founder's circle there, or
    none when no circle of theirs reads it (the relay then refuses not_vouched, or hosts it as its
    home). *)
-let ask_all ?transport ?now others ~root (signed : Envelope.signed) relays =
+let ask_all ?transport ?attempts ?pause ?now others ~root
+    (signed : Envelope.signed) relays =
   List.map
     (fun base ->
       let answer =
         match voucher ?now others ~base ~root with
-        | Error e -> Failed ("no voucher: " ^ e)
-        | Ok voucher -> ask ?transport ?voucher ~base ~root signed
+        | Error e -> Not_asked ("no voucher: " ^ e)
+        | Ok voucher ->
+            ask ?transport ?attempts ?pause ?voucher ~base ~root signed
       in
       (base, answer))
     relays
@@ -153,6 +169,12 @@ let ask_all ?transport ?now others ~root (signed : Envelope.signed) relays =
 let hosted answers =
   List.filter_map
     (fun (b, a) -> match a with Hosted addr -> Some (b, addr) | _ -> None)
+    answers
+
+(* The relays whose answer left the founding's outcome unknown: each may hold the root. *)
+let unknown answers =
+  List.filter_map
+    (fun (b, a) -> match a with Failed e -> Some (b, e) | _ -> None)
     answers
 
 (* The relay message for the circle's address on a relay that hosts it, written as today's: whether

@@ -111,9 +111,10 @@ beforeAll(async () => {
 });
 
 // Every case mails one member, past the two digests a member is mailed a day (src/mail.ts); the
-// cap's own case counts from a clean day. Earlier sends move to a day already over.
+// cap's own case counts from a clean day. Earlier sends move to a day already over, and the leases a
+// case left live go, since a live lease counts as a send of that day.
 beforeEach(async () => {
-  await env.DB.prepare("UPDATE mailed_digests SET sent_at = '2000-01-01T00:00:00.000Z'").run();
+  await env.DB.batch([env.DB.prepare("UPDATE mailed_digests SET sent_at = '2000-01-01T00:00:00.000Z'"), env.DB.prepare("DELETE FROM mail_claims")]);
 });
 
 afterAll(() => {
@@ -295,6 +296,28 @@ describe("POST /v0/mail", () => {
     expect(resend.sent).toHaveLength(before);
     expect(await countRows(env.DB, "mailed_digests", "digest = ?", digest.hash)).toBe(0);
     expect(await env.DB.prepare("SELECT holder FROM mail_claims WHERE digest = ?").bind(digest.hash).first("holder")).toBe("live-worker");
+  });
+
+  it("counts a send in flight for another digest against the member's two a day, so sends at once cannot pass it", async () => {
+    const digests = [];
+    for (let i = 0; i < 3; i++) digests.push(await node.digest([{ hash: await node.choice(BEHAVIOR), spec: BEHAVIOR }], { mailKey }));
+    const [first, inFlight, third] = digests as [(typeof digests)[0], (typeof digests)[0], (typeof digests)[0]];
+    expect((await post(mike, await node.mailRequest(first))).status).toBe(202);
+    // A second request's lease on another digest, its send not yet answered.
+    const live = new Date(Date.now() + 60_000).toISOString();
+    await env.DB.prepare("INSERT INTO mail_claims (digest, holder, claimed_until) VALUES (?, ?, ?)").bind(inFlight.hash, "concurrent", live).run();
+    const before = resend.sent.length;
+    const refused = await post(mike, await node.mailRequest(third));
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ code: "rate_limited" });
+    expect(resend.sent).toHaveLength(before);
+    expect(await countRows(env.DB, "mail_claims", "digest = ?", third.hash)).toBe(0);
+    // The other send failed and dropped its lease: the day has room for one more.
+    await env.DB.prepare("DELETE FROM mail_claims WHERE digest = ?").bind(inFlight.hash).run();
+    expect((await post(mike, await node.mailRequest(third))).status).toBe(202);
+    expect((await post(mike, await node.mailRequest(inFlight))).status).toBe(429);
+    // The next describe's beforeAll mails before any beforeEach runs: leave the day clean.
+    await env.DB.prepare("UPDATE mailed_digests SET sent_at = '2000-01-01T00:00:00.000Z'").run();
   });
 });
 

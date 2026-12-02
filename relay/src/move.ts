@@ -9,8 +9,11 @@
 // - draining: once a batch comes back short, the registry row goes `draining`. From then on D1's
 //   triggers (migrations/0006_hosted_circles.sql) abort every append, mailed link and mailed digest
 //   that would land in its tables, and the relay answers those 503 moving; reads keep answering
-//   from D1. The alarm copies what arrived before the switch, then the circle's other tables, and
-//   sets the row `object`: every route answers from the store from then on.
+//   from D1. The alarm copies what arrived before the switch, then the circle's other tables a
+//   batch at a time by rowid, each batch and its cursor in one transaction, and sets the row
+//   `object`: every route answers from the store from then on. Every row the drain writes, the
+//   tail's, each table's, the invite index's and the bodies a late retract drops, counts against
+//   the same daily allowance as the copy's, so the drain waits for the next UTC day like the copy.
 //
 // Every row keeps its relay_id, received_at and judged_at, so every node's cursor and the admission
 // cutover keep their positions, and the next append takes the next relay_id.
@@ -146,17 +149,29 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
     return "draining";
   }
   // draining: the tail that arrived before the switch, then the rest of the circle, then the cutover.
-  const tail = await envelopesAfter(d1, state.last_relay_id, state.batch);
+  const room = state.rows_per_day - state.rows_today;
+  if (room <= 0) {
+    await storage.setAlarm(nextDay(now));
+    return "waiting";
+  }
+  const take = Math.min(state.batch, room);
+  const tail = await envelopesAfter(d1, state.last_relay_id, take);
   if (tail.length > 0) {
     copyEnvelopes(storage, state, tail);
     await storage.setAlarm(now.getTime());
     return "copied";
   }
-  await copyTables(storage, d1, state.root, now);
-  await d1.batch([
-    d1.prepare("INSERT OR IGNORE INTO invite_index (key, root) SELECT key, ? FROM invites WHERE spent = 0").bind(state.root),
-    d1.prepare("UPDATE hosted_circles SET store = 'object' WHERE root = ? AND store = 'draining'").bind(state.root),
-  ]);
+  const tables = await copyTableBatch(storage, d1, state, take, now);
+  if (tables === "waiting") {
+    await storage.setAlarm(nextDay(now));
+    return "waiting";
+  }
+  if (tables === "copied") {
+    await storage.setAlarm(now.getTime());
+    return "copied";
+  }
+  await finishTables(storage, d1, state);
+  await d1.prepare("UPDATE hosted_circles SET store = 'object' WHERE root = ? AND store = 'draining'").bind(state.root).run();
   state.phase = "done";
   save(storage, state);
   return "done";
@@ -184,31 +199,86 @@ const TABLES: Copied[] = [
   { table: "nonces", columns: "key, nonce, expires_at", where: "expires_at >= ?", binds: (now) => [now.getTime()] },
 ];
 
-async function copyTables(storage: DurableObjectStorage, d1: D1Database, root: string, now: Date): Promise<void> {
-  const circle = await d1.prepare("SELECT root, epoch, admission_cutover FROM circle WHERE id = 1").first<{ root: string; epoch: number; admission_cutover: number }>();
-  const rows: Array<{ table: string; columns: string; values: unknown[][] }> = [];
-  for (const copied of TABLES) {
-    const where = copied.where === undefined ? "" : ` WHERE ${copied.where}`;
-    const values = await d1
-      .prepare(`SELECT ${copied.columns} FROM ${copied.table}${where}`)
-      .bind(...(copied.binds?.(now) ?? []))
-      .raw<unknown[]>();
-    rows.push({ table: copied.table, columns: copied.columns, values });
+/** Which of TABLES the drain is copying and the last rowid of it copied, kept beside move_state. */
+const TABLES_STATE =
+  "CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)";
+
+interface TableCursor {
+  table_index: number;
+  last_rowid: number;
+}
+
+function tableCursor(storage: DurableObjectStorage): TableCursor {
+  storage.sql.exec(TABLES_STATE);
+  const row = storage.sql.exec<Record<string, SqlStorageValue>>("SELECT table_index, last_rowid FROM move_tables WHERE id = 1").toArray()[0];
+  return row === undefined ? { table_index: 0, last_rowid: 0 } : (row as unknown as TableCursor);
+}
+
+function saveCursor(storage: DurableObjectStorage, cursor: TableCursor): void {
+  storage.sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, ?, ?)", cursor.table_index, cursor.last_rowid);
+}
+
+/**
+ * Copies the next batch of at most [take] rows of the circle's other tables, by rowid, and answers
+ * whether there was one: the rows, the table cursor and the day's count land in one transaction, so a
+ * step cut off rolls back whole and repeats only its own batch. A table's batch that comes back short
+ * moves the cursor to the next table. The open invites of a batch go into the relay's invite index
+ * first: an insert that is skipped when it repeats, counted with the batch, so an invites batch takes
+ * half the room. Answers `done` once every table is copied, `waiting` when the day has no room for
+ * the next batch.
+ */
+async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, state: MoveState, room: number, now: Date): Promise<"copied" | "waiting" | "done"> {
+  const cursor = tableCursor(storage);
+  const copied = TABLES[cursor.table_index];
+  if (copied === undefined) return "done";
+  const take = copied.table === "invites" ? Math.floor(room / 2) : room;
+  if (take === 0) return "waiting";
+  const where = copied.where === undefined ? "" : ` AND ${copied.where}`;
+  const fetched = await d1
+    .prepare(`SELECT rowid, ${copied.columns} FROM ${copied.table} WHERE rowid > ?${where} ORDER BY rowid LIMIT ?`)
+    .bind(cursor.last_rowid, ...(copied.binds?.(now) ?? []), take)
+    .raw<SqlStorageValue[]>();
+  let indexed = 0;
+  if (copied.table === "invites") {
+    // invites: key, dinner, expires_at, spent; an unspent one is the relay's to find by its key.
+    const open = fetched.filter((row) => row[4] === 0).map((row) => row[1]);
+    if (open.length > 0) await d1.batch(open.map((key) => d1.prepare("INSERT OR IGNORE INTO invite_index (key, root) VALUES (?, ?)").bind(key, state.root)));
+    indexed = open.length;
   }
+  const marks = copied.columns
+    .split(",")
+    .map(() => "?")
+    .join(", ");
   storage.transactionSync(() => {
-    if (circle !== null && circle.root === root) {
+    for (const row of fetched) storage.sql.exec(`INSERT OR REPLACE INTO ${copied.table} (${copied.columns}) VALUES (${marks})`, ...row.slice(1));
+    const last = fetched[fetched.length - 1];
+    saveCursor(storage, fetched.length < take ? { table_index: cursor.table_index + 1, last_rowid: 0 } : { table_index: cursor.table_index, last_rowid: last?.[0] as number });
+    state.rows_today += fetched.length + indexed;
+    save(storage, state);
+  });
+  return "copied";
+}
+
+/**
+ * The cutover's last writes in the store, in one transaction: the circle row's epoch and cutover as
+ * D1's fold left them, and the bodies of envelopes a retract that arrived while the copy ran dropped,
+ * counted against the day. Neither grows with the circle's tables: one row, and the retracts' targets.
+ */
+async function finishTables(storage: DurableObjectStorage, d1: D1Database, state: MoveState): Promise<void> {
+  const circle = await d1.prepare("SELECT root, epoch, admission_cutover FROM circle WHERE id = 1").first<{ root: string; epoch: number; admission_cutover: number }>();
+  storage.transactionSync(() => {
+    if (circle !== null && circle.root === state.root) {
       storage.sql.exec(
         "INSERT INTO circle (id, root, epoch, admission_cutover) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET epoch = excluded.epoch, admission_cutover = excluded.admission_cutover",
-        root,
+        state.root,
         circle.epoch,
         circle.admission_cutover,
       );
     }
-    for (const { table, columns, values } of rows) {
-      const marks = columns.split(",").map(() => "?").join(", ");
-      for (const value of values) storage.sql.exec(`INSERT OR REPLACE INTO ${table} (${columns}) VALUES (${marks})`, ...(value as SqlStorageValue[]));
-    }
-    // A retract that arrived while the copy ran dropped a body this store may hold already.
-    storage.sql.exec("UPDATE envelopes SET body = NULL WHERE hash IN (SELECT json_extract(body, '$.target') FROM envelopes WHERE kind = 'retract' AND body IS NOT NULL)");
+    const dropped = storage.sql.exec(
+      "UPDATE envelopes SET body = NULL WHERE body IS NOT NULL AND hash IN (SELECT json_extract(body, '$.target') FROM envelopes WHERE kind = 'retract' AND body IS NOT NULL)",
+    ).rowsWritten;
+    state.rows_today += dropped + 1;
+    save(storage, state);
   });
 }

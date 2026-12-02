@@ -75,6 +75,9 @@ export function applySchema(storage: DurableObjectStorage, schema: readonly Sche
 }
 
 export class CircleStore extends DurableObject<Env> {
+  /** discardIfEmpty() deleted the schema with everything else: the next statement applies it again. */
+  private discarded = false;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // The schema, on first use: every relay migration the object lacks, before any statement runs.
@@ -83,14 +86,42 @@ export class CircleStore extends DurableObject<Env> {
     applySchema(ctx.storage);
   }
 
+  /** The schema again after a discard, before a statement runs against the emptied object. */
+  private ready(): void {
+    if (!this.discarded) return;
+    applySchema(this.ctx.storage);
+    this.discarded = false;
+  }
+
   /** One statement, outside any explicit transaction: the object's implicit write coalescing applies. */
   run(statement: Statement): Outcome<Answer> {
-    return attempt(() => this.execute(statement));
+    return attempt(() => {
+      this.ready();
+      return this.execute(statement);
+    });
   }
 
   /** Statements in order, all or none, as D1's batch(). */
   batch(statements: Statement[]): Outcome<Answer[]> {
-    return attempt(() => this.ctx.storage.transactionSync(() => statements.map((statement) => this.execute(statement))));
+    return attempt(() => {
+      this.ready();
+      return this.ctx.storage.transactionSync(() => statements.map((statement) => this.execute(statement)));
+    });
+  }
+
+  /**
+   * Deletes everything this store holds, its schema included, when it holds no envelope: a founding
+   * whose root the store refused leaves no storage behind (src/circles.ts, unfound). The check and
+   * the delete run in one call, which no other request interleaves, so a store another request has
+   * appended to is kept. Answers whether it was discarded.
+   */
+  async discardIfEmpty(): Promise<boolean> {
+    this.ready();
+    const held = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM envelopes").one().n;
+    if (held > 0) return false;
+    await this.ctx.storage.deleteAll();
+    this.discarded = true;
+    return true;
   }
 
   /** Begins (or re-paces) the move of the home circle [root]'s log from the relay's D1 into this store (src/move.ts). */
@@ -111,6 +142,7 @@ export class CircleStore extends DurableObject<Env> {
   /** D1's exec(): the text split on newlines, each line one statement, no bindings. */
   exec(query: string): Outcome<D1ExecResult> {
     return attempt(() => {
+      this.ready();
       const started = Date.now();
       const lines = query
         .split("\n")

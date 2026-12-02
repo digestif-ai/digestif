@@ -1249,7 +1249,8 @@ never stores the request or a secret. A digest the relay does not hold is `unkno
 request to a relay that does not mail is `not_mailer`. A mailing relay mails every circle it hosts
 with its one sealing key: each link's URL is under the circle's address, a circle whose root names
 it carries the circle's name in the email's From name and subject, and each circle mails a member
-at most two digests a UTC day (`429 rate_limited` past it), which no node reaches.
+at most two digests a UTC day (`429 rate_limited` past it), which no node reaches. A send in flight
+counts toward the two, so requests at once for different digests cannot pass it.
 
 **`GET /v0/links/<id>?s=<secret>`** opens the sealed answer and renders a page naming the item and the
 option, with one Confirm button that posts the secret back. It changes nothing, so a mail scanner
@@ -1269,8 +1270,12 @@ mailing relay; every node reads every relay, so that is enough.
 
 The phone web app is the node's web UI built for a phone and served by the mailing relay under
 `/app/`, installable from the browser. It holds its own device key and never the recovery phrase.
-Its circle is that relay's home circle, which it reaches at the address `GET /v0/relay`'s `home`
-names (Hosted circles).
+Its circle is the one the page was opened for, `/app/?circle=<root hex>`, which a node's Add a phone
+link names for a circle the relay hosts, and the phone keeps it from then on; a phone opened with no
+circle named, or paired before it kept one, reads that relay's home circle, the one `GET /v0/relay`'s
+`home` names. It reaches either at its address (Hosted circles); a request for the app at a circle's
+address, `<base>/c/<root hex>/app/`, is sent to `/app/?circle=<root hex>`. A page naming another
+circle does not move a phone that keeps one.
 
 1. The phone generates an Ed25519 signing keypair and an X25519 keypair in WebCrypto, keeps both
    non-extractable in IndexedDB, generates an X-Wing key beside them, kept as raw bytes since
@@ -1404,6 +1409,11 @@ vouched. A founding is refused, each with its own code, as:
 | `too_many_circles` | 429 | The vouching member opened the relay's per-member number of circles (5) in the last 30 days; the message names the day the next opens. |
 | `relay_full` | 507 | Every hosted circle's reserved share (256 MiB each), the new one's included, would not fit in the relay's total (4 GiB). |
 
+The per-member number and the relay's total are checked in the one write that reserves the circle,
+so foundings at once cannot pass either. The root is judged (its signature, its body and the fold)
+before anything is reserved, and a founding whose root the store still refuses closes the circle
+again, its store discarded, only when that founding reserved it and the store holds no envelope.
+
 A circle's store holds at most its share: an append past it is `507 circle_full`. Every per-device cap
 and per-address limit applies inside each circle as before.
 
@@ -1413,9 +1423,11 @@ its nodes show that as a fault naming the relay. Suspending reads nothing a circ
 **The home circle's move.** A relay that served its home circle before it hosted many circles moves
 that circle's log into its store on first use, keeping every `relay_id`, `received_at` and
 `judged_at`, so every node's cursor and the admission cutover keep their positions. While it copies,
-the relay serves the circle as before. For the seconds the copy takes to drain, an append, a mail
-request and an answer-link confirm answer `503 moving` with `Retry-After: 5`, which a node retries as
-any transient failure, while reads keep answering.
+the relay serves the circle as before. While the copy drains, an append, a mail request and an
+answer-link confirm answer `503 moving` with `Retry-After: 5`, which a node retries as any transient
+failure, while reads keep answering. The copy and the drain write at most the relay's daily move
+allowance a UTC day, the circle's other tables included, in batches a step resumes from, so a circle
+whose tables pass a day's allowance drains over more than one day.
 
 ## Relay limits
 

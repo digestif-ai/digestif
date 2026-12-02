@@ -145,8 +145,33 @@ describe("the home circle's move into its store", () => {
     await expect(env.DB.prepare("INSERT INTO mailed_digests (digest, sent_at) VALUES ('x', 'y')").run()).rejects.toThrow(/circle_moving/);
   });
 
+  it("copies the circle's other tables in batches within the day's allowance, counting every row it writes", async () => {
+    // Enough mailed digests and links that the tables alone pass a day's allowance of 10.
+    await env.DB.prepare("UPDATE hosted_circles SET store = 'moving' WHERE root = ?").bind(TEST_ROOT).run();
+    for (let i = 0; i < 12; i++) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO mailed_digests (digest, sent_at) VALUES (?, ?)").bind(`sha256:digest-${i}`, "2026-01-01T00:00:00Z"),
+        env.DB.prepare("INSERT INTO links (id, digest, ask, expires_at) VALUES (?, ?, ?, ?)").bind(`link-${i}`, `sha256:digest-${i}`, "sha256:ask", "2027-01-01T00:00:00Z"),
+      ]);
+    }
+    await env.DB.prepare("UPDATE hosted_circles SET store = 'draining' WHERE root = ?").bind(TEST_ROOT).run();
+    const results: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      const result = await step();
+      results.push(result);
+      const today = (await runInDurableObject(stub(), (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
+      expect(today).toBeLessThanOrEqual(10 + 1);
+      if (result === "waiting") clock += DAY_MS;
+      else if (result !== "copied") break;
+    }
+    expect(results).toContain("waiting");
+    expect(results.at(-1)).toBe("done");
+    for (const [table, by] of [["mailed_digests", "digest"], ["links", "id"]] as const) {
+      expect(await rows(circleDatabase(env.CIRCLE_STORE, TEST_ROOT), table, by), table).toEqual(await rows(env.DB, table, by));
+    }
+  });
+
   it("cuts over once drained: the store holds D1's log, relay ids and fold, and serves the next append after them", async () => {
-    expect(await step()).toBe("done");
     expect(await store()).toBe("object");
     const object = circleDatabase(env.CIRCLE_STORE, TEST_ROOT);
     const order = "relay_id";

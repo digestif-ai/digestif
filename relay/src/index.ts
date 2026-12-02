@@ -6,9 +6,10 @@
 // the bootstrap read GET /v0/invites/<invite key> across every circle. Beside them, the phone app
 // under /app/ and, on the relay whose SITE_HOST names the circle's bare domain, the hosted install
 // script at that domain's /install.sh (src/install.ts).
-import { envelopeHash } from "../../conformance/src/envelope.ts";
+import { bodyMatches, envelopeHash, verifyEnvelope, type SignedEnvelope } from "../../conformance/src/envelope.ts";
+import { Fold } from "../../conformance/src/fold.ts";
 import { append, appendRaw, parseSigned, readBody, throttle } from "./append.ts";
-import { app, APP_PREFIX } from "./app.ts";
+import { app, APP_PREFIX, appFor } from "./app.ts";
 import { addressOf, baseOf, checkState, circlePath, databaseFor, found, homeRow, hostedRow, inviteCircle, recordUnprefixed, unfound, type HostedRow } from "./circles.ts";
 import { ensureCircle } from "./db.ts";
 import { INSTALL_PATH, installScript } from "./install.ts";
@@ -103,21 +104,40 @@ async function circleRequest(context: Context, root: string, path: string): Prom
 
 /**
  * The bootstrap append of a root this relay does not host yet: the founding of its circle
- * (src/circles.ts, found). Nothing else may reach a circle before its root does. A store that
- * refuses the root closes the circle again.
+ * (src/circles.ts, found). Nothing else may reach a circle before its root does. The root is judged
+ * on its own first, its signature, body and the fold's verdict on it as the first envelope of a new
+ * log, so a root the store would refuse costs no registry row and no store. A store that still
+ * refuses it closes the circle again, when this request opened it.
  */
 async function foundCircle(context: Context, root: string): Promise<Response> {
   const { env, request, url, now, hosting } = context;
   const limits = limitsOf(env);
   const raw = await readBody({ limits }, request);
-  if (envelopeHash(parseSigned(raw).envelope) !== root) throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}; only its root may open it`);
-  const row = await found(env, { root, home: context.home, request, url, hosting, now, skewSeconds: limits.skew_seconds });
+  const signed = parseSigned(raw);
+  // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and every relay refusal names its wire code as a string (src/errors.ts)
+  if (envelopeHash(signed.envelope) !== root) throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}; only its root may open it`);
+  judgeRoot(env, signed, root, now);
+  const { row, opened } = await found(env, { root, home: context.home, request, url, hosting, now, skewSeconds: limits.skew_seconds });
   try {
     return await appendRaw(await relayFor(context, row), request, url, raw);
   } catch (error) {
-    if (error instanceof Refusal) await unfound(env, root);
+    if (opened && error instanceof Refusal) await unfound(env, root);
     throw error;
   }
+}
+
+/**
+ * A root judged as the store's append would judge it, before anything is stored: its envelope
+ * signature and body hash, and the fold's verdict on it as the first envelope of an empty log.
+ */
+function judgeRoot(env: Env, signed: SignedEnvelope, root: string, now: Date): void {
+  // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and these are the refusals append.ts gives the same root
+  if (!verifyEnvelope(signed.envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
+  if (signed.body === undefined) throw new Refusal(422, "malformed", "an append carries its body");
+  if (!bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
+  const fold = new Fold(root, { admission: { cutover: 0, signers: releaseSignersOf(env) } });
+  const error = fold.apply({ hash: root, envelope: signed.envelope, body: signed.body, position: 1, now });
+  if (error !== null) throw new Refusal(422, error, `the fold refused this ${signed.envelope.kind}`);
 }
 
 /** The relay's own bootstrap read: the circle the invite key opens, by the index; the home circle's when the index has none. */
@@ -147,6 +167,8 @@ async function serve(request: Request, env: Env): Promise<Response> {
     // The relay's own unsigned reads answer at a circle's address too: a node keeps that address as its relay url.
     if (request.method === "GET" && scoped.rest === "/v0/version") return version();
     if (request.method === "GET" && scoped.rest === "/v0/relay") return relayInfo(env, context.home, context.hosting);
+    // The phone app lives at /app/ alone; at a circle's address it is that circle's app (src/app.ts, appFor).
+    if (scoped.rest === APP_PREFIX || scoped.rest.startsWith(`${APP_PREFIX}/`)) return appFor(url, scoped.root);
     return circleRequest(context, scoped.root, scoped.rest);
   }
   if (request.method === "GET" && path.startsWith(INVITES) && path.length > INVITES.length) return inviteAnywhere(context, decodePath(path.slice(INVITES.length)));

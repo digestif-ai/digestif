@@ -136,7 +136,7 @@ export async function mail(relay: Relay, mailer: Mailer, request: Request, url: 
   }
   const already = await relay.db.prepare("SELECT 1 AS held FROM mailed_digests WHERE digest = ?").bind(digest.hash).first();
   if (already !== null) return json(200, { status: "already_sent", digest: digest.hash });
-  await checkDailyMail(relay, author.identity);
+  await checkDailyMail(relay, author.identity, digest.hash);
 
   // Answer links name the circle's own address, so a member of two circles on one relay answers each in its own.
   const email = forCircle(renderEmail(plaintext, (id) => linkUrl(relay.address, id, secrets.get(id) ?? "")), await circleName(relay));
@@ -151,20 +151,25 @@ export async function mail(relay: Relay, mailer: Mailer, request: Request, url: 
   const now = isoTime(relay.now);
   const holder = crypto.randomUUID();
   const until = isoTime(new Date(relay.now.getTime() + MAIL_LEASE_MS));
+  // The lease is taken only while the member's day has room, counting every live lease of theirs on
+  // another digest as a mail sent: the count and the insert are one statement, so sends at once for
+  // different digests cannot all pass a count none of them has added to yet.
   const [claim] = await db.batch([
     db
       .prepare(
         "INSERT INTO mail_claims (digest, holder, claimed_until) SELECT ?1, ?2, ?3 " +
           "WHERE NOT EXISTS (SELECT 1 FROM mailed_digests WHERE digest = ?1) " +
+          `AND (${MAILED_TODAY_SQL}) + (${IN_FLIGHT_SQL}) < ?7 ` +
           "ON CONFLICT (digest) DO UPDATE SET holder = excluded.holder, claimed_until = excluded.claimed_until " +
           "WHERE mail_claims.claimed_until <= ?4",
       )
-      .bind(digest.hash, holder, until, now),
+      .bind(digest.hash, holder, until, now, author.identity, midnightOf(relay.now), MAIL_DIGESTS_PER_DAY),
     ...links.map((link) => db.prepare("INSERT OR IGNORE INTO links (id, digest, ask, expires_at) VALUES (?, ?, ?, ?)").bind(link.id, digest.hash, link.ask, link.expires_at)),
   ]);
   if (claim === undefined || claim.meta.changes === 0) {
     const sent = await db.prepare("SELECT 1 AS held FROM mailed_digests WHERE digest = ?").bind(digest.hash).first();
     if (sent !== null) return json(200, { status: "already_sent", digest: digest.hash });
+    await checkDailyMail(relay, author.identity, digest.hash);
     throw new Refusal(503, "mail_failed", `a send of digest ${digest.hash} is in flight; try again later`);
   }
 
@@ -196,15 +201,29 @@ export async function mail(relay: Relay, mailer: Mailer, request: Request, url: 
  */
 export const MAIL_DIGESTS_PER_DAY = 2;
 
-/** Counts the digests by any key of [identity] this circle mailed since midnight UTC, and refuses one past the cap. */
-async function checkDailyMail(relay: Relay, identity: string): Promise<void> {
-  const midnight = `${isoTime(relay.now).slice(0, 10)}T00:00:00`;
+/** Midnight UTC of [now]'s day, as mailed_digests.sent_at compares. */
+function midnightOf(now: Date): string {
+  return `${isoTime(now).slice(0, 10)}T00:00:00`;
+}
+
+/** The digests by any key of identity ?5 this circle mailed since ?6, midnight UTC. */
+const MAILED_TODAY_SQL =
+  "SELECT COUNT(*) FROM mailed_digests m JOIN envelopes e ON e.hash = m.digest JOIN admitted_keys k ON k.key = e.author WHERE k.identity = ?5 AND m.sent_at >= ?6";
+
+/** The live leases of identity ?5 on a digest other than ?1, each a send that may land today, as of ?4. */
+const IN_FLIGHT_SQL =
+  "SELECT COUNT(*) FROM mail_claims c JOIN envelopes e ON e.hash = c.digest JOIN admitted_keys k ON k.key = e.author " +
+  "WHERE k.identity = ?5 AND c.digest <> ?1 AND c.claimed_until > ?4 AND NOT EXISTS (SELECT 1 FROM mailed_digests WHERE digest = c.digest)";
+
+/**
+ * Counts the digests by any key of [identity] this circle mailed since midnight UTC, and the sends of
+ * theirs in flight on a digest other than [digest], and refuses one past the cap. The lease's own
+ * insert checks the same count again in its statement; this read names the refusal.
+ */
+async function checkDailyMail(relay: Relay, identity: string, digest = ""): Promise<void> {
   const row = await relay.db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM mailed_digests m JOIN envelopes e ON e.hash = m.digest JOIN admitted_keys k ON k.key = e.author " +
-        "WHERE k.identity = ? AND m.sent_at >= ?",
-    )
-    .bind(identity, midnight)
+    .prepare(`SELECT (${MAILED_TODAY_SQL}) + (${IN_FLIGHT_SQL}) AS n`)
+    .bind(digest, null, null, isoTime(relay.now), identity, midnightOf(relay.now))
     .first<{ n: number }>();
   if ((row?.n ?? 0) >= MAIL_DIGESTS_PER_DAY) {
     throw new Refusal(429, "rate_limited", `this member was mailed ${MAIL_DIGESTS_PER_DAY} digests of this circle today; the next mails tomorrow (UTC)`);

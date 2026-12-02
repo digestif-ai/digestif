@@ -2177,8 +2177,9 @@ let invite_create =
 (* FOUNDING A CIRCLE (docs/design.md, Circles; docs/protocol.md, Hosted circles). One command sets up
    the circle's folder, phrase, keys and admin key, signs the root naming every relay it asks, and
    asks each relay to host it: vouched by the founder's circle there, or, with --relay, as the home
-   circle of a relay the founder operates and that has none yet. When no relay hosts it, everything
-   it made is removed, so no circle exists that no relay holds. *)
+   circle of a relay the founder operates and that has none yet. When every relay refuses it,
+   everything it made is removed, so no circle exists that no relay holds; a relay that did not
+   answer may hold the root, so then nothing is removed. *)
 
 module Founding = Inv.Founding
 module Operate = Digestif_relay_deploy.Operate
@@ -2186,7 +2187,8 @@ module Operate = Digestif_relay_deploy.Operate
 let admin_key_name = "admin"
 
 (* The folder a founding sets up: --data-dir, else ~/digestif/<--circle, else the name's slug>.
-   A folder already holding a circle is refused. *)
+   A folder already holding a circle is refused. Answers the folder and what it held before this
+   run, None when it did not exist: a founding no relay took removes only what this run made. *)
 let founding_dir ~data_dir ~circle ~name =
   let id () =
     match circle with
@@ -2214,7 +2216,12 @@ let founding_dir ~data_dir ~circle ~name =
         dir
         (Relay_url.short_root root)
   | _ -> ());
-  dir
+  let before =
+    match Sys.readdir dir with
+    | entries -> Some (Array.to_list entries)
+    | exception Sys_error _ -> None
+  in
+  (dir, before)
 
 (* The founder's name: --from, else their card in this node, else their card in another circle of
    theirs on this machine. *)
@@ -2246,6 +2253,9 @@ let founder_name ~from ~dir (others : Founding.other list) =
 (* What a founding made, so a founding no relay took removes exactly that. *)
 type made = {
   folder : bool;  (** the folder did not hold a node before *)
+  before : string list option;
+      (** the folder's entries before this run, None when this run made the
+          folder *)
   phrase : string option;
       (** the recovery phrase this run made, shown once the circle is founded *)
   keys : string list;  (** keystore entries this run created *)
@@ -2262,18 +2272,43 @@ let rec remove_tree p =
   | _ -> Sys.remove p
   | exception Unix.Unix_error _ -> ()
 
+let forget_root (n : Node.t) (m : made) =
+  Option.iter
+    (fun root ->
+      Log.delete n.log root;
+      Log.exec n.log "DELETE FROM config WHERE key = ?" [ Log.s Node.k_root ])
+    m.root
+
+(* Remove what a founding made and nothing else. A folder this run made goes whole; in a folder that
+   already existed, only the entries this run added go, so a file that was there before is never
+   touched, and a log that was there keeps its file with the root and the keys' config entries this
+   run wrote taken out of it. *)
 let unmake (n : Node.t) (m : made) =
   List.iter (fun k -> ignore (n.keystore.delete k)) m.keys;
   if m.folder then begin
+    let log_name = Filename.basename (Node.log_path n.dir) in
+    let had_log =
+      match m.before with Some b -> List.mem log_name b | None -> false
+    in
+    if had_log then begin
+      forget_root n m;
+      List.iter
+        (fun k -> Log.exec n.log "DELETE FROM config WHERE key = ?" [ Log.s k ])
+        Node.[ k_identity; k_device; k_mail; k_encryption; k_hybrid ]
+    end;
     Node.close n;
-    remove_tree n.dir
+    match m.before with
+    | None -> remove_tree n.dir
+    | Some before ->
+        let kept e =
+          List.mem e before || (had_log && String.starts_with ~prefix:log_name e)
+        in
+        Array.iter
+          (fun e -> if not (kept e) then remove_tree (Filename.concat n.dir e))
+          (try Sys.readdir n.dir with Sys_error _ -> [||])
   end
   else begin
-    Option.iter
-      (fun root ->
-        Log.delete n.log root;
-        Log.exec n.log "DELETE FROM config WHERE key = ?" [ Log.s Node.k_root ])
-      m.root;
+    forget_root n m;
     Option.iter (fun l -> ignore (Inv.Host_watch.save n.dir l)) m.ledger
   end
 
@@ -2393,6 +2428,23 @@ let nothing_founded () =
   prerr_endline "digestif: No relay hosts this circle; nothing was founded";
   exit 1
 
+(* No relay said it hosts the circle, but [unknown] relays did not answer, so each may hold the root:
+   nothing is removed, since the folder's keys may be all that is left of a hosted circle. The
+   recovery phrase is shown, and the line that asks each relay again, which a relay holding the root
+   answers as hosted. *)
+let founding_unknown ~id ~name ~dir ~phrase unknown =
+  show_phrase ~name phrase;
+  Printf.eprintf
+    "digestif: the circle %s may be hosted: %d relay(s) did not answer, so its \
+     folder %s and its keys are kept.\n"
+    name (List.length unknown) dir;
+  List.iter
+    (fun (base, _) ->
+      Printf.eprintf
+        "Ask again once it answers: digestif relay add %s --circle %s\n" base id)
+    unknown;
+  exit 1
+
 (* The relay's Cloudflare details and deploy token, asked for when no flag names them; the token at
    a hidden prompt, never from an argv or a file. *)
 let ask given prompt =
@@ -2418,13 +2470,14 @@ let ask_setup ~account_id ~worker ~database_id : Operate.setup =
 
 (* Sign the root in the folder's node: the founder's admin key as the circle's admins, [relays] as
    the relays it lists. Answers the invited root, its signed envelope, and what was made so far. *)
-let sign_root (n : Node.t) ~admin_key ~name ~from ~relays ~message ~ttl guests =
+let sign_root (n : Node.t) ~before ~admin_key ~name ~from ~relays ~message ~ttl
+    guests =
   let ledger =
     if Log.get_config n.Node.log Node.k_identity = None then None
     else Result.to_option (Inv.Host_watch.load n.dir)
   in
   let folder, phrase, keys, admin = set_up n ~admin_key in
-  let made = { folder; phrase; keys; root = None; ledger } in
+  let made = { folder; before; phrase; keys; root = None; ledger } in
   (* The founder's admin key, bound to the founder's identity (docs/protocol.md, circle). *)
   let admins =
     [
@@ -2452,20 +2505,25 @@ let sign_root (n : Node.t) ~admin_key ~name ~from ~relays ~message ~ttl guests =
 
 (* Found against the relays the founder's other circles use: each asked with a voucher from the
    founder's circle there. *)
-let found_hosted ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key ~others
-    ~relays =
+let found_hosted ~dir ~before ~id ~name ~guests ~from ~message ~ttl ~admin_key
+    ~others ~relays =
   with_node (Some dir) (fun n ->
       let inv, signed, made =
-        sign_root n ~admin_key ~name ~from ~relays ~message ~ttl guests
+        sign_root n ~before ~admin_key ~name ~from ~relays ~message ~ttl guests
       in
       let answers =
         Founding.ask_all others ~root:inv.dinner_hash signed relays
       in
       report_answers ~root:inv.dinner_hash answers;
-      if Founding.hosted answers = [] then begin
-        unmake n made;
-        nothing_founded ()
-      end
+      if Founding.hosted answers = [] then
+        begin match Founding.unknown answers with
+        | [] ->
+            unmake n made;
+            nothing_founded ()
+        | unknown ->
+            founding_unknown ~id ~name:inv.dinner.label ~dir:n.dir
+              ~phrase:made.phrase unknown
+        end
       else
         finish_founding n ~id ~from ~carded:false ~relay_messages:true
           ~phrase:made.phrase inv answers)
@@ -2475,8 +2533,8 @@ let found_hosted ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key ~others
    anything is stored; the new root becomes its HOME_ROOT and is appended with no voucher; then the
    token and relay-deploy.json are stored in the new folder, and the circle's relay message makes
    this node its operator. A failure removes what was made and clears a HOME_ROOT it wrote. *)
-let found_home ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key ~url
-    ~account_id ~worker ~database_id =
+let found_home ~dir ~before ~id ~name ~guests ~from ~message ~ttl ~admin_key
+    ~url ~account_id ~worker ~database_id =
   let base = Relay_url.base_of url in
   let info = ok_or_die (Operate.homeless ~url:base ()) in
   let setup = ask_setup ~account_id ~worker ~database_id in
@@ -2485,7 +2543,8 @@ let found_home ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key ~url
   in
   with_node (Some dir) (fun n ->
       let inv, signed, made =
-        sign_root n ~admin_key ~name ~from ~relays:[ base ] ~message ~ttl guests
+        sign_root n ~before ~admin_key ~name ~from ~relays:[ base ] ~message
+          ~ttl guests
       in
       let root = inv.dinner_hash in
       let fail ~home why =
@@ -2529,6 +2588,21 @@ let found_home ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key ~url
             [ (base, answer) ];
           Printf.printf "This node deploys %s from each signed relay release.\n"
             address
+      | Founding.Failed e ->
+          (* The relay may hold the root as its home: HOME_ROOT stays, and the token is stored so
+             this node deploys the relay once a repeat of the append finds the circle hosted. *)
+          (match
+             Operate.store n
+               ~url:(Relay_url.address ~base ~root)
+               ~existing:None ~serving:checked ~reported:info.relay_version
+               setup
+           with
+          | Ok () -> ()
+          | Error e ->
+              Printf.eprintf "digestif: the deploy token was not stored: %s\n" e);
+          founding_unknown ~id ~name:inv.dinner.label ~dir:n.dir
+            ~phrase:made.phrase
+            [ (base, e) ]
       | _ -> fail ~home:true "the relay did not take the root")
 
 let circle_found =
@@ -2610,9 +2684,12 @@ let circle_found =
      to host it at the circle's address there, vouched by your other circle on \
      that relay. Each refusal is printed with what it means, and digestif \
      relay add URL --circle ID asks a refused relay again once it clears. When \
-     no relay hosts the circle, everything this made is removed. The machine's \
-     Digestif service starts the new circle's node. With --relay URL, a person \
-     in no circle founds their first on the relay they operate."
+     every relay refuses the circle, everything this made is removed, and \
+     nothing that was in its folder before; when a relay did not answer, it \
+     may hold the circle, so nothing is removed and the recovery phrase is \
+     shown. The machine's Digestif service starts the new circle's node. With \
+     --relay URL, a person in no circle founds their first on the relay they \
+     operate."
     Term.(
       const
         (fun
@@ -2636,7 +2713,7 @@ let circle_found =
             if guests = [] then ()
             else ignore (ok_or_die (Inv.Invite_email.message_of_string message))
           in
-          let dir = founding_dir ~data_dir ~circle ~name in
+          let dir, before = founding_dir ~data_dir ~circle ~name in
           let id =
             Option.value (Circles.id_of_dir dir)
               ~default:
@@ -2649,8 +2726,8 @@ let circle_found =
           let ttl = Ptime.Span.of_int_s (hours * 3600) in
           match relay with
           | Some url ->
-              found_home ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key
-                ~url ~account_id ~worker ~database_id
+              found_home ~dir ~before ~id ~name ~guests ~from ~message ~ttl
+                ~admin_key ~url ~account_id ~worker ~database_id
           | None ->
               let relays =
                 match relays with
@@ -2663,8 +2740,8 @@ let circle_found =
                    one. Found your first circle on a relay you operate with \
                    digestif circle found --relay URL, or be invited into a \
                    circle and found from it";
-              found_hosted ~dir ~id ~name ~guests ~from ~message ~ttl ~admin_key
-                ~others ~relays)
+              found_hosted ~dir ~before ~id ~name ~guests ~from ~message ~ttl
+                ~admin_key ~others ~relays)
       $ data_dir_arg $ circle_arg $ name $ guests $ relays $ relay $ from
       $ invite_message $ hours $ admin_key $ account_id $ worker $ database_id)
 

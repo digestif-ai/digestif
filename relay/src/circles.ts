@@ -138,19 +138,51 @@ export interface Founding {
   skewSeconds: number;
 }
 
+/** A founding's reservation: the registry row, and whether this request made it rather than finding it made. */
+export interface Opened {
+  row: HostedRow;
+  /** This request's insert made the row, so this request alone may close it again. */
+  opened: boolean;
+}
+
 /**
  * Opens a circle for its root's bootstrap append (docs/protocol.md, Hosted circles): the relay hosts
  * it when it hosts at all, a member of a circle it already hosts vouched for it, that member has not
  * opened too many circles here lately, and every hosted circle's reserved share still fits. Each
- * refusal has its own code. Answers the new row; the caller appends the root to its store and
- * closes the row again when the store refuses the root.
+ * refusal has its own code. Answers the row and whether this request made it; the caller appends the
+ * root to its store and, when it made the row and the store refuses the root, closes it (unfound).
  */
-export async function found(env: Env, founding: Founding): Promise<HostedRow> {
+export async function found(env: Env, founding: Founding): Promise<Opened> {
   const { root, hosting, now } = founding;
   if (!hosting.hosting) throw new Refusal(403, "not_hosting", "this relay's operator has stopped it hosting new circles");
   const voucher = await vouched(env, founding);
   const registry = env.DB;
   const since = isoTime(new Date(now.getTime() - MEMBER_WINDOW_MS));
+  // Read first so an over-limit member is refused without a write; the insert below checks again.
+  await checkMemberLimit(registry, voucher, since, hosting, now);
+  const at = isoTime(now);
+  // The member's limit, the share check and the insert are one statement, so two foundings at once
+  // can neither both take the last share nor both take a member's last circle.
+  const opened = await registry
+    .prepare(
+      "INSERT INTO hosted_circles (root, opened_at, vouched_by, vouched_identity, state, state_changed_at, store) " +
+        "SELECT ?1, ?2, ?3, ?4, 'open', ?2, 'object' WHERE ((SELECT COUNT(*) FROM hosted_circles) + 1) * ?5 <= ?6 " +
+        "AND (SELECT COUNT(*) FROM hosted_circles WHERE vouched_by = ?3 AND vouched_identity = ?4 AND opened_at > ?7) < ?8 " +
+        "ON CONFLICT (root) DO NOTHING",
+    )
+    .bind(root, at, voucher.circle, voucher.identity, hosting.circle_storage, hosting.relay_storage, since, hosting.circles_per_member)
+    .run();
+  const row = await hostedRow(registry, root);
+  if (row !== undefined) return { row, opened: opened.meta.changes > 0 };
+  if (opened.meta.changes === 0) {
+    await checkMemberLimit(registry, voucher, since, hosting, now);
+    throw new Refusal(507, "relay_full", `this relay's circles hold their whole share of its storage; another ${hosting.circle_storage} bytes would pass ${hosting.relay_storage}`);
+  }
+  throw new Error(`circle ${root} has no registry row after it opened`);
+}
+
+/** Refuses a member who has opened their limit of circles here in the last 30 days, naming when the next opens. */
+async function checkMemberLimit(registry: D1Database, voucher: { circle: string; identity: string }, since: string, hosting: HostingLimits, now: Date): Promise<void> {
   const recent = await registry
     .prepare("SELECT COUNT(*) AS n, MIN(opened_at) AS first FROM hosted_circles WHERE vouched_by = ? AND vouched_identity = ? AND opened_at > ?")
     .bind(voucher.circle, voucher.identity, since)
@@ -159,27 +191,20 @@ export async function found(env: Env, founding: Founding): Promise<HostedRow> {
     const next = recent.first === null ? now : new Date(Date.parse(recent.first) + MEMBER_WINDOW_MS);
     throw new Refusal(429, "too_many_circles", `this member has opened ${recent.n} circles on this relay in 30 days; the next opens on ${isoTime(next).slice(0, 10)}`);
   }
-  const at = isoTime(now);
-  // The share check and the insert are one statement, so two foundings at once cannot both take the last share.
-  const opened = await registry
-    .prepare(
-      "INSERT INTO hosted_circles (root, opened_at, vouched_by, vouched_identity, state, state_changed_at, store) " +
-        "SELECT ?1, ?2, ?3, ?4, 'open', ?2, 'object' WHERE ((SELECT COUNT(*) FROM hosted_circles) + 1) * ?5 <= ?6 " +
-        "ON CONFLICT (root) DO NOTHING",
-    )
-    .bind(root, at, voucher.circle, voucher.identity, hosting.circle_storage, hosting.relay_storage)
-    .run();
-  const row = await hostedRow(registry, root);
-  if (row !== undefined) return row;
-  if (opened.meta.changes === 0) {
-    throw new Refusal(507, "relay_full", `this relay's circles hold their whole share of its storage; another ${hosting.circle_storage} bytes would pass ${hosting.relay_storage}`);
-  }
-  throw new Error(`circle ${root} has no registry row after it opened`);
 }
 
-/** Closes a circle whose store refused its root, so a founding that failed leaves nothing hosted. */
-export async function unfound(env: Env, root: string): Promise<void> {
+/**
+ * Closes a circle this request opened and whose store refused its root, so a founding that failed
+ * leaves nothing hosted and nothing stored: the store is discarded only while it holds no envelope,
+ * in one call the store runs alone, and the registry row goes only once it has. A store another
+ * request has since appended the root to keeps its row. Answers whether the circle was closed.
+ */
+export async function unfound(env: Env, root: string): Promise<boolean> {
+  handles.delete(root);
+  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root)).discardIfEmpty();
+  if (!discarded) return false;
   await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ? AND vouched_by IS NOT NULL").bind(root).run();
+  return true;
 }
 
 /**

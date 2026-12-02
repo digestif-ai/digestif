@@ -89,6 +89,10 @@ export async function phoneKeys(): Promise<PhoneKeys> {
 }
 
 export const enrollment = (): Promise<Enrollment | undefined> => get<Enrollment>('enrollment');
+
+/** The circle this phone reads, by its root's 64 hex digits, once a page opened for it was kept (relay.ts). */
+export const heldCircle = (): Promise<string | undefined> => get<string>('circle');
+export const saveCircle = (hex: string): Promise<unknown> => put('circle', hex);
 export const saveEnrollment = (e: Enrollment): Promise<unknown> => put('enrollment', e);
 
 /** The log the phone holds, in relay order, and the relay position it runs through. */

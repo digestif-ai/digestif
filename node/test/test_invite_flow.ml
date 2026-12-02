@@ -1829,7 +1829,39 @@ let founding_answers () =
        signed);
   Alcotest.(check (list (option string)))
     "the voucher travels in its header" [ Some "doc.sig" ]
-    (List.map (fun (_, _, h) -> List.assoc_opt "Digestif-Voucher" h) !seen)
+    (List.map (fun (_, _, h) -> List.assoc_opt "Digestif-Voucher" h) !seen);
+  (* An answer that names no refusal leaves the outcome unknown: the append is sent again, and a
+     relay that committed the root before its answer was lost answers the repeat as a duplicate. *)
+  let calls = ref 0 in
+  let lost : Relay_client.transport =
+   fun ~meth:_ ~url:_ ~headers:_ ~body:_ ->
+    incr calls;
+    if !calls = 1 then Ok { Relay_client.status = 500; body = "{}" }
+    else
+      Ok
+        {
+          Relay_client.status = 200;
+          body = Printf.sprintf {|{"relay_id":1,"hash":"%s"}|} root;
+        }
+  in
+  Alcotest.(check bool)
+    "a lost answer asked again finds the circle hosted" true
+    (Founding.ask ~transport:lost ~pause:0. ~base:"https://a.test" ~root signed
+    = Founding.Hosted address);
+  let silent : Relay_client.transport =
+   fun ~meth:_ ~url:_ ~headers:_ ~body:_ -> Error "no answer"
+  in
+  let answers =
+    Founding.ask_all ~transport:silent ~pause:0. [] ~root signed
+      [ "https://a.test" ]
+  in
+  Alcotest.(check (list string))
+    "a relay that never answers leaves the outcome unknown, not refused"
+    [ "https://a.test" ]
+    (List.map fst (Founding.unknown answers));
+  Alcotest.(check (list string))
+    "and hosts nothing" []
+    (List.map fst (Founding.hosted answers))
 
 let relay_rewritten () =
   let n = new_node () in

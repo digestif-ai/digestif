@@ -1227,7 +1227,9 @@ let feed ?(extra = fun _ ~before:_ ~limit:_ -> []) c q =
       |> fun l -> ok (`List l)
 
 (* The phone web app the mailing relay serves under /app/ (docs/protocol.md, The phone): one of
-   this node's own relays when it mails, else the first mailing relay the circle names. *)
+   this node's own relays when it mails, else the first mailing relay the circle names. A relay
+   named by a circle's address serves the app at its base url, naming the circle in the query, so
+   the phone reads and writes that circle there. *)
 let phone_app_url c =
   let ours = List.map (fun (r : Log.relay_row) -> r.url) (Log.relays (log c)) in
   let mailing =
@@ -1243,8 +1245,9 @@ let phone_app_url c =
   in
   Option.map
     (fun u ->
-      let n = String.length u in
-      (if n > 0 && u.[n - 1] = '/' then String.sub u 0 (n - 1) else u) ^ "/app/")
+      match Relay_url.split_address u with
+      | Some (base, root) -> base ^ "/app/?circle=" ^ Relay_url.root_hex root
+      | None -> Relay_url.strip_slash u ^ "/app/")
     pick
 
 (* The first note, from the moment the setup chat starts it until it goes out (docs/design.md, The

@@ -3,7 +3,7 @@
 // cases run on that second circle at its address while the home circle holds its own log, neither
 // circle reading, appending to or admitting into the other, the founding refusals, the suspended
 // state and a circle's storage share.
-import { env, SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { relayCases } from "../../conformance/src/cases/relay.ts";
 import { dinnerBody } from "../../conformance/src/bodies.ts";
@@ -16,7 +16,7 @@ import { HEADER_VOUCHER, signVoucher } from "../../conformance/src/voucher.ts";
 import { World, type Member } from "../../conformance/src/world.ts";
 import circleFile from "../../conformance/fixtures/test-circle.json";
 import { appendSigned } from "../src/append.ts";
-import { addressOf, found, forgetMemos, hostedRow } from "../src/circles.ts";
+import { addressOf, found, forgetMemos, hostedRow, unfound } from "../src/circles.ts";
 import { foldLog, keyJson, loadKeys } from "../src/db.ts";
 import { DEFAULT_HOSTING, DEFAULT_LIMITS, type HostingLimits } from "../src/env.ts";
 import { fromFor, forCircle } from "../src/mail.ts";
@@ -172,6 +172,92 @@ describe("founding a circle", () => {
     await expect(tooMany).rejects.toThrow(/the next opens on \d{4}-\d{2}-\d{2}/);
     await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(`sha256:${"c".repeat(64)}`).run();
     expect(await hostedRow(env.DB, circle.rootHash)).toBeUndefined();
+  });
+});
+
+/** What found() is asked for [circle] under a voucher from the home circle's member. */
+function founding(circle: { rootHash: string }, hosting: Partial<HostingLimits> = {}): Parameters<typeof found>[1] {
+  const voucher = signVoucher(voucherMember.device.signer, { root: circle.rootHash, relay: "relay.test", circle: TEST_ROOT });
+  const url = `${addressOf(RELAY, circle.rootHash)}/v0/envelopes`;
+  return {
+    root: circle.rootHash,
+    home: TEST_ROOT,
+    request: new Request(url, { method: "POST", headers: { [HEADER_VOUCHER]: voucher } }),
+    url: new URL(url),
+    hosting: { ...DEFAULT_HOSTING, ...hosting },
+    now: new Date(),
+    skewSeconds: DEFAULT_LIMITS.skew_seconds,
+  };
+}
+
+/** The tables a circle's store holds, its schema's included: none once it is discarded. */
+async function storeTables(root: string): Promise<number> {
+  const stub = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
+  return runInDurableObject(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%'").one().n);
+}
+
+describe("a founding that fails", () => {
+  it("refuses a root whose body or signature does not verify before it reserves a row or a store", async () => {
+    const circle = newCircle("tampered");
+    const voucher = signVoucher(voucherMember.device.signer, { root: circle.rootHash, relay: "relay.test", circle: TEST_ROOT });
+    const tampered = { ...circle.root, body: dinnerBody(circle.hostIdentity, "another label", [], [RELAY]) } as SignedEnvelope;
+    const refused = await appendRoot(tampered, voucher);
+    expect(refused.status).toBe(422);
+    expect(await code(refused)).toBe("bad_signature");
+    expect(await hostedRow(env.DB, circle.rootHash)).toBeUndefined();
+  });
+
+  it("discards the store and the row it opened while the store holds no envelope, and keeps both once it holds one", async () => {
+    const empty = newCircle("discarded");
+    expect((await found(env, founding(empty))).opened).toBe(true);
+    await circleDatabase(env.CIRCLE_STORE, empty.rootHash).prepare("SELECT root FROM circle").all();
+    expect(await storeTables(empty.rootHash)).toBeGreaterThan(0);
+    expect(await unfound(env, empty.rootHash)).toBe(true);
+    expect(await hostedRow(env.DB, empty.rootHash)).toBeUndefined();
+    expect(await storeTables(empty.rootHash)).toBe(0);
+    // A discarded store takes its schema again on its next statement, so the root can be founded later.
+    expect(await circleDatabase(env.CIRCLE_STORE, empty.rootHash).prepare("SELECT COUNT(*) AS n FROM envelopes").first("n")).toBe(0);
+
+    const held = newCircle("held");
+    expect((await found(env, founding(held))).opened).toBe(true);
+    await circleDatabase(env.CIRCLE_STORE, held.rootHash)
+      .prepare("INSERT INTO envelopes (hash, author, seq, kind, epoch, created_at, received_at, envelope) VALUES (?, 'a', 1, 'dinner', 0, 'x', 'x', '{}')")
+      .bind(held.rootHash)
+      .run();
+    expect(await unfound(env, held.rootHash)).toBe(false);
+    expect(await hostedRow(env.DB, held.rootHash)).toBeDefined();
+    await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(held.rootHash).run();
+  });
+
+  it("tells a founding that found the row already made from the one that made it, so only that one closes it", async () => {
+    const circle = newCircle("made twice");
+    expect((await found(env, founding(circle))).opened).toBe(true);
+    expect((await found(env, founding(circle))).opened).toBe(false);
+    await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(circle.rootHash).run();
+  });
+
+  it("holds the member's limit across foundings at once: one of two takes the member's last circle", async () => {
+    const opened = await env.DB.prepare("SELECT COUNT(*) AS n FROM hosted_circles WHERE vouched_by = ? AND vouched_identity = ?")
+      .bind(TEST_ROOT, voucherMember.identity.key)
+      .first<number>("n");
+    const limit = { circles_per_member: (opened ?? 0) + 1 };
+    const circles = [newCircle("at once 1"), newCircle("at once 2")];
+    const results = await Promise.allSettled(circles.map((circle) => found(env, founding(circle, limit))));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const [refused] = results.filter((r) => r.status === "rejected");
+    expect((refused as PromiseRejectedResult).reason).toMatchObject({ status: 429, code: "too_many_circles" });
+    for (const circle of circles) await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(circle.rootHash).run();
+  });
+});
+
+describe("the phone app at a circle's address", () => {
+  it("sends the app at /c/<root hex>/app/ to /app/ naming the circle", async () => {
+    const hex = TEST_ROOT.slice("sha256:".length);
+    for (const path of ["/app", "/app/", "/app/items/x"]) {
+      const response = await SELF.fetch(`${addressOf(RELAY, TEST_ROOT)}${path}`, { redirect: "manual" });
+      expect(response.status, path).toBe(302);
+      expect(response.headers.get("location"), path).toBe(`${RELAY}/app/?circle=${hex}`);
+    }
   });
 });
 

@@ -104,8 +104,11 @@ each relay to host the circle at its address there (protocol.md, Hosted circles)
 founder's other circles on this machine use, unless `--ask <url>` names them, each asked with a
 voucher the founder's own node for the other circle there signs. Each refusal is printed beside its
 relay with what it means and when it clears, and `digestif relay add <url> --circle <id>` asks a
-refused relay again once it clears. When no relay hosts the circle, the command removes everything
-it made and exits non-zero: no circle exists that no relay holds. The machine's service starts the
+refused relay again once it clears. When every relay refuses the circle, the command removes
+everything it made, and nothing its folder held before, and exits non-zero: no circle exists that no
+relay holds. A relay that does not answer is asked again, and one that still does not may hold the
+root: then nothing is removed, the recovery phrase is shown, and `digestif relay add <url> --circle
+<id>` asks it again, since a relay holding the root answers it as hosted. The machine's service starts the
 new folder's node, and each guest is emailed as an invite does (Joining). A person in no circle
 founds their first on the relay they operate, which has no home yet, with `digestif circle found
 --relay <url>`: it takes the relay's Cloudflare details and deploy token, makes the new circle the

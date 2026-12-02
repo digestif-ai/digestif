@@ -18,3 +18,16 @@ export async function app(assets: Fetcher, request: Request, url: URL): Promise<
   inner.search = "";
   return assets.fetch(new Request(inner, { method: request.method, headers: request.headers }));
 }
+
+/** The query parameter naming the circle the phone app reads, by its root's 64 hex digits (ui/src/lib/phone/relay.ts). */
+export const APP_CIRCLE = "circle";
+
+/**
+ * The phone app of one circle: /app/ naming the circle in its query, where a request to the app at the
+ * circle's address, /c/<root hex>/app/, is sent. The app keeps the circle it was opened for.
+ */
+export function appFor(url: URL, root: string): Response {
+  const target = new URL(`${APP_PREFIX}/`, url);
+  target.searchParams.set(APP_CIRCLE, root.slice("sha256:".length));
+  return Response.redirect(target.toString(), 302);
+}

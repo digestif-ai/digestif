@@ -1,9 +1,11 @@
 // The relay, as the phone reads and writes it: every request signed by the phone's own key
 // (docs/protocol.md, Request signing). The mailing relay serves this app, so the relay is the page's
-// own origin, and the phone's circle is that relay's home circle, read and written at its address
-// (docs/protocol.md, Hosted circles).
+// own origin. The phone's circle is the one the page was opened for, `/app/?circle=<root hex>` (the
+// Add a phone link of a circle the relay hosts), kept on the phone from then on; a phone opened with
+// none reads the relay's home circle. Either is read and written at its address (docs/protocol.md,
+// Hosted circles).
 import { signRequest, type Json, type SignedEnvelope } from '#lib/mail.ts';
-import type { PhoneKeys } from './keystore.ts';
+import { enrollment, heldCircle, saveCircle, type PhoneKeys } from './keystore.ts';
 
 export interface Stored {
   relay_id: number;
@@ -14,16 +16,58 @@ export interface Stored {
 
 export type RelayResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
-/** The home circle's address on this relay, once read: it never changes while the page lives. */
+/** The circle's address on this relay, once read: it never changes while the page lives. */
 let address: string | undefined;
 
+const ROOT_HEX = /^[0-9a-f]{64}$/;
+
+/** The circle a page's query names, `?circle=<root hex>`, or undefined. */
+export function circleOfSearch(search: string): string | undefined {
+  const hex = new URLSearchParams(search).get('circle')?.toLowerCase();
+  return hex !== undefined && ROOT_HEX.test(hex) ? hex : undefined;
+}
+
+/** What the phone's circle is chosen from: the circle it keeps, the page's query, and whether it is paired. */
+export interface CircleChoice {
+  held: () => Promise<string | undefined>;
+  named: () => string | undefined;
+  paired: () => Promise<boolean>;
+  keep: (hex: string) => Promise<unknown>;
+}
+
+const browserChoice: CircleChoice = {
+  held: () => (typeof indexedDB === 'undefined' ? Promise.resolve(undefined) : heldCircle()),
+  named: () => (typeof location === 'undefined' ? undefined : circleOfSearch(location.search)),
+  paired: async () => typeof indexedDB !== 'undefined' && (await enrollment()) !== undefined,
+  keep: (hex) => (typeof indexedDB === 'undefined' ? Promise.resolve() : saveCircle(hex))
+};
+
 /**
- * The path of the home circle's address on the relay serving this page, `/c/<root hex>`, read from
- * the relay's own unsigned GET /v0/relay. Every circle route lives under it; the unprefixed routes
- * are dropped (DIG-350).
+ * The circle this phone reads, by its root hex: the one it keeps, else the one the page was opened
+ * for, kept from then on. A phone paired before it kept a circle reads the relay's home, as it was
+ * paired to; a page naming another circle does not move it, since the log it holds is that circle's.
  */
-export async function circleAddress(get: typeof fetch = fetch): Promise<RelayResult<string>> {
+async function chosenCircle(choice: CircleChoice): Promise<string | undefined> {
+  const held = await choice.held();
+  if (held !== undefined) return held;
+  const named = choice.named();
+  if (named === undefined || (await choice.paired())) return undefined;
+  await choice.keep(named);
+  return named;
+}
+
+/**
+ * The path of the phone's circle's address on the relay serving this page, `/c/<root hex>`: the
+ * circle chosen above, else the home circle from the relay's own unsigned GET /v0/relay. Every
+ * circle route lives under it; the unprefixed routes are dropped (DIG-350).
+ */
+export async function circleAddress(get: typeof fetch = fetch, choice: CircleChoice = browserChoice): Promise<RelayResult<string>> {
   if (address !== undefined) return { ok: true, data: address };
+  const chosen = await chosenCircle(choice);
+  if (chosen !== undefined) {
+    address = '/c/' + chosen;
+    return { ok: true, data: address };
+  }
   let response: Response;
   try {
     response = await get('/v0/relay');
