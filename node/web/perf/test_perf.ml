@@ -490,19 +490,32 @@ let node home =
   Log.exec n.log "DELETE FROM config WHERE key = ?" [ Log.s Sources.k_fixed ];
   Log.exec n.log "DELETE FROM config WHERE key = ?"
     [ Log.s Machine_scan.k_scanned_at ];
+  (* The project names are read from the decoding's root (the fixture home), so the chosen folder
+     is too; the default, from the absolute home, would read none of them (DIG-686). *)
+  Store.set_session_folders n.log [ "/code" ];
   let t0 = Unix.gettimeofday () in
-  Machine_scan.scan ~root:home ~now:t0 n.log;
+  let initial = Machine_scan.scan_stats ~root:home ~now:t0 n.log in
   let first = Unix.gettimeofday () -. t0 in
   let t1 = Unix.gettimeofday () in
   let stats = Machine_scan.scan_stats ~root:home ~now:t1 n.log in
   let again = Unix.gettimeofday () -. t1 in
   Printf.printf "machine scan: first %.0fms, unchanged rescan %.0fms\n%!"
     (first *. 1000.) (again *. 1000.);
-  (match stats with
-  | Some s when s.clones_read = 0 && s.projects_read = 0 -> ()
+  (match initial with
+  | Some s when s.projects_read = clones -> ()
   | Some s ->
-      Alcotest.failf "an unchanged rescan reread %d clones and %d projects"
-        s.clones_read s.projects_read
+      Alcotest.failf "the first scan read %d of the %d projects" s.projects_read
+        clones
+  | None -> Alcotest.fail "the first scan did not read the index");
+  (match stats with
+  | Some s
+    when s.clones_read = 0 && s.projects_read = 0 && s.projects_kept = clones ->
+      ()
+  | Some s ->
+      Alcotest.failf
+        "an unchanged rescan reread %d clones and %d projects, and kept %d of \
+         the %d projects"
+        s.clones_read s.projects_read s.projects_kept clones
   | None -> Alcotest.fail "the rescan did not read the index");
   n
 
