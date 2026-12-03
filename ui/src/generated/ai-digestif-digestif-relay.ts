@@ -340,7 +340,7 @@ export const parameterBounds = {
 import { RelayErrorResponse } from './generated-error-relay-error-response.ts';
 import { RelayErrorsResponse } from './generated-error-relay-errors-response.ts';
 import { VoidResponse } from './generated-error-void-response.ts';
-import { ApiException, Util } from './generated-util.ts';
+import { ApiException, Util, getRequest } from './generated-util.ts';
 import type { ApiClientOptions } from './generated-util.ts';
 
 /**
@@ -421,10 +421,12 @@ export class ApiClient {
   private defaultHeaders: Record<string, string>;
   private timeoutMs: number | undefined;
   private fetchImpl: typeof fetch;
+  private envelope: boolean;
 
   /**
    * Accepts a bare base URL for backwards compatibility, or an options object carrying
-   * the headers every call should send, a request timeout, and a fetch implementation.
+   * the headers every call should send, a request timeout, a fetch implementation, and
+   * whether the server answers an enveloped GET.
    */
   constructor(options: string | ApiClientOptions) {
     const resolved: ApiClientOptions = typeof options === 'string' ? { baseUrl: options } : options;
@@ -433,6 +435,7 @@ export class ApiClient {
     this.timeoutMs = resolved.timeoutMs;
     const fetchImpl = resolved.fetch;
     this.fetchImpl = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+    this.envelope = resolved.envelope ?? false;
   }
 
   private async request(
@@ -442,10 +445,15 @@ export class ApiClient {
     headers: Record<string, string>,
     signal?: AbortSignal
   ): Promise<Response> {
-    const requestInit: RequestInit = {
-      ...init,
-      headers: { 'Content-Type': contentType, ...this.defaultHeaders, ...headers }
-    };
+    const allHeaders = { 'Content-Type': contentType, ...this.defaultHeaders, ...headers };
+    const target =
+      this.envelope && init.method === 'GET'
+        ? getRequest(this.baseUrl, url, allHeaders)
+        : { url, init: { ...init, headers: allHeaders } };
+    return this.send(target.url, target.init, signal);
+  }
+
+  private async send(url: string, requestInit: RequestInit, signal?: AbortSignal): Promise<Response> {
     if (this.timeoutMs === undefined) {
       return this.fetchImpl(url, { ...requestInit, signal: signal ?? null });
     }

@@ -72,13 +72,15 @@ export class Util {
  * individual call passes. `timeoutMs` aborts the underlying request - the fetch is
  * cancelled, not abandoned - and surfaces as status 504 through `handleApiCall`.
  * `fetch` replaces the global implementation (SvelteKit's per-request `fetch`, a test
- * double).
+ * double). `envelope` sends a GET whose URL passes `ENVELOPE_URL_LIMIT` as
+ * `POST /envelopes/http`; set it only for a server that answers that route.
  */
 export interface ApiClientOptions {
   baseUrl: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  envelope?: boolean;
 }
 
 // ============================================================================
@@ -369,4 +371,72 @@ export function sessionHeaders(sessionId: string | undefined, options: RequestHe
     return bypass;
   }
   return { ...bypass, session_id: sessionId };
+}
+
+// ============================================================================
+// HTTP envelope
+// ============================================================================
+
+/** The longest URL a GET is sent with directly; a longer one is enveloped when the client allows it. */
+export const ENVELOPE_URL_LIMIT = 4096;
+
+/** The route that answers an enveloped request, on the same server as the request it carries. */
+export const ENVELOPE_PATH = '/envelopes/http';
+
+/** One query parameter or header of an enveloped request (`platform-envelope`'s `http_name_value`). */
+export interface HttpNameValue {
+  name: string;
+  value: string;
+}
+
+/** The request an envelope carries (`platform-envelope`'s `http_request`). */
+export interface HttpEnvelope {
+  method: 'GET';
+  path: string;
+  query: HttpNameValue[];
+  headers: HttpNameValue[];
+}
+
+function decodeQueryPart(part: string): HttpNameValue {
+  const index = part.indexOf('=');
+  const name = index < 0 ? part : part.slice(0, index);
+  const value = index < 0 ? '' : part.slice(index + 1);
+  return { name: decodeURIComponent(name), value: decodeURIComponent(value) };
+}
+
+/** The envelope carrying a GET of `pathAndQuery` (the URL after its base) with exactly these headers. */
+export function httpEnvelope(pathAndQuery: string, headers: Record<string, string>): HttpEnvelope {
+  const index = pathAndQuery.indexOf('?');
+  const path = index < 0 ? pathAndQuery : pathAndQuery.slice(0, index);
+  const search = index < 0 ? '' : pathAndQuery.slice(index + 1);
+  return {
+    method: 'GET',
+    path,
+    query: search === '' ? [] : search.split('&').map(decodeQueryPart),
+    headers: Object.entries(headers).map(([name, value]) => ({ name, value }))
+  };
+}
+
+/**
+ * The request that answers a GET of `url`: the GET itself while its URL is at most `ENVELOPE_URL_LIMIT`
+ * characters, and above it `POST /envelopes/http` on the same base carrying the GET and its headers. The
+ * envelope's own request carries only its content type; the GET's headers, authentication included, travel
+ * in its body. A URL not under `baseUrl` is never enveloped, since the envelope reaches only that server.
+ */
+export function getRequest(
+  baseUrl: string,
+  url: string,
+  headers: Record<string, string>
+): { url: string; init: RequestInit } {
+  if (url.length <= ENVELOPE_URL_LIMIT || !url.startsWith(baseUrl)) {
+    return { url, init: { method: 'GET', headers } };
+  }
+  return {
+    url: `${baseUrl}${ENVELOPE_PATH}`,
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(httpEnvelope(url.slice(baseUrl.length), headers))
+    }
+  };
 }
