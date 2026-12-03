@@ -2993,6 +2993,25 @@ let fs_write_atomic_sync_failure_raises () =
   Alcotest.(check string)
     "a directory that cannot sync is not an error" "newer" (read_all p)
 
+(* A directory the writer may add to but not read (0o300) takes the rename, yet cannot be opened to
+   sync it: the write raises rather than reporting a durable success. Root reads any directory, so
+   the case cannot arise there. *)
+let fs_write_atomic_unreadable_dir_raises () =
+  if Unix.geteuid () <> 0 then begin
+    let dir = tmpdir () in
+    Fs.mkdir_p dir;
+    let p = Filename.concat dir "f" in
+    Unix.chmod dir 0o300;
+    Fun.protect
+      ~finally:(fun () -> Unix.chmod dir 0o700)
+      (fun () ->
+        match Fs.write_atomic p "new" with
+        | () ->
+            Alcotest.fail
+              "a write whose directory could not be synced reported success"
+        | exception Unix.Unix_error (Unix.EACCES, _, _) -> ())
+  end
+
 let fs_mkdir_p_concurrent () =
   let dir = tmpdir () in
   let deep = Filename.concat dir "a/b/c/d/e" in
@@ -3184,6 +3203,8 @@ let () =
             fs_write_atomic_failure_keeps_old;
           Alcotest.test_case "write_atomic sync failure raises" `Quick
             fs_write_atomic_sync_failure_raises;
+          Alcotest.test_case "write_atomic in an unreadable directory raises"
+            `Quick fs_write_atomic_unreadable_dir_raises;
           Alcotest.test_case "mkdir_p by many processes at once" `Quick
             fs_mkdir_p_concurrent;
         ] );

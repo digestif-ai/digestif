@@ -16,17 +16,16 @@ let dir_sync_unsupported = function
   | Unix.EINVAL | Unix.EOPNOTSUPP | Unix.EBADF -> true
   | _ -> false
 
-(* [dir]'s entries synced to disk with [fsync]. A directory this process cannot open for reading
-   (EACCES) or whose file system cannot sync it is skipped; every other failure is raised. *)
+(* [dir]'s entries synced to disk with [fsync]. A directory whose file system cannot sync it is
+   skipped; every other failure is raised, a directory this process cannot open for reading (EACCES)
+   included, since its entries are then not known durable. *)
 let fsync_dir ?(fsync = Unix.fsync) dir =
-  match Unix.openfile dir [ Unix.O_RDONLY ] 0 with
-  | fd ->
-      Fun.protect
-        ~finally:(fun () -> Unix.close fd)
-        (fun () ->
-          try fsync fd
-          with Unix.Unix_error (e, _, _) when dir_sync_unsupported e -> ())
-  | exception Unix.Unix_error (Unix.EACCES, _, _) -> ()
+  let fd = Unix.openfile dir [ Unix.O_RDONLY ] 0 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close fd)
+    (fun () ->
+      try fsync fd
+      with Unix.Unix_error (e, _, _) when dir_sync_unsupported e -> ())
 
 let write_all fd s =
   let b = Bytes.unsafe_of_string s in
