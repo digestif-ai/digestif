@@ -538,9 +538,13 @@ plist names it once it is there: `service install` loads the new plist at once, 
 started rewrites its plist to name it (DIG-323), when it starts and when it writes the launcher.
 
 launchd reads a plist only when it loads the job, and a Mac that stays logged in never loads its
-agents again, so the node gets launchd to load the rewritten file itself (DIG-625). The machine's
-own node, a `good` release launchd started, compares the file with what `launchctl print` says
-launchd holds for the job, between passes and with no behavior running. When they differ it
+agents again, so the node gets launchd to load the rewritten file itself (DIG-625). The
+supervisor's own child, a `good` release launchd started (the machine's node, or the circle
+folder's node run in its place when the standard place holds none), compares the file with what
+`launchctl print` says launchd holds for the job, between passes and with no behavior running on
+any node the job runs: each node process keeps its running behaviors' pids in
+`behaviors/running.<pid>` under its folder, which the child reads for every circle folder. When
+they differ it
 bootstraps a one-shot helper job, `<label>.reload` from `<data dir>/service-reload.plist`: a job
 of its own, so the bootout of the node's job leaves it running. The helper checks the plist parses,
 boots the node's job out, waits for it to be gone, bootstraps the plist (ten tries, a second

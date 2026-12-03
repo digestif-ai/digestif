@@ -3483,6 +3483,24 @@ let behavior_run_now_lapses () =
   Behaviors.stop_all t;
   ignore (Unix.waitpid [] pid)
 
+(* Another process reads whether a node has a run in flight from its behaviors directory: the
+   reload of the machine's job asks it of every circle folder's node. A file whose pids have ended
+   reads as idle. DIG-717 *)
+let behavior_running_at () =
+  let n = behavior_node () in
+  ok (Behaviors.set_executable n.log Read (script n.dir "exec sleep 30\n"));
+  let t = Behaviors.create ~digestif:"/bin/digestif" ~scan:no_scan n in
+  Alcotest.(check bool) "nothing runs" false (Behaviors.running_at n.dir);
+  let pid = ok (Behaviors.spawn t Read) in
+  Alcotest.(check bool) "a run is in flight" true (Behaviors.running_at n.dir);
+  Behaviors.stop_all t;
+  ignore (Unix.waitpid [] pid);
+  Alcotest.(check bool) "stopped" false (Behaviors.running_at n.dir);
+  Out_channel.with_open_bin
+    (Filename.concat n.dir (Printf.sprintf "behaviors/running.%d" pid))
+    (fun oc -> Printf.fprintf oc "%d\n" pid);
+  Alcotest.(check bool) "left behind" false (Behaviors.running_at n.dir)
+
 (* A note is written once and waits: while one waits, note time writes nothing. An edit's checks
    are the check hook's, the nightly behavior's own program run with DIGESTIF_HOOK=check, handed
    each due edit with the version it edited; handing it over holds the next try off an hour. *)
@@ -20156,6 +20174,8 @@ let () =
           Alcotest.test_case "retry" `Quick behavior_retry;
           Alcotest.test_case "read settles its problem" `Quick
             behavior_read_settle;
+          Alcotest.test_case "running at a node's folder" `Quick
+            behavior_running_at;
           Alcotest.test_case "first note stopped" `Quick
             behavior_stopped_first_note;
           Alcotest.test_case "run now lapses" `Quick behavior_run_now_lapses;

@@ -274,8 +274,7 @@ let edits_json (log : Log.t) (vs : Store.Notes.version list) : Yojson.Safe.t =
        vs)
 
 let context ?log ?(edits = `Null) ?drafts ?(retries = []) ?revise ~hook ~dir
-    ~digestif ~api
-    ~sources ~now ~deadline () : Yojson.Safe.t =
+    ~digestif ~api ~sources ~now ~deadline () : Yojson.Safe.t =
   let strings l = `List (List.map (fun s -> `String s) l) in
   let record_fields (s : Store.source) =
     match log with
@@ -403,6 +402,57 @@ let is_running t h =
 
 let busy t = locked t (fun () -> t.running <> [])
 let dir t = Filename.concat t.node.dir "behaviors"
+
+(* Which runs a node has in flight is this process's memory, and the machine's service runs a node
+   per circle folder, each a process of its own. So each process keeps the pids of its running
+   behaviors in [running.<its pid>] under the node's behaviors directory, rewritten as the list
+   changes and removed once it is empty, and [running_at] reads them from any process: what
+   decides to end the whole service (the reload of its job) asks it of every node first. A file a
+   process left behind names pids that have ended, which read as idle. DIG-717 *)
+let running_prefix = "running."
+
+let record_running t =
+  let path =
+    Filename.concat (dir t) (running_prefix ^ string_of_int (Unix.getpid ()))
+  in
+  try
+    match t.running with
+    | [] -> ( try Sys.remove path with Sys_error _ -> ())
+    | l ->
+        Fs.mkdir_p (dir t);
+        Fs.write_atomic ~fsync:ignore path
+          (String.concat "" (List.map (fun r -> string_of_int r.pid ^ "\n") l))
+  with Sys_error _ | Unix.Unix_error _ -> ()
+
+let alive pid =
+  match Unix.kill pid 0 with
+  | () -> true
+  | exception Unix.Unix_error (Unix.EPERM, _, _) -> true
+  | exception Unix.Unix_error _ -> false
+
+let running_at node_dir =
+  let d = Filename.concat node_dir "behaviors" in
+  let pids f =
+    match
+      In_channel.with_open_bin (Filename.concat d f) In_channel.input_all
+    with
+    | s -> String.split_on_char '\n' s |> List.filter_map int_of_string_opt
+    | exception Sys_error _ -> []
+  in
+  match Sys.readdir d with
+  | files ->
+      Array.exists
+        (fun f ->
+          String.starts_with ~prefix:running_prefix f
+          && Option.is_some
+               (int_of_string_opt
+                  (String.sub f
+                     (String.length running_prefix)
+                     (String.length f - String.length running_prefix)))
+          && List.exists alive (pids f))
+        files
+  | exception Sys_error _ -> false
+
 let log_path t h = Filename.concat (dir t) (hook_name h ^ ".log")
 
 let environment t h =
@@ -486,8 +536,7 @@ let spawn ?(now = Unix.gettimeofday ()) ?(read_circle = true) ?revise t h =
       in
       let ctx =
         context ~log:t.node.log ~edits ?drafts ~retries ?revise ~hook:h
-          ~dir:t.node.dir
-          ~digestif:t.digestif ~api
+          ~dir:t.node.dir ~digestif:t.digestif ~api
           ~sources:(chosen_sources t.node.log)
           ~now ~deadline ()
       in
@@ -524,7 +573,9 @@ let spawn ?(now = Unix.gettimeofday ()) ?(read_circle = true) ?revise t h =
             exited = None;
           }
         in
-        locked t (fun () -> t.running <- r :: t.running);
+        locked t (fun () ->
+            t.running <- r :: t.running;
+            record_running t);
         if h = Nightly then Store.set_nightly_running t.node.log pid;
         Ok pid
       with
@@ -851,6 +902,7 @@ let reap ?(now = Unix.gettimeofday ()) t =
             t.running
         in
         t.running <- running;
+        if finished <> [] then record_running t;
         finished)
   in
   List.map
@@ -985,6 +1037,7 @@ let stop_all t =
     locked t (fun () ->
         let running = t.running in
         t.running <- [];
+        record_running t;
         running)
   in
   List.iter

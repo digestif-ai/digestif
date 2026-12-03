@@ -3110,11 +3110,13 @@ let launcher_once_good ~next machine =
 
 (* launchd reads a plist only when it loads the job, and a Mac that stays logged in never loads
    its agents again: the plist refresh_service rewrote, naming the launcher, would wait for the
-   next login while launchd went on starting the supervisor directly. So the machine's own node,
-   launchd's job, a release that is good (no trial in flight), between passes and with no
-   behavior running, asks launchd to load the file again when what launchd holds differs from it
-   (Service.reload). That ends this process and the supervisor, and launchd starts both again from
-   the file. The digest of the contents it asked for is kept in [reload_marker], so it asks once
+   next login while launchd went on starting the supervisor directly. So the supervisor's own
+   child, launchd's job (the machine's node, or the circle folder's node run in its place, which
+   keeps the machine as [machine]; a circle folder's other nodes name their own folder, whose label
+   is not the job's), a release that is good (no trial in flight), between passes and with no
+   behavior running on any node the job runs ([busy]: Behaviors.running_at), asks launchd to load
+   the file again when what launchd holds differs from it (Service.reload). That ends this process,
+   the supervisor and every circle folder's node, and launchd starts them again from the file. The digest of the contents it asked for is kept in [reload_marker], so it asks once
    per file whatever the reload does. DIG-625 *)
 let reload_marker machine = Filename.concat machine "service-reload.sha256"
 
@@ -3126,7 +3128,6 @@ let reload_service ~checked ~busy machine =
   in
   if
     Keystore.is_macos ()
-    && Sys.getenv_opt U.Supervisor.node_var = None
     && Sys.getenv_opt "XPC_SERVICE_NAME" = Some (Service.label_of machine)
     && U.Launcher.runs_good ~exe:(exe ()) machine
     && not (busy ())
@@ -3569,7 +3570,9 @@ let run =
             launcher_once_good ~next:launcher_next machine;
             if not !stop then
               reload_service ~checked:reload_checked
-                ~busy:(fun () -> B.busy behaviors)
+                ~busy:(fun () ->
+                  B.busy behaviors
+                  || List.exists B.running_at (circle_dirs ~machine ()))
                 machine;
             if not !stop then self_update ~woke
           done;
