@@ -281,6 +281,22 @@ let push_if_changed ~branch ~message checkout =
       Error (Printf.sprintf "git diff exited %d: %s" code (String.trim stderr))
   | Error e -> Error e
 
+(* Clone [repo]'s channel branch into [checkout] when the repository holds one: [Some checkout], or
+   [None] when it holds none. The existence check and the clone are two remote requests, so a branch
+   deleted between them fails the clone; the clone's failure is then read against a second check,
+   and a branch gone by then is [None] too, so a take-back still reaches main. *)
+let clone_branch_if_present ~repo checkout =
+  let ( let* ) = Result.bind in
+  let* has_branch = remote_has_branch ~repo ~branch:channel_branch in
+  if not has_branch then Ok None
+  else
+    match clone_address ~repo ~branch:channel_branch checkout with
+    | Ok () -> Ok (Some checkout)
+    | Error e -> (
+        match remote_has_branch ~repo ~branch:channel_branch with
+        | Ok false -> Ok None
+        | Ok true | Error _ -> Error e)
+
 (* THE ONE CHANNEL WRITER: [write] is handed the channel directory of a fresh clone of each address,
    release/ of main and the branch's root ([None] while the repository holds no `channel` branch,
    which is then no address to write), and what it writes is pushed as one commit to each that it
@@ -297,14 +313,8 @@ let commit_to_channel ~repo ~message write =
         (fun () ->
           let main = Filename.concat dir "main" in
           let* () = clone_address ~repo ~branch:"main" main in
-          let* has_branch = remote_has_branch ~repo ~branch:channel_branch in
           let* branch =
-            if has_branch then
-              let branch = Filename.concat dir channel_branch in
-              Result.map
-                (fun () -> Some branch)
-                (clone_address ~repo ~branch:channel_branch branch)
-            else Ok None
+            clone_branch_if_present ~repo (Filename.concat dir channel_branch)
           in
           let release = Filename.concat main channel_dir in
           let* written = write ~main:release ~branch in
