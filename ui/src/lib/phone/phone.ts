@@ -18,6 +18,8 @@ export type Phone =
       pausedSince?: string;
       /** The deny layer the member's node shared, once it has: what every answer is checked against. */
       deny?: DenyLayer;
+      /** Its writers name each X-Wing recipient by its key's digest, as the member's node last did (circle.ts, namesByDigest). */
+      byDigest?: true;
       /** The member's card names a hybrid key this phone was never handed: it pairs again (DIG-616). */
       repair?: true;
     }
@@ -45,18 +47,23 @@ export async function read(): Promise<Phone> {
   return { stage: 'paired', keys, enrollment: e, envelopes: r.data.map((h) => h.stored), ...(await view(e, verified)) };
 }
 
+/** How the phone's writers name each X-Wing recipient they seal to: by its key's digest once the member's node does (circle.ts, namesByDigest). */
+export interface Naming {
+  byDigest?: boolean;
+}
+
 /**
  * The decision body for one answer: a pick on a choice names it under `item`, sealed to the member and, on another member's choice, its author; an Acknowledge on a
  * notice is sealed to the member alone.
  */
-export async function answerBody(e: Enrollment, item: PhoneItem, option: string): Promise<object | string> {
+export async function answerBody(e: Enrollment, item: PhoneItem, option: string, naming: Naming = {}): Promise<object | string> {
   const me = own(e);
   if (me === undefined) return REPAIR_WORDS;
-  if (item.kind === 'notice' || item.author === e.identity) return pickBody([me], item.hash, option);
+  if (item.kind === 'notice' || item.author === e.identity) return pickBody([me], item.hash, option, naming);
   if (item.authorCard === undefined) return 'The member who wrote this choice has no card to seal a pick to.';
   const author = published(item.authorHybridCard);
   if (author === undefined) return noHybridWords('The member who wrote this choice');
-  return pickBody([me, author], item.hash, option);
+  return pickBody([me, author], item.hash, option, naming);
 }
 
 /**
@@ -90,7 +97,13 @@ export const CIRCLE_ANSWER_ON_MACHINE =
  * each by the hybrid key their newest card names and the member by their own. A trip names the rule
  * that tripped, never the words. ISS-52907
  */
-export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: string, deny?: DenyLayer): Promise<object | string> {
+export async function itemAnswerBody(
+  e: Enrollment,
+  item: PhoneItem,
+  text: string,
+  deny?: DenyLayer,
+  naming: Naming = {}
+): Promise<object | string> {
   const words = text.trim();
   if (item.kind !== 'question') return 'Only a question takes an answer.';
   if (item.to === 'circle' && deny === undefined) return CIRCLE_ANSWER_ON_MACHINE;
@@ -112,7 +125,7 @@ export async function itemAnswerBody(e: Enrollment, item: PhoneItem, text: strin
       keys.push(k);
     }
   }
-  return { item: item.hash, to: item.to, sealed: await sealPublished(keys, { text: words, voice: 'person' }) };
+  return { item: item.hash, to: item.to, sealed: await sealPublished(keys, { text: words, voice: 'person' }, naming) };
 }
 
 /**
@@ -157,10 +170,10 @@ export function overAppendLimit(signed: unknown): string | undefined {
 
 /** Write the member's pick on one choice, or their Acknowledge on one notice, from this phone. */
 export async function decide(p: Extract<Phone, { stage: 'paired' }>, item: PhoneItem, option: string): Promise<string | undefined> {
-  return write(p, 'decision', await answerBody(p.enrollment, item, option));
+  return write(p, 'decision', await answerBody(p.enrollment, item, option, { byDigest: p.byDigest === true }));
 }
 
 /** Write the member's answer to one question from this phone. */
 export async function answer(p: Extract<Phone, { stage: 'paired' }>, item: PhoneItem, text: string): Promise<string | undefined> {
-  return write(p, 'item_answer', await itemAnswerBody(p.enrollment, item, text, p.deny));
+  return write(p, 'item_answer', await itemAnswerBody(p.enrollment, item, text, p.deny, { byDigest: p.byDigest === true }));
 }

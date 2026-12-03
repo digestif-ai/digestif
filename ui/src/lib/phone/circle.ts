@@ -18,6 +18,7 @@ import {
   type Json,
   type Sealed
 } from '#lib/mail.ts';
+import { Kind } from '#generated/ai-digestif-digestif-relay.ts';
 import type { DenyEntry } from '#lib/deny.ts';
 import type { Enrollment, PhoneKeys } from './keystore.ts';
 import type { Stored } from './relay.ts';
@@ -718,6 +719,8 @@ export interface PhoneView {
   items: PhoneItem[];
   pausedSince?: string;
   deny?: DenyLayer;
+  /** The phone's writers name each X-Wing recipient by its key's digest, as the member's node last did (namesByDigest). */
+  byDigest?: true;
   /** This phone holds no hybrid key (a p1 code's): it pairs again to read what is sealed to the member and to answer. */
   repair?: true;
 }
@@ -731,6 +734,43 @@ function needsRepair(e: Enrollment): boolean {
   return e.hybrid === undefined;
 }
 
+/**
+ * Whether an X-Wing entry is named by its key's digest (`xwing-sha256:`) rather than the key
+ * (`xwing:`); undefined for an entry of another key type, which says nothing about the writer's naming.
+ */
+function entryByDigest(entry: Json): boolean | undefined {
+  const key = str(obj(entry)?.['key']);
+  if (key?.startsWith('xwing-sha256:') === true) return true;
+  if (key?.startsWith('xwing:') === true) return false;
+  return undefined;
+}
+
+/**
+ * Whether the phone's writers name each X-Wing recipient by its key's digest (docs/protocol.md,
+ * Naming a recipient by its digest): as the member's node last named one. A body the phone writes
+ * is read by every relay of the circle, whose app is each reader's phone, so it may name by digest
+ * only once every relay finds one; the member's node names by digest exactly then, by every relay
+ * it syncs with reporting relay_version 0.2.8 or later (node/daily/seal_naming.ml), and by key
+ * again while one does not. The phone reaches its mailing relay alone, so it reads that decision
+ * off the newest sealed body a node of the member wrote: an item, which no phone writes, or a
+ * decision by a mail key, which only a node holds. By key until the node has written one.
+ */
+function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys): boolean {
+  const mine = by(keys, e.identity);
+  let newest: { at: string; hash: string; byDigest: boolean } | undefined;
+  for (const s of envelopes) {
+    const kind = s.envelope.kind;
+    const nodeWrote = kind === Kind.Item || (kind === Kind.Decision && keys.get(s.envelope.author)?.role === 'mail');
+    if (!nodeWrote || !mine(s)) continue;
+    const recipients = obj(obj(s.body)?.['sealed'])?.['recipients'];
+    const byDigest = Array.isArray(recipients) ? recipients.map(entryByDigest).find((n) => n !== undefined) : undefined;
+    if (byDigest === undefined) continue;
+    const at = { at: s.envelope.created_at, hash: s.hash };
+    if (newest === undefined || foldOrder(newest, at) < 0) newest = { ...at, byDigest };
+  }
+  return newest?.byDigest === true;
+}
+
 export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneView> {
   const keys = await identities(envelopes);
   const since = paused(e, envelopes, keys);
@@ -739,6 +779,7 @@ export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneVie
     items: await inbox(e, envelopes, keys),
     ...(since === undefined ? {} : { pausedSince: since }),
     ...(layer === undefined ? {} : { deny: layer }),
+    ...(namesByDigest(e, envelopes, keys) ? { byDigest: true as const } : {}),
     ...(needsRepair(e) ? { repair: true as const } : {})
   };
 }

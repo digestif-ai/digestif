@@ -20,13 +20,13 @@ vi.mock('./log.ts', () => ({
 }));
 vi.mock('./relay.ts', () => ({
   circle: () => Promise.resolve({ ok: true, data: { epoch: 1 } }),
-  append: (_keys: PhoneKeys, signed: { envelope: Stored['envelope'] }) => {
+  append: (_keys: PhoneKeys, signed: { envelope: Stored['envelope']; body: NonNullable<Stored['body']> }) => {
     const mine = relay.held.filter((s) => s.envelope.author === signed.envelope.author);
     const end = mine.at(-1);
     if (signed.envelope.seq !== (end === undefined ? 1 : end.envelope.seq + 1))
       return Promise.resolve({ ok: false, status: 409, message: 'fork' });
     const hash = 'h' + String(relay.held.length + 1);
-    relay.held.push({ relay_id: relay.held.length + 1, hash, envelope: signed.envelope });
+    relay.held.push({ relay_id: relay.held.length + 1, hash, envelope: signed.envelope, body: signed.body });
     if (relay.loseNext) {
       relay.loseNext = false;
       return Promise.resolve({ ok: false, status: 0, message: 'The relay did not answer.' });
@@ -90,5 +90,16 @@ describe('phone writes', () => {
     // The page never reloaded: its snapshot still holds no envelope of the phone's.
     expect(await decide(p, notice, 'ack')).toBeUndefined();
     expect(relay.held.map((s) => s.envelope.seq)).toEqual([1, 2]);
+  });
+
+  // DIG-745: a pick names its recipients by digest when the member's node does, by key otherwise.
+  it("names a pick's recipients as the phone's reading says", async () => {
+    const p = await paired();
+    await decide(p, notice, 'ack');
+    await decide({ ...p, byDigest: true }, notice, 'ack');
+    const keys = relay.held.map((s) =>
+      (s.body as { sealed: { recipients: { key: string }[] } }).sealed.recipients.map((r) => r.key.split(':')[0])
+    );
+    expect(keys).toEqual([['xwing'], ['xwing-sha256']]);
   });
 });

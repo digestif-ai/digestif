@@ -367,7 +367,8 @@ export async function verifyDevice(body) {
 
 // A pick on an item choice, or an Acknowledge on a notice (docs/protocol.md, Items, Picks): the
 // decision names the item under "item" and is sealed to [recipients] ({ xwing }, as sealPublished
-// takes them), the picker's own and, on another member's choice, its author's.
-export async function pickBody(recipients, item, option) {
-  return { item, sealed: await sealPublished(recipients, { option }) };
+// takes them), the picker's own and, on another member's choice, its author's, each entry named as
+// `byDigest` says (seal).
+export async function pickBody(recipients, item, option, { byDigest = false } = {}) {
+  return { item, sealed: await sealPublished(recipients, { option }, { byDigest }) };
 }

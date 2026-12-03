@@ -180,4 +180,5 @@ export function pickBody(
   recipients: Published[],
   item: string,
   option: string,
+  options?: { byDigest?: boolean },
 ): Promise<{ item: string; sealed: Sealed }>;

@@ -213,6 +213,84 @@ describe("the phone's writers seal hybrid alone (docs/protocol.md, Sealing)", ()
   });
 });
 
+// DIG-745: the phone names each X-Wing recipient by its key's digest once every relay of the circle
+// finds one, which the member's node decides (node/daily/seal_naming.ml) and its newest sealed write
+// shows: a node whose relays all report 0.2.8 or later names by digest, one with an older relay by key.
+describe("the phone's writers name recipients as the member's node does (docs/protocol.md, Naming a recipient by its digest)", () => {
+  // The member's node's item sealed to them, its entries named by digest or by key.
+  const nodeItem = async (c: Awaited<ReturnType<typeof circle>>, title: string, byDigest: boolean, created_at?: string) => {
+    const body = (await sealAnyKeyType([c.me.hybrid.public], choice(title, { subject: 'join' }), { byDigest })) as unknown as Json;
+    return c.log.write(c.me, 'item', { to: [c.me.identity], sealed: body }, created_at);
+  };
+  const entryKeys = (body: object | string): string[] =>
+    (body as { sealed: { recipients: { key: string }[] } }).sealed.recipients.map((r) => r.key);
+
+  it('names by digest once the node, every relay of it at 0.2.8 or later, named its newest sealed item by digest', async () => {
+    const c = await circle();
+    const { log, e } = c;
+    await nodeItem(c, 'Digest named?', true);
+    const v = await view(e, log.all);
+    expect(v.byDigest).toBe(true);
+    const read = find(v.items, 'Digest named?');
+    const body = await answerBody(e, read, 'yes', { byDigest: v.byDigest === true });
+    expect(entryKeys(body).every((k) => k.startsWith('xwing-sha256:'))).toBe(true);
+    expect(
+      await openSealed(e.encryption, e.encryptionPublic, (body as { sealed: Parameters<typeof openSealed>[2] }).sealed, e.hybrid)
+    ).toEqual({
+      option: 'yes'
+    });
+  });
+
+  it('names by key while the node, one relay of it older than 0.2.8, names its newest sealed item by key', async () => {
+    const c = await circle();
+    const { log, e } = c;
+    await nodeItem(c, 'Key named?', false);
+    const v = await view(e, log.all);
+    expect(v.byDigest).toBeUndefined();
+    const body = await answerBody(e, find(v.items, 'Key named?'), 'yes', { byDigest: v.byDigest === true });
+    expect(entryKeys(body).every((k) => k.startsWith('xwing:'))).toBe(true);
+  });
+
+  it('follows the newest node write, so a relay that falls behind turns the phone back to keys', async () => {
+    const c = await circle();
+    const { log, e } = c;
+    await nodeItem(c, 'Then', true, '2026-10-27T12:00:00Z');
+    expect((await view(e, log.all)).byDigest).toBe(true);
+    await nodeItem(c, 'Now', false, '2026-10-27T12:00:01Z');
+    expect((await view(e, log.all)).byDigest).toBeUndefined();
+    await nodeItem(c, 'Later', true, '2026-10-27T12:00:02Z');
+    expect((await view(e, log.all)).byDigest).toBe(true);
+  });
+
+  it("names by key with no sealed node write, and counts neither another member's item, a phone's decision nor an X25519-only body", async () => {
+    const { me, ada, log, e } = await circle();
+    expect((await view(e, log.all)).byDigest).toBeUndefined();
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: (await sealAnyKeyType([me.hybrid.public, ada.hybrid.public], choice('From Ada'), { byDigest: true })) as unknown as Json
+    });
+    await log.write(me, 'decision', {
+      item: 'sha256:1',
+      sealed: (await sealAnyKeyType([me.hybrid.public], { option: 'yes' }, { byDigest: true })) as unknown as Json
+    });
+    await log.write(me, 'item', { to: [me.identity], sealed: await sealed([me.enc.publicRaw], choice('Old key')) });
+    expect((await view(e, log.all)).byDigest).toBeUndefined();
+  });
+
+  it('seals a named answer by digest when told to', async () => {
+    const { me, ada, log, e } = await circle();
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: await sealed([me.hybrid.public, ada.hybrid.public], { kind: 'question', title: 'Who has one?', detail: '' })
+    });
+    const read = find(await items(e, log.all), 'Who has one?');
+    expect(entryKeys(await itemAnswerBody(e, read, 'Me.', undefined, { byDigest: true })).every((k) => k.startsWith('xwing-sha256:'))).toBe(
+      true
+    );
+    expect(entryKeys(await itemAnswerBody(e, read, 'Me.')).every((k) => k.startsWith('xwing:'))).toBe(true);
+  });
+});
+
 describe('the phone reads the choices and notices sealed to the member', () => {
   it("reads the node's own choice and the member's first pick on it", async () => {
     const { me, log, e } = await circle();

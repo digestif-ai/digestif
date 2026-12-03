@@ -1086,8 +1086,10 @@ like the construction did, readers first:
    holds at the shorter entry. A node's readers include every relay it syncs with and every phone,
    whose app its mailing relay serves, so the node names by digest once every relay it syncs with
    reports `relay_version` 0.2.8 or later, the first relay release that finds a digest, and by key
-   until then; nodes take every release as it is signed. The phone's own writers still name by key
-   (DIG-745).
+   until then; nodes take every release as it is signed. A phone reaches its mailing relay alone,
+   so its writers take the node's reading: they name by digest when the newest sealed body a node of
+   the member wrote (an item, or a decision by a mail key) names its X-Wing recipients by digest,
+   and by key otherwise, including before the node has written one.
 
 ## The mail key
 
