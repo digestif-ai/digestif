@@ -11103,6 +11103,49 @@ let received_credit_names_the_message_author () =
               ])
           titles))
 
+(* DIG-706: an as_work credit indexed before its source arrived is listed while the source is not
+   held, and is left out once the source arrives written by someone other than the member it
+   names. An as_how_agent_works credit about the same source stays listed. *)
+let received_credit_checked_when_its_source_arrives () =
+  let n = demo () in
+  let c = session n in
+  let me = Option.get (Log.get_config n.log Node.k_identity) in
+  let pia = join_peer n "Pia Gale" in
+  let rory = join_peer n "Rory Vale" in
+  let source, held =
+    peer_sign n pia "item" (peer_item_body pia ~to_:`Circle (question "A note"))
+  in
+  let my_key = Keys.encryption_public (enc_of n) in
+  let credit ~adopted title =
+    let item : Item.t =
+      {
+        (question title) with
+        kind = "notice";
+        subject = Some "credit";
+        voice = "agent";
+        about = Some held;
+        adopted = Some adopted;
+      }
+    in
+    ignore (peer_item n rory ~to_:(`Members ([ me ], [ raw_key my_key ])) item)
+  in
+  credit ~adopted:"as_work" "Credited as work";
+  credit ~adopted:"as_how_agent_works" "How the agent works";
+  let listed () =
+    List.sort compare
+      (List.filter
+         (fun t -> List.mem t [ "Credited as work"; "How the agent works" ])
+         (List.map (s "title") (list (snd (call n c "items")))))
+  in
+  Alcotest.(check (list string))
+    "listed while the source is not held"
+    [ "Credited as work"; "How the agent works" ]
+    (listed ());
+  ignore (ok (Node.import n source));
+  Alcotest.(check (list string))
+    "the mismatched as_work credit is left out once its source arrives"
+    [ "How the agent works" ] (listed ())
+
 let grouped_and_single_credit_one_row () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
@@ -19950,6 +19993,9 @@ let () =
           Alcotest.test_case
             "received credit: a mismatched as_work credit is not listed" `Quick
             received_credit_names_the_message_author;
+          Alcotest.test_case
+            "received credit: checked again when its source arrives" `Quick
+            received_credit_checked_when_its_source_arrives;
           Alcotest.test_case "credit route: the message's author" `Quick
             credit_route_checks_the_message_author;
           Alcotest.test_case "ideas list sort and filters" `Quick

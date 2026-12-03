@@ -3254,6 +3254,24 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         ^ cond)
          p)
 
+  (* DIG-706: the as_work credits indexed as readable whose source message this node now holds and
+     which may name someone other than its author: the source is an item whose author is not the
+     credit's one member, or a note (a summary envelope), whose author the fold names. The caller
+     decides each (Api's credit_names_author); this only keeps the pass from reading every credit. *)
+  let credits_to_check (log : Log.t) =
+    List.map
+      (function [| h |] -> Log.text h | _ -> assert false)
+      (Log.rows log
+         "SELECT c.hash FROM ui_items c WHERE c.kind IS NOT NULL AND c.local = \
+          0 AND c.subject = 'credit' AND COALESCE(c.adopted, 'as_work') = \
+          'as_work' AND c.about IS NOT NULL AND c.to_circle = 0 AND (EXISTS \
+          (SELECT 1 FROM ui_items s WHERE s.hash = c.about AND s.kind IS NOT \
+          NULL AND s.author IS NOT NULL AND NOT \
+          (json_array_length(c.to_members) = 1 AND json_extract(c.to_members, \
+          '$[0]') = s.author)) OR EXISTS (SELECT 1 FROM envelopes e WHERE \
+          e.hash = c.about AND e.kind = 'summary'))"
+         [])
+
   (* DIG-822: an item indexed as readable that the fold no longer reads (its author's key was
      revoked and it is past the cutoff) is dropped and waits, so the next pass keeps it as
      unreadable. *)

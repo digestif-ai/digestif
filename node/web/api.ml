@@ -3502,6 +3502,22 @@ module Inbox = struct
       @ each "item_close" index_close
       @ each "decision" index_pick
     in
+    (* DIG-706: an as_work credit indexed while its source was not held, or before DIG-821, is
+       decided again once the source is here: one naming someone other than its author is dropped
+       and opened again in this pass, so it is kept as unreadable, as on a node that had the source
+       first. *)
+    (match
+       List.filter
+         (fun h ->
+           match I.by_hash l ~now:c.now h with
+           | Some r -> not (credit_names_author c r.to_ r.item)
+           | None -> false)
+         (I.credits_to_check l)
+     with
+    | [] -> ()
+    | stale ->
+        I.forget_read l stale;
+        ignore (each "item" index_new));
     (* DIG-554: a follow-up indexed before its item is decided once the item is here. *)
     let touched =
       indexed @ List.map (fun i -> (i, None)) (decide_follow_ups c ~change)
