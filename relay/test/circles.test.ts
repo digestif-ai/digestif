@@ -16,7 +16,7 @@ import { HEADER_VOUCHER, signVoucher } from "../../conformance/src/voucher.ts";
 import { World, type Member } from "../../conformance/src/world.ts";
 import circleFile from "../../conformance/fixtures/test-circle.json";
 import { appendSigned } from "../src/append.ts";
-import { addressOf, found, forgetMemos, hostedRow, unfound } from "../src/circles.ts";
+import { addressOf, found, forgetMemos, hostedRow, reopen, unfound } from "../src/circles.ts";
 import { foldLog, keyJson, loadKeys } from "../src/db.ts";
 import { DEFAULT_HOSTING, DEFAULT_LIMITS, type HostingLimits } from "../src/env.ts";
 import { fromFor, forCircle } from "../src/mail.ts";
@@ -190,7 +190,7 @@ function founding(circle: { rootHash: string }, hosting: Partial<HostingLimits> 
   };
 }
 
-/** The tables a circle's store holds, its schema's included: none once it is discarded. */
+/** The tables a circle's store holds, its schema's included: only the closed mark once it is discarded. */
 async function storeTables(root: string): Promise<number> {
   const stub = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
   return runInDurableObject(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%'").one().n);
@@ -209,24 +209,70 @@ describe("a founding that fails", () => {
 
   it("discards the store and the row it opened while the store holds no envelope, and keeps both once it holds one", async () => {
     const empty = newCircle("discarded");
-    expect((await found(env, founding(empty))).opened).toBe(true);
+    const opened = await found(env, founding(empty));
+    expect(opened.opened).toBe(true);
     await circleDatabase(env.CIRCLE_STORE, empty.rootHash).prepare("SELECT root FROM circle").all();
-    expect(await storeTables(empty.rootHash)).toBeGreaterThan(0);
-    expect(await unfound(env, empty.rootHash)).toBe(true);
+    expect(await storeTables(empty.rootHash)).toBeGreaterThan(1);
+    expect(await unfound(env, opened.row)).toBe(true);
     expect(await hostedRow(env.DB, empty.rootHash)).toBeUndefined();
-    expect(await storeTables(empty.rootHash)).toBe(0);
-    // A discarded store takes its schema again on its next statement, so the root can be founded later.
+    // Nothing is left but the mark that keeps the store closed.
+    expect(await storeTables(empty.rootHash)).toBe(1);
+    // A later founding of the root reopens it, and the store takes its schema again on its next statement.
+    const again = await found(env, founding(empty));
+    expect(again.opened).toBe(true);
+    await reopen(env, empty.rootHash);
     expect(await circleDatabase(env.CIRCLE_STORE, empty.rootHash).prepare("SELECT COUNT(*) AS n FROM envelopes").first("n")).toBe(0);
+    expect(await unfound(env, again.row)).toBe(true);
 
     const held = newCircle("held");
-    expect((await found(env, founding(held))).opened).toBe(true);
+    const heldOpened = await found(env, founding(held));
+    expect(heldOpened.opened).toBe(true);
     await circleDatabase(env.CIRCLE_STORE, held.rootHash)
       .prepare("INSERT INTO envelopes (hash, author, seq, kind, epoch, created_at, received_at, envelope) VALUES (?, 'a', 1, 'dinner', 0, 'x', 'x', '{}')")
       .bind(held.rootHash)
       .run();
-    expect(await unfound(env, held.rootHash)).toBe(false);
+    expect(await unfound(env, heldOpened.row)).toBe(false);
     expect(await hostedRow(env.DB, held.rootHash)).toBeDefined();
     await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(held.rootHash).run();
+  });
+
+  it("refuses every request that read the row before the founding was undone, so none appends to the discarded store", async () => {
+    const circle = newCircle("fenced");
+    const opened = await found(env, founding(circle));
+    await reopen(env, circle.rootHash);
+    // A second request reads the reservation while the founding is still running.
+    const late = await hostedRow(env.DB, circle.rootHash);
+    expect(late).toBeDefined();
+    expect(await unfound(env, opened.row)).toBe(true);
+    // It reaches the store only after the discard: every statement is refused, the root's append included.
+    const store = circleDatabase(env.CIRCLE_STORE, circle.rootHash);
+    await expect(store.prepare("SELECT COUNT(*) AS n FROM envelopes").first("n")).rejects.toThrow(/circle_closed/);
+    await expect(store.prepare("INSERT OR IGNORE INTO circle (id, root, epoch) VALUES (1, ?, 0)").bind(circle.rootHash).run()).rejects.toThrow(/circle_closed/);
+    expect(await hostedRow(env.DB, circle.rootHash)).toBeUndefined();
+    expect(await storeTables(circle.rootHash)).toBe(1);
+  });
+
+  it("answers the root's append at a row whose delete never ran after its store was discarded by founding the circle afresh", async () => {
+    const circle = newCircle("stale row");
+    const opened = await found(env, founding(circle));
+    await reopen(env, circle.rootHash);
+    // The discard ran and the registry delete did not: the row names a closed store.
+    expect(await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(circle.rootHash)).discardIfEmpty(opened.row.opened_at)).toBe(true);
+    expect(await hostedRow(env.DB, circle.rootHash)).toBeDefined();
+    const read = await SELF.fetch(`${addressOf(RELAY, circle.rootHash)}/v0/circle`);
+    expect(read.status).toBe(404);
+    expect(await code(read)).toBe("circle_unknown");
+    expect(await hostedRow(env.DB, circle.rootHash)).toBeUndefined();
+
+    const again = await found(env, founding(circle));
+    await reopen(env, circle.rootHash);
+    expect(await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(circle.rootHash)).discardIfEmpty(again.row.opened_at)).toBe(true);
+    const voucher = signVoucher(voucherMember.device.signer, { root: circle.rootHash, relay: "relay.test", circle: TEST_ROOT });
+    const hosted = await appendRoot(circle.root, voucher);
+    expect(hosted.status, await hosted.clone().text()).toBe(201);
+    expect(await hostedRow(env.DB, circle.rootHash)).toBeDefined();
+    expect(await circleDatabase(env.CIRCLE_STORE, circle.rootHash).prepare("SELECT COUNT(*) AS n FROM envelopes").first("n")).toBe(1);
+    await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?").bind(circle.rootHash).run();
   });
 
   it("tells a founding that found the row already made from the one that made it, so only that one closes it", async () => {

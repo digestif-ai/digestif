@@ -12,6 +12,7 @@ import { World, type Member } from "../../conformance/src/world.ts";
 import circleFile from "../../conformance/fixtures/test-circle.json";
 import { forgetMemos, hostedRow, startMove } from "../src/circles.ts";
 import { circleEpoch, ENVELOPE_COLUMNS, foldLog, forgetKeptFold, keyJson, loadKeys } from "../src/db.ts";
+import { ConfigError, hostingOf } from "../src/env.ts";
 import { beginMove, moveState, moveStep } from "../src/move.ts";
 import { circleDatabase, type CircleStore } from "../src/store.ts";
 import { RELAY } from "./helpers.ts";
@@ -202,5 +203,48 @@ describe("the home circle's move into its store", () => {
     await startMove(env, TEST_ROOT, 10, 4);
     expect(await step()).toBe("idle");
     expect(await store()).toBe("object");
+  });
+});
+
+describe("the drain's last writes", () => {
+  it("drops the bodies late retracts name a batch at a time within the day's allowance, and reserves the circle row's", async () => {
+    const root = `sha256:${"d".repeat(64)}`;
+    const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
+    const run = (now: number) => runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
+    let now = clock;
+    await runInDurableObject(other, async (_i, state) => {
+      const { sql } = state.storage;
+      const insert = "INSERT INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', '{}', ?)";
+      // Ten bodies copied before the retracts that name them arrived, and the retracts.
+      for (let i = 1; i <= 10; i++) sql.exec(insert, i, `sha256:body-${i}`, i, "summary", "{}");
+      for (let i = 1; i <= 10; i++) sql.exec(insert, 100 + i, `sha256:retract-${i}`, 100 + i, "retract", JSON.stringify({ target: `sha256:body-${i}` }));
+      await beginMove(state.storage, root, 4, 500, new Date(now));
+      // Caught up and every table copied: only the retracts' bodies and the cutover are left.
+      sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000 WHERE id = 1");
+      sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
+      sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, 99, 0)");
+    });
+    const results: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const result = await run(now);
+      results.push(result);
+      const today = (await runInDurableObject(other, (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
+      expect(today).toBeLessThanOrEqual(4);
+      if (result === "waiting") now += DAY_MS;
+      else if (result !== "copied") break;
+    }
+    expect(results).toContain("waiting");
+    expect(results.at(-1)).toBe("done");
+    const bodies = await runInDurableObject(other, (_i, state) =>
+      state.storage.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM envelopes WHERE body IS NOT NULL GROUP BY kind").toArray(),
+    );
+    expect(bodies).toEqual([{ kind: "retract", n: 10 }]);
+  });
+
+  it("refuses a pace no move can finish at: an open invite is copied with its index row", async () => {
+    expect(() => hostingOf({ MOVE_ROWS_PER_DAY: "1" } as Env)).toThrow(ConfigError);
+    expect(hostingOf({ MOVE_ROWS_PER_DAY: "0" } as Env).move_rows_per_day).toBe(0);
+    expect(hostingOf({ MOVE_ROWS_PER_DAY: "2" } as Env).move_rows_per_day).toBe(2);
+    await expect(runInDurableObject(stub(), (_i, state) => beginMove(state.storage, TEST_ROOT, 1, 500, new Date(clock)))).rejects.toThrow(/at least 2 rows a day/);
   });
 });

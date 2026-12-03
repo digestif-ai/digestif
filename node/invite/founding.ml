@@ -119,23 +119,34 @@ let meaning ~code ~message =
    append at the circle's address, carrying [voucher]. A duplicate is hosted too: the relay already
    holds the root. An answer that names no refusal (no answer, a lost one, a 500 after the relay
    committed the root) leaves the outcome unknown, so the same append is sent again, [attempts] in
-   all, [pause] seconds apart: a relay that took the root answers the repeat as a duplicate. *)
+   all, [pause] seconds apart: a relay that took the root answers the repeat as a duplicate. Once an
+   attempt left the outcome unknown, only a receipt settles it: a later refusal (a rate limit, say,
+   which the relay answers before it looks for the root) does not show the root absent, so it is
+   answered Failed, never Refused, and nothing that undoes a refused founding runs on it. *)
 let ask ?(transport = Relay_client.curl) ?(attempts = 3) ?(pause = 2.0) ?voucher
     ~base ~root (signed : Envelope.signed) =
   let address = Relay_url.address ~base ~root in
-  let rec go left =
+  let rec go left ~unknown =
     match
       Relay_client.append ?voucher transport ~base:address ~key:None signed
     with
     | Ok _ -> Hosted address
-    | Error (Relay_client.Refused (_, (code, message) :: _)) ->
-        Refused { code; message }
+    | Error (Relay_client.Refused (_, (code, message) :: _)) -> (
+        match unknown with
+        | None -> Refused { code; message }
+        | Some earlier ->
+            Failed
+              (Printf.sprintf "%s; asked again, it refused %s" earlier
+                 (meaning ~code ~message)))
     | Error e when left <= 1 -> Failed (Relay_client.error_to_string e)
-    | Error _ ->
+    | Error e ->
         if pause > 0. then Unix.sleepf pause;
         go (left - 1)
+          ~unknown:
+            (Some
+               (Option.value unknown ~default:(Relay_client.error_to_string e)))
   in
-  go attempts
+  go attempts ~unknown:None
 
 (* The line a founding prints for one relay's answer: the relay, then what it answered, the circle's
    root in its short form. *)

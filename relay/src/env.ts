@@ -94,8 +94,21 @@ export function hostingOf(env: Env): HostingLimits {
     relay_storage: limit("RELAY_STORAGE", env.RELAY_STORAGE, DEFAULT_HOSTING.relay_storage),
     circle_storage: limit("CIRCLE_STORAGE", env.CIRCLE_STORAGE, DEFAULT_HOSTING.circle_storage),
     circles_per_member: limit("CIRCLES_PER_MEMBER", env.CIRCLES_PER_MEMBER, DEFAULT_HOSTING.circles_per_member),
-    move_rows_per_day: count("MOVE_ROWS_PER_DAY", env.MOVE_ROWS_PER_DAY, DEFAULT_HOSTING.move_rows_per_day),
+    move_rows_per_day: movePace(env.MOVE_ROWS_PER_DAY),
   };
+}
+
+/**
+ * The least daily allowance a move can finish with (src/move.ts): an open invite is copied with its
+ * index row, two writes no step can split.
+ */
+export const MOVE_MIN_ROWS_PER_DAY = 2;
+
+/** MOVE_ROWS_PER_DAY: 0, or a pace a move can finish at. */
+function movePace(value: string | undefined): number {
+  const n = count("MOVE_ROWS_PER_DAY", value, DEFAULT_HOSTING.move_rows_per_day);
+  if (n > 0 && n < MOVE_MIN_ROWS_PER_DAY) throw new ConfigError(`MOVE_ROWS_PER_DAY must be 0 or at least ${MOVE_MIN_ROWS_PER_DAY}: a move copies an open invite with its index row in one step, not ${JSON.stringify(value)}`);
+  return n;
 }
 
 /** The mailing relay's half of the configuration (docs/protocol.md "Mailer routes"), present on the one relay that mails. */

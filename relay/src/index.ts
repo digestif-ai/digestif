@@ -10,7 +10,7 @@ import { bodyMatches, envelopeHash, verifyEnvelope, type SignedEnvelope } from "
 import { Fold } from "../../conformance/src/fold.ts";
 import { append, appendRaw, parseSigned, readBody, throttle } from "./append.ts";
 import { app, APP_PREFIX, appFor } from "./app.ts";
-import { addressOf, baseOf, checkState, circlePath, databaseFor, found, homeRow, hostedRow, inviteCircle, recordUnprefixed, unfound, type HostedRow } from "./circles.ts";
+import { addressOf, baseOf, checkState, circlePath, databaseFor, forgetFounding, found, homeRow, hostedRow, inviteCircle, recordUnprefixed, reopen, unfound, type HostedRow } from "./circles.ts";
 import { ensureCircle } from "./db.ts";
 import { INSTALL_PATH, installScript } from "./install.ts";
 import { ConfigError, homeOf, hostingOf, limitsOf, mailerOf, type HostingLimits, type Relay } from "./env.ts";
@@ -20,6 +20,7 @@ import { mail } from "./mail.ts";
 import { circle, invite, page } from "./read.ts";
 import { relayInfo } from "./relay-info.ts";
 import { releaseSignersOf } from "./signers.ts";
+import { closedAt } from "./store.ts";
 import { version } from "./version.ts";
 
 // The class of each circle's store (src/store.ts), exported so the Worker's CIRCLE_STORE binding names it.
@@ -99,7 +100,20 @@ async function circleRequest(context: Context, root: string, path: string): Prom
     throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}`);
   }
   checkState(row, context.request.method === "POST");
-  return route(await relayFor(context, row), context.request, context.url, path);
+  // An append keeps its body for a founding, should the store turn out closed after the route read it.
+  const again = context.request.method === "POST" && path === "/v0/envelopes" ? context.request.clone() : undefined;
+  try {
+    return await route(await relayFor(context, row), context.request, context.url, path);
+  } catch (error) {
+    // The row was read before a failed founding's undoing deleted it, and the store is closed: the
+    // circle is not hosted. The row goes now if its own delete has not run, and an append is taken as
+    // the founding it now is, which only the circle's root passes.
+    const openedAt = closedAt(error);
+    if (openedAt === undefined) throw error;
+    await forgetFounding(context.env, root, openedAt);
+    if (again !== undefined) return foundCircle({ ...context, request: again }, root, false);
+    throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}: its founding was undone`);
+  }
 }
 
 /**
@@ -109,20 +123,32 @@ async function circleRequest(context: Context, root: string, path: string): Prom
  * log, so a root the store would refuse costs no registry row and no store. A store that still
  * refuses it closes the circle again, when this request opened it.
  */
-async function foundCircle(context: Context, root: string): Promise<Response> {
-  const { env, request, url, now, hosting } = context;
+async function foundCircle(context: Context, root: string, retry = true): Promise<Response> {
+  const { env, request, now } = context;
   const limits = limitsOf(env);
   const raw = await readBody({ limits }, request);
   const signed = parseSigned(raw);
   // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and every relay refusal names its wire code as a string (src/errors.ts)
   if (envelopeHash(signed.envelope) !== root) throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}; only its root may open it`);
   judgeRoot(env, signed, root, now);
-  const { row, opened } = await found(env, { root, home: context.home, request, url, hosting, now, skewSeconds: limits.skew_seconds });
+  return foundRaw(context, root, raw, retry);
+}
+
+/** The founding of a judged root, [raw] its request body: the registry row, then the root in the store. */
+async function foundRaw(context: Context, root: string, raw: string, retry: boolean): Promise<Response> {
+  const { env, request, url, now, hosting } = context;
+  const { row, opened } = await found(env, { root, home: context.home, request, url, hosting, now, skewSeconds: limitsOf(env).skew_seconds });
   try {
+    if (opened) await reopen(env, root);
     return await appendRaw(await relayFor(context, row), request, url, raw);
   } catch (error) {
-    if (opened && error instanceof Refusal) await unfound(env, root);
-    throw error;
+    if (opened && error instanceof Refusal) await unfound(env, row);
+    // The row this founding found was an undone founding's whose delete has not run: it goes, and
+    // the founding runs once more, now making its own row.
+    const openedAt = opened ? undefined : closedAt(error);
+    if (openedAt === undefined || !retry) throw error;
+    await forgetFounding(env, root, openedAt);
+    return foundRaw(context, root, raw, false);
   }
 }
 

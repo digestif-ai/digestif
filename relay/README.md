@@ -80,7 +80,7 @@ Worker variables, in `wrangler.jsonc` (`vars`) or per deployment with `wrangler 
 | `RELAY_STORAGE` | Bytes every hosted circle's reserved `CIRCLE_STORAGE` must fit in together: a founding past it answers `507 relay_full`. Under the Workers Free plan's 5 GB of Durable Object storage. | 4294967296 (4 GiB) |
 | `CIRCLE_STORAGE` | Bytes one circle's store may hold, and the share each reserves: an append past it answers `507 circle_full`. At most 1 GiB on the Free plan. | 268435456 (256 MiB) |
 | `CIRCLES_PER_MEMBER` | Circles one vouching member may open per 30 days: past it a founding answers `429 too_many_circles`, naming the day the next opens. | 5 |
-| `MOVE_ROWS_PER_DAY` | Rows a day the home circle's move copies from D1 into its store; `0` keeps it on D1 (the top level, for the tests and `wrangler dev`). | 20000 |
+| `MOVE_ROWS_PER_DAY` | Rows a day the home circle's move copies from D1 into its store; `0` keeps it on D1 (the top level, for the tests and `wrangler dev`). Any other value is at least 2: an open invite is copied with its index row in one step. | 20000 |
 | `MAX_ENVELOPE_BYTES` | Envelope plus body. | 65536 |
 | `MAX_APPENDS_PER_DEVICE_PER_DAY` | Per author, UTC day. | 500 |
 | `MAX_PAGE_SIZE` | `GET /v0/envelopes` page size. | 500 |

@@ -194,17 +194,39 @@ async function checkMemberLimit(registry: D1Database, voucher: { circle: string;
 }
 
 /**
+ * Opens the store of a circle this request has just made the registry row of, before the root is
+ * appended: a store an earlier founding's undoing closed takes statements again, and this isolate
+ * takes a fresh handle to it, so no check it kept of the discarded store stands.
+ */
+export async function reopen(env: Env, root: string): Promise<void> {
+  handles.delete(root);
+  await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root)).reopen();
+}
+
+/**
  * Closes a circle this request opened and whose store refused its root, so a founding that failed
  * leaves nothing hosted and nothing stored: the store is discarded only while it holds no envelope,
  * in one call the store runs alone, and the registry row goes only once it has. A store another
- * request has since appended the root to keeps its row. Answers whether the circle was closed.
+ * request has since appended the root to keeps its row. A discarded store stays closed (src/store.ts,
+ * discardIfEmpty), refusing every request that read the row before its delete, until a later
+ * founding makes a row of its own and reopens it. Answers whether the circle was closed.
  */
-export async function unfound(env: Env, root: string): Promise<boolean> {
-  handles.delete(root);
-  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root)).discardIfEmpty();
+export async function unfound(env: Env, row: HostedRow): Promise<boolean> {
+  handles.delete(row.root);
+  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(row.root)).discardIfEmpty(row.opened_at);
   if (!discarded) return false;
-  await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ? AND vouched_by IS NOT NULL").bind(root).run();
+  await forgetFounding(env, row.root, row.opened_at);
   return true;
+}
+
+/**
+ * Deletes the registry row of a founding whose store was discarded, the one opened at [openedAt]: a
+ * row a later founding made is another and stays. A request that finds a store closed deletes it too,
+ * so a row whose delete failed after its discard does not leave the circle refusing for good.
+ */
+export async function forgetFounding(env: Env, root: string, openedAt: string): Promise<void> {
+  handles.delete(root);
+  await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ? AND opened_at = ? AND vouched_by IS NOT NULL").bind(root, openedAt).run();
 }
 
 /**

@@ -1439,7 +1439,10 @@ vouched. A founding is refused, each with its own code, as:
 The per-member number and the relay's total are checked in the one write that reserves the circle,
 so foundings at once cannot pass either. The root is judged (its signature, its body and the fold)
 before anything is reserved, and a founding whose root the store still refuses closes the circle
-again, its store discarded, only when that founding reserved it and the store holds no envelope.
+again, its store discarded, only when that founding reserved it and the store holds no envelope. A
+discarded store refuses every request until a later founding of the root reopens it, so a request
+that read the reservation before it was undone answers `404 circle_unknown`, or, for the root's own
+append, founds the circle afresh.
 
 A circle's store holds at most its share: an append past it is `507 circle_full`. Every per-device cap
 and per-address limit applies inside each circle as before.

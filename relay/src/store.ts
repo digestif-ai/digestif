@@ -74,23 +74,59 @@ export function applySchema(storage: DurableObjectStorage, schema: readonly Sche
   return added;
 }
 
+/**
+ * The mark a discarded store keeps until a founding reopens it: the opened_at of the registry row
+ * whose founding was undone. It is the only table a closed store holds.
+ */
+const CLOSED_TABLE = "store_closed";
+
+/** The refusal a closed store answers every statement with, naming the undone row's opened_at. */
+export const CLOSED = "circle_closed";
+
+/** The opened_at a closed store's refusal names, or undefined for any other error. */
+export function closedAt(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  return new RegExp(`${CLOSED} (\\S+)`).exec(error.message)?.[1];
+}
+
 export class CircleStore extends DurableObject<Env> {
   /** discardIfEmpty() deleted the schema with everything else: the next statement applies it again. */
   private discarded = false;
+  /** The opened_at of the founding a discard undid, while the store stays closed. */
+  private closed: string | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.closed = readClosed(ctx.storage);
     // The schema, on first use: every relay migration the object lacks, before any statement runs.
     // SQL storage is synchronous, so the constructor finishes it before the first call is delivered;
-    // a failure throws here, and the next call constructs the object and tries again.
-    applySchema(ctx.storage);
+    // a failure throws here, and the next call constructs the object and tries again. A closed store
+    // takes it only once a founding reopens it.
+    if (this.closed === undefined) applySchema(ctx.storage);
+    else this.discarded = true;
   }
 
-  /** The schema again after a discard, before a statement runs against the emptied object. */
+  /**
+   * The schema again after a discard, before a statement runs against the emptied object. A closed
+   * store refuses the statement instead: a request that read the registry row before the founding was
+   * undone must not write into the store the undoing emptied.
+   */
   private ready(): void {
+    if (this.closed !== undefined) throw new Error(`${CLOSED} ${this.closed} (the founding of this circle was undone)`);
     if (!this.discarded) return;
     applySchema(this.ctx.storage);
     this.discarded = false;
+  }
+
+  /**
+   * Opens the store for the founding that has just made its registry row (src/circles.ts, found): a
+   * store closed by an earlier founding's undoing takes statements again. A store never closed is
+   * unchanged.
+   */
+  reopen(): void {
+    if (this.closed === undefined) return;
+    this.ctx.storage.sql.exec(`DROP TABLE IF EXISTS ${CLOSED_TABLE}`);
+    this.closed = undefined;
   }
 
   /** One statement, outside any explicit transaction: the object's implicit write coalescing applies. */
@@ -113,13 +149,22 @@ export class CircleStore extends DurableObject<Env> {
    * Deletes everything this store holds, its schema included, when it holds no envelope: a founding
    * whose root the store refused leaves no storage behind (src/circles.ts, unfound). The check and
    * the delete run in one call, which no other request interleaves, so a store another request has
-   * appended to is kept. Answers whether it was discarded.
+   * appended to is kept. A discarded store stays closed, marked with [openedAt], the registry row's,
+   * until a later founding reopens it: every statement until then is refused, so no request that read
+   * the row before its delete can append to the store after the discard. Answers whether it was
+   * discarded; a store already closed was.
    */
-  async discardIfEmpty(): Promise<boolean> {
+  async discardIfEmpty(openedAt: string): Promise<boolean> {
+    if (this.closed !== undefined) return true;
     this.ready();
     const held = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM envelopes").one().n;
     if (held > 0) return false;
     await this.ctx.storage.deleteAll();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(`CREATE TABLE ${CLOSED_TABLE} (opened_at TEXT NOT NULL)`);
+      this.ctx.storage.sql.exec(`INSERT INTO ${CLOSED_TABLE} (opened_at) VALUES (?)`, openedAt);
+    });
+    this.closed = openedAt;
     this.discarded = true;
     return true;
   }
@@ -179,6 +224,15 @@ export class CircleStore extends DurableObject<Env> {
       },
     };
   }
+}
+
+/** The opened_at a closed store keeps (CLOSED_TABLE), or undefined for an open one. */
+function readClosed(storage: DurableObjectStorage): string | undefined {
+  const table = storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", CLOSED_TABLE).toArray();
+  if (table.length === 0) return undefined;
+  // The table and its row are written in one transaction, so a closed store always holds its row.
+  const row = storage.sql.exec<{ opened_at: string }>(`SELECT opened_at FROM ${CLOSED_TABLE} LIMIT 1`).toArray()[0];
+  return row?.opened_at;
 }
 
 /** A bind value as D1 accepts it, or D1's own refusal. */

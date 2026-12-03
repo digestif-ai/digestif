@@ -1848,6 +1848,28 @@ let founding_answers () =
     "a lost answer asked again finds the circle hosted" true
     (Founding.ask ~transport:lost ~pause:0. ~base:"https://a.test" ~root signed
     = Founding.Hosted address);
+  (* A refusal after an unknown outcome does not show the root absent: a rate limit is answered
+     before the relay looks for the root, so the outcome stays unknown. *)
+  let calls = ref 0 in
+  let throttled : Relay_client.transport =
+   fun ~meth:_ ~url:_ ~headers:_ ~body:_ ->
+    incr calls;
+    if !calls = 1 then Error "connection reset"
+    else
+      Ok
+        {
+          Relay_client.status = 429;
+          body = {|{"code":"rate_limited","message":"slow down"}|};
+        }
+  in
+  let answers =
+    Founding.ask_all ~transport:throttled ~pause:0. [] ~root signed
+      [ "https://a.test" ]
+  in
+  Alcotest.(check (list string))
+    "a refusal after a lost answer leaves the outcome unknown"
+    [ "https://a.test" ]
+    (List.map fst (Founding.unknown answers));
   let silent : Relay_client.transport =
    fun ~meth:_ ~url:_ ~headers:_ ~body:_ -> Error "no answer"
   in

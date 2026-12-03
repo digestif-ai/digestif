@@ -13,15 +13,19 @@
 //   batch at a time by rowid, each batch and its cursor in one transaction, and sets the row
 //   `object`: every route answers from the store from then on. Every row the drain writes, the
 //   tail's, each table's, the invite index's and the bodies a late retract drops, counts against
-//   the same daily allowance as the copy's, so the drain waits for the next UTC day like the copy.
+//   the same daily allowance as the copy's, each batch sized to the room left before it writes, so
+//   the drain waits for the next UTC day like the copy. A day of MOVE_MIN_ROWS_PER_DAY rows always
+//   has room for the drain's largest step, an invite and its index row.
 //
 // Every row keeps its relay_id, received_at and judged_at, so every node's cursor and the admission
 // cutover keep their positions, and the next append takes the next relay_id.
 import { isoTime } from "../../conformance/src/encoding.ts";
 import { ENVELOPE_COLUMNS, type EnvelopeRow } from "./db.ts";
+import { MOVE_MIN_ROWS_PER_DAY } from "./env.ts";
 
 /** Rows one alarm copies at most. */
 export const MOVE_BATCH = 500;
+
 
 /** The move's progress, kept in the store beside the circle's tables. */
 const STATE_TABLE =
@@ -63,6 +67,7 @@ function save(storage: DurableObjectStorage, state: MoveState): void {
  * makes sure an alarm will drive it. A move that is done stays done.
  */
 export async function beginMove(storage: DurableObjectStorage, root: string, rowsPerDay: number, batch: number, now: Date): Promise<void> {
+  if (!Number.isInteger(rowsPerDay) || rowsPerDay < MOVE_MIN_ROWS_PER_DAY) throw new Error(`a move copies at least ${MOVE_MIN_ROWS_PER_DAY} rows a day, not ${rowsPerDay}`);
   const state = moveState(storage);
   if (state?.phase === "done") return;
   save(storage, {
@@ -170,6 +175,10 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
     await storage.setAlarm(now.getTime());
     return "copied";
   }
+  if (dropRetractedBatch(storage, state, take) === "copied") {
+    await storage.setAlarm(now.getTime());
+    return "copied";
+  }
   await finishTables(storage, d1, state);
   await d1.prepare("UPDATE hosted_circles SET store = 'object' WHERE root = ? AND store = 'draining'").bind(state.root).run();
   state.phase = "done";
@@ -260,9 +269,28 @@ async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, sta
 }
 
 /**
- * The cutover's last writes in the store, in one transaction: the circle row's epoch and cutover as
- * D1's fold left them, and the bodies of envelopes a retract that arrived while the copy ran dropped,
- * counted against the day. Neither grows with the circle's tables: one row, and the retracts' targets.
+ * Drops the bodies of at most [take] envelopes a retract that arrived while the copy ran names, the
+ * writes and the day's count in one transaction, and answers whether there were any. A dropped body
+ * no longer matches, so the next step takes the next ones with no cursor, and a step cut off repeats
+ * only its own. Answers `done` once a batch comes back short: no retracted body is left.
+ */
+function dropRetractedBatch(storage: DurableObjectStorage, state: MoveState, take: number): "copied" | "done" {
+  return storage.transactionSync(() => {
+    const written = storage.sql.exec(
+      "UPDATE envelopes SET body = NULL WHERE relay_id IN (SELECT relay_id FROM envelopes WHERE body IS NOT NULL AND hash IN " +
+        "(SELECT json_extract(body, '$.target') FROM envelopes WHERE kind = 'retract' AND body IS NOT NULL) ORDER BY relay_id LIMIT ?)",
+      take,
+    ).rowsWritten;
+    const dropped = storage.sql.exec<{ n: number }>("SELECT changes() AS n").one().n;
+    state.rows_today += written;
+    save(storage, state);
+    return dropped < take ? "done" : "copied";
+  });
+}
+
+/**
+ * The cutover's last write in the store: the circle row's epoch and cutover as D1's fold left them,
+ * one row counted against the day, which the step's room check left room for.
  */
 async function finishTables(storage: DurableObjectStorage, d1: D1Database, state: MoveState): Promise<void> {
   const circle = await d1.prepare("SELECT root, epoch, admission_cutover FROM circle WHERE id = 1").first<{ root: string; epoch: number; admission_cutover: number }>();
@@ -275,10 +303,7 @@ async function finishTables(storage: DurableObjectStorage, d1: D1Database, state
         circle.admission_cutover,
       );
     }
-    const dropped = storage.sql.exec(
-      "UPDATE envelopes SET body = NULL WHERE body IS NOT NULL AND hash IN (SELECT json_extract(body, '$.target') FROM envelopes WHERE kind = 'retract' AND body IS NOT NULL)",
-    ).rowsWritten;
-    state.rows_today += dropped + 1;
+    state.rows_today += 1;
     save(storage, state);
   });
 }
