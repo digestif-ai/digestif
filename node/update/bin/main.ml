@@ -308,15 +308,21 @@ let commit_to_channel ~repo ~message write =
           in
           let release = Filename.concat main channel_dir in
           let* written = write ~main:release ~branch in
-          let on_main = push_if_changed ~branch:"main" ~message main in
-          let on_branch =
-            match branch with
-            | Some b -> push_if_changed ~branch:channel_branch ~message b
-            | None -> Ok false
-          in
-          match (on_main, on_branch) with
-          | Ok a, Ok b -> Ok (`Done (written, a || b))
-          | Error e, _ | _, Error e -> Ok (`Again e))
+          (* Main first, and the branch only once main took it: a writer that lost main's race
+             wrote a document main may now hold with other bytes (another signer's first recall
+             of the same version), and pushing it to the branch would leave the two addresses
+             holding different documents for good. It starts again and adopts main's. *)
+          match push_if_changed ~branch:"main" ~message main with
+          | Error e -> Ok (`Again e)
+          | Ok a -> (
+              let on_branch =
+                match branch with
+                | Some b -> push_if_changed ~branch:channel_branch ~message b
+                | None -> Ok false
+              in
+              match on_branch with
+              | Ok b -> Ok (`Done (written, a || b))
+              | Error e -> Ok (`Again e)))
     in
     match result with
     | Error e -> Error e

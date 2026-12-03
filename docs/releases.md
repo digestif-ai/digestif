@@ -238,14 +238,18 @@ Restoring the branch is the signers' call, a push of its last head
 treats an absent branch as holding nothing:
 
 - **A publish lists a version on the branch only when no version the branch names that reads main
-  is unrecalled.** A version reads main when its tag holds `release/index.json`. So the first
-  version that reads main is listed on both, and every later publish writes only `release/`,
-  leaving the branch's index naming a version that reads main. A node older
-  than that takes it from the branch and reads main from its next pass. A recall of that hop
-  version makes the next publish list on the branch again, so a straggler is never stranded on its
-  old version. No member's node reads the branch for anything else.
+  is unrecalled and verifies under the channel's trust now.** A version reads main when its tag
+  holds `release/index.json`. So the first version that reads main is listed on both, and every
+  later publish writes only `release/`, leaving the branch's index naming a version that reads
+  main. A node older than that takes it from the branch and reads main from its next pass. A recall
+  of that hop version makes the next publish list on the branch again, and so does a signer-set
+  change its signatures do not meet (a node adopts the change before it judges a release), so a
+  straggler is never stranded on its old version. No member's node reads the branch for anything
+  else.
 - **Every recall, revocation and signer-set change is written to both**, by `digestif-update`'s
-  channel writer, while the branch exists, and to `release/` on main alone when it does not. A `digestif-update` older than the move
+  channel writer, while the branch exists, and to `release/` on main alone when it does not. It
+  pushes main first and the branch only once main took the commit, so a writer that lost a race
+  for main starts again from main's document rather than putting its own on the branch. A `digestif-update` older than the move
   still writes the branch alone, so `ci/release.sh` reads the take-backs as one set before it checks
   anything (`channel_read`): main's `release/` with every take-back the branch holds that main lacks
   (a recall only while main lists its version, so a trimmed recall is not brought back, and the
@@ -638,7 +642,8 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    a node's own check against the signer set the channel's take-backs leave (The channel branch,
    for nodes older than the move), run from the `digestif-update` the newest listed version no
    recall takes out holds for the machine's platform, so the version under review never vouches for
-   itself (the draft's own copy is used only before any version is listed). It
+   itself (the draft's own copy is used only before any version is listed; once one is, and every
+   listed version is recalled, it refuses until `DIGESTIF_UPDATE` names a trusted copy). It
    exits 75 and changes nothing while a signer has not signed, which is what keeps Release now on
    a rollout from sending an unsigned version on. Once every signer signed, it uploads the
    signatures, one per signer, as the release's combined `manifest.sig.json`, the one signatures
@@ -652,8 +657,8 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    `channel_commit` pushes the branch (from main as fetched, started again from the new head when
    the push loses a race). The same commit trims the list (The channel) and copies in every
    take-back the branch holds that main lacks. It lists the version on the `channel` branch too
-   only when no version the branch names that reads main is unrecalled (The channel branch, for
-   nodes older than the move). Then
+   only when no version the branch names that reads main is unrecalled and verifies under the
+   channel's trust now (The channel branch, for nodes older than the move). Then
    it clears the release's prerelease flag, marking the release Latest only while the deployed relay
    reads that mark (The channel). From then on members' nodes
    take it on their next update pass, and the relay's `https://digestif.io/install.sh` offers it

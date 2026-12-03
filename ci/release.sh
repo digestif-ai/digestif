@@ -612,7 +612,9 @@ this_platform() {
 # The digestif-update that checks a version's signatures, downloaded into $2: the one the newest
 # listed version no recall takes out holds for this machine, which both signers signed and members
 # already run. The draft's own copy, which nobody has signed yet, only before any version is
-# listed, so the version under review never vouches for itself. DIGESTIF_UPDATE names another.
+# listed, so the version under review never vouches for itself; once a version is listed and every
+# listed one is recalled there is no trusted copy to read, and this refuses rather than run the
+# draft's. DIGESTIF_UPDATE names another.
 update_tool() {
   local tag="$1" dir="$2" platform from
   if [ -n "${DIGESTIF_UPDATE:-}" ]; then
@@ -620,8 +622,10 @@ update_tool() {
     return
   fi
   platform="$(this_platform)"
-  from="$(published_tag "$tag" "$dir")"
-  if [ -z "$from" ] && [[ "$tag" == relay-v* ]]; then
+  from="$(published_tag "$tag" "$dir")" || exit $?
+  if [ "$from" = recalled ]; then
+    die "every version the release list names is recalled, so no signed digestif-update can check $tag and its own is never run; set DIGESTIF_UPDATE to one"
+  elif [ -z "$from" ] && [[ "$tag" == relay-v* ]]; then
     die "no node version is published yet, so no digestif-update can check $tag; set DIGESTIF_UPDATE to one"
   elif [ -z "$from" ]; then
     echo "release.sh: no version is published yet, so $tag's own digestif-update checks it" >&2
@@ -637,25 +641,31 @@ update_tool() {
   echo "$dir/tool/digestif-update-$platform"
 }
 
-# The tag of the newest version other than $1 the release list names that no recall takes out, or
-# nothing before the first: the list on main, with the take-backs channel_read reads, and the
-# branch's list and recalls while main's names no version. No GitHub mark decides it, so a recalled
+# The tag of the newest version other than $1 the release list names that no recall takes out;
+# nothing before the first, and `recalled` when the list names another version and a recall takes
+# out every one, which is no first version: the list on main, with the take-backs channel_read
+# reads, and the branch's list and recalls while main's names no version. No GitHub mark decides it, so a recalled
 # version's digestif-update never vouches for the next one. A relay tag (relay-v...) names no listed
 # version, and a relay release holds no digestif-update.
 published_tag() {
-  local exclude="${1#v}" dir="$2/published" v
+  local exclude="${1#v}" dir="$2/published" v list
   channel_read "$dir/channel"
-  v="$(newest_unrecalled "$dir/channel/index.json" "$exclude")"
-  if [ -z "$v" ] && ! jq -e '.releases | length > 0' "$dir/channel/index.json" >/dev/null; then
+  list="$dir/channel/index.json"
+  if ! jq -e '.releases | length > 0' "$list" >/dev/null; then
     local head
     head="$(branch_read)"
     if [ -n "$head" ]; then
       git -C "$root" show "$head:index.json" >"$dir/branch-index.json" ||
         unread "could not read the $channel_branch branch's index.json"
-      v="$(newest_unrecalled "$dir/branch-index.json" "$exclude")"
+      list="$dir/branch-index.json"
     fi
   fi
-  [ -z "$v" ] || echo "v$v"
+  v="$(newest_unrecalled "$list" "$exclude")"
+  if [ -n "$v" ]; then
+    echo "v$v"
+  elif jq -e --arg not "$exclude" 'any(.releases[]; .version != $not)' "$list" >/dev/null; then
+    echo recalled
+  fi
 }
 
 # The newest version the index at $1 lists, other than $2, that none of its recalls names.
@@ -826,23 +836,44 @@ publish_branch() {
   mv "$wt/index.json.next" "$wt/index.json"
 }
 
-# Whether a publish also lists the version on the branch (docs/releases.md, The channel branch, for
-# nodes older than the move): only when no version the branch names that reads main (its tag holds release/index.json) is
-# unrecalled on the branch, so a node still reading the branch always finds a version that takes it
-# to main. Otherwise a publish writes main alone.
+# Whether a publish of $1 also lists it on the branch (docs/releases.md, The channel branch, for
+# nodes older than the move): only when no version the branch names that reads main (its tag holds
+# release/index.json) is unrecalled on the branch and installable there under the channel's trust
+# now, so a node still reading the branch always finds a version that takes it to main. A node
+# adopts a signer-set change before it judges a release, so a hop its old signers signed alone
+# takes it nowhere once the set moves. Otherwise a publish writes main alone. $2 is a scratch
+# directory.
 branch_wants() {
-  local head v
+  local version="$1" dir="$2/branch-hop" head v manifest sigs tool=""
   head="$(branch_read)"
   [ -n "$head" ] || return 1
-  while IFS= read -r v; do
-    if git -C "$root" cat-file -e "refs/tags/v$v:$channel_dir/index.json" 2>/dev/null; then
-      echo "release.sh: the $channel_branch branch names $v, which reads main" >&2
+  mkdir -p "$dir"
+  while IFS=$'\t' read -r v manifest sigs; do
+    git -C "$root" cat-file -e "refs/tags/v$v:$channel_dir/index.json" 2>/dev/null || continue
+    case "$manifest$sigs" in
+      /* | *..* | http*) continue ;;
+    esac
+    if [ -z "$tool" ]; then
+      tool="$(update_tool "v$version" "$dir")" || exit $?
+      signer_set_args "$dir"
+    fi
+    rm -rf "$dir/hop"
+    mkdir -p "$dir/hop"
+    git -C "$root" show "$head:$manifest" >"$dir/hop/manifest.json" &&
+      git -C "$root" show "$head:$sigs" >"$dir/hop/manifest.sig.json" ||
+      unread "could not read $v's manifest and signatures on the $channel_branch branch"
+    if "$tool" verify "$dir/hop/manifest.json" "$dir/hop/manifest.sig.json" \
+      ${channel_args[@]+"${channel_args[@]}"} --expect-version "$v" >"$dir/hop/verify.out" 2>&1; then
+      echo "release.sh: the $channel_branch branch names $v, which reads main and verifies" >&2
       return 1
     fi
+    echo "release.sh: the $channel_branch branch names $v, which reads main but does not verify under the channel's trust now:" >&2
+    cat "$dir/hop/verify.out" >&2
   done < <(git -C "$root" show "$head:index.json" | jq -r '
     [ (.recalls // [])[].version ] as $recalled
-    | .releases[].version | select(. as $v | $recalled | any(. == $v) | not)')
-  echo "release.sh: no unrecalled version the $channel_branch branch names reads main, so it lists this one" >&2
+    | .releases[] | select(.version as $v | $recalled | any(. == $v) | not)
+    | [ .version, .manifest, .signatures ] | @tsv')
+  echo "release.sh: no unrecalled version the $channel_branch branch names reads main and verifies, so it lists this one" >&2
   return 0
 }
 
@@ -884,7 +915,7 @@ cmd_publish() {
     --pattern manifest.json --pattern manifest.sig.json >/dev/null ||
     die "could not download the manifest and signatures of $tag"
   local both=false
-  if branch_wants; then both=true; fi
+  if branch_wants "$version" "$dir"; then both=true; fi
   main_commit "Publish $version" publish_main "$version"
   [ "$both" = false ] || channel_commit "Publish $version" publish_branch "$version" "$dir/listed"
   latest=false

@@ -4,7 +4,9 @@
 # against a scratch repository whose origin is a local bare repository, with a gh that answers for a
 # prerelease: `publish` lists a version in release/index.json on main by its release's urls, copies
 # in the take-backs an older digestif-update wrote to the channel branch alone, lists it on the
-# branch too only while no version the branch names that reads main is unrecalled, and trims the list to the seven newest with their recalls; `channel`
+# branch too only while no version the branch names that reads main is unrecalled and verifies under
+# the channel's trust, refuses a draft's own digestif-update once every listed version is recalled,
+# and trims the list to the seven newest with their recalls; `channel`
 # and `feed` read main's list with the branch's take-backs; `build --changelog` writes the ledger as
 # the message of an annotated tag; every commit it writes carries the release's own identity on a
 # machine whose git has none. ci/build.slow.sh runs it; it needs git and jq and no network.
@@ -95,6 +97,23 @@ esac
 EOF
 chmod 755 "$bin/gh"
 export PATH="$bin:$PATH"
+
+# A digestif-update whose verify refuses signatures a signer the channel's set left made
+# (`stale-signer` in a signatures file) and accepts every other, as `publish` checks a branch hop.
+cat >"$bin/digestif-update" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = verify ] || { echo "digestif-update stub: unexpected $*" >&2; exit 1; }
+shift
+for f in "$@"; do
+  if [ -f "$f" ] && grep -q stale-signer "$f"; then
+    echo "missing c"
+    exit 1
+  fi
+done
+echo "signed a"
+EOF
+chmod 755 "$bin/digestif-update"
+export DIGESTIF_UPDATE="$bin/digestif-update"
 
 # The deployed relay as `publish` reads it: 0.1.75 proxies the release GitHub marks Latest, and
 # 0.1.76 renders install.sh from the release list (its tag holds relay/src/install-render.ts).
@@ -357,5 +376,41 @@ grep -q 'could not be read on 1 polls in a row; gh said: HTTP 401: Bad credentia
   fail "a read that keeps failing does not end the wait: $(cat "$tmp/stderr")"
 grep -q "reading the Release runs of .* with $bin/gh" "$tmp/stderr" ||
   fail "the gh the runs are read with is not said: $(cat "$tmp/stderr")"
+
+# A signer-set change the branch's hop was not signed under: a node reading the branch adopts the
+# change before it judges the hop, so the hop takes it nowhere, and the next publish lists on the
+# branch again; once that version is there, the branch is left again. DIG-695
+git -C "$branch" fetch --quiet origin
+git -C "$branch" reset --quiet --hard origin/channel
+echo '{"signatures":[{"key":"stale-signer","signature":"s"}]}' >"$branch/0.2.3/manifest.sig.json"
+branch_commit "0.2.3 signed by a set the channel left"
+commit "code for 0.2.11"
+tag v0.2.11
+release publish --version 0.2.11 >/dev/null
+expect "0.1.1 0.2.0 0.2.3 0.2.11" "$(branch_versions)" "the branch after its hop no longer verifies"
+commit "code for 0.2.12"
+tag v0.2.12
+release publish --version 0.2.12 >/dev/null
+expect "0.1.1 0.2.0 0.2.3 0.2.11" "$(branch_versions)" "the branch is left after a hop that verifies"
+
+# Every listed version recalled: no signed digestif-update is left to check a draft with, and the
+# draft's own is never run, though DIGESTIF_UPDATE still names one. DIG-695
+commit "nothing"
+jq '.recalls = [ .releases[].version | { version: ., document: "recalls/\(.).json", signatures: "recalls/\(.).sig.json" } ]' \
+  "$repo/release/index.json" >"$repo/release/index.json.next"
+mv "$repo/release/index.json.next" "$repo/release/index.json"
+commit "recall every listed version"
+tag v0.2.13
+: >"$GH_LOG"
+: >"$tmp/stderr"
+if out="$(DIGESTIF_UPDATE='' GH_VIEW=draft release signatures --version 0.2.13)"; then
+  fail "signatures went on with every listed version recalled, printing '$out'"
+fi
+grep -q 'every version the release list names is recalled' "$tmp/stderr" ||
+  fail "the exhausted list is not said: $(cat "$tmp/stderr")"
+if grep -q 'digestif-update-' "$GH_LOG"; then
+  fail "a digestif-update was downloaded with every listed version recalled: $(cat "$GH_LOG")"
+fi
+expect waiting "$(GH_VIEW=draft release signatures --version 0.2.13)" "signatures with DIGESTIF_UPDATE named"
 
 echo "release-channel-test.sh: ok"
