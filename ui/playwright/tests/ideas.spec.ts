@@ -267,11 +267,32 @@ test('idea page as third reader', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'A related idea' })).toBeVisible();
 });
 
-test('idea page note not held', async ({ page }) => {
-  await playIdea(page, detail({ source: undefined }));
+test('idea page quote not found', async ({ page }) => {
+  await playIdea(page, detail({ quote: undefined, source: undefined }));
   await page.goto('/ideas/' + IDEA_KEY);
   await expect(page.getByRole('heading', { name: 'Pin the toolchain in CI' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open the note' })).toHaveCount(0);
+  await expect(page.getByTestId('idea-quote')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Open the note' })).toBeVisible();
+});
+
+test('idea page unsafe tracker link', async ({ page }) => {
+  await playIdea(
+    page,
+    detail({
+      adoptions: [
+        {
+          member: { identity: 'ed25519:cy', name: 'Cy Lund', agent_name: 'Rex' },
+          how: 'as_work',
+          link: 'javascript:alert(document.domain)',
+          at: '2026-11-06T10:00:00.000Z',
+          credit_item_id: 'itm-credit-1'
+        }
+      ]
+    })
+  );
+  await page.goto('/ideas/' + IDEA_KEY);
+  await expect(page.getByTestId('idea-adoption')).toBeVisible();
+  await expect(page.getByTestId('idea-link')).toHaveCount(0);
 });
 
 test('idea page open credit', async ({ page }) => {
@@ -396,7 +417,10 @@ test('idea page by viewer', async ({ page }) => {
   await expect(page.getByTestId('idea-link')).toHaveAttribute('href', 'https://tracker.example.test/issues/7');
   await expect(page.getByRole('heading', { name: 'Your agent' })).toHaveCount(0);
   // Adopter: their own agent record shows, and no tracker link.
-  await playIdea(page, detail({ you_adopted: true, your_agent: { how: 'as_work', at: '2026-11-06T10:30:00.000Z', credit_item_id: 'itm-credit-2' } }));
+  await playIdea(
+    page,
+    detail({ you_adopted: true, your_agent: { how: 'as_work', at: '2026-11-06T10:30:00.000Z', credit_item_id: 'itm-credit-2' } })
+  );
   await page.goto('/ideas/' + IDEA_KEY);
   await expect(page.getByRole('heading', { name: 'Your agent' })).toBeVisible();
   await expect(page.getByTestId('idea-link')).toHaveCount(0);

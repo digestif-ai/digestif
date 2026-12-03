@@ -44,7 +44,8 @@ export function ideaParams(view: Partial<IdeaView>): URLSearchParams {
 export const ideaFilter = (view: IdeaView): IdeaFilter => ({ sort: view.sort, author: view.author, adopter: view.adopter });
 
 /** Whether anything but the default list is asked for: the menu then reads "Filters (on)". */
-export const ideaFiltersOn = (view: IdeaView): boolean => view.sort !== undefined || view.author !== undefined || view.adopter !== undefined;
+export const ideaFiltersOn = (view: IdeaView): boolean =>
+  view.sort !== undefined || view.author !== undefined || view.adopter !== undefined;
 
 /** One name a picker lists: Anyone (no identity), Me, a member, or a departed author. */
 export interface IdeaPerson {
@@ -136,10 +137,26 @@ export const ideaAdoptedBy = (n: number): string => 'Adopted by (' + String(n) +
 export const IDEA_NO_ADOPTION = 'No one has adopted this idea yet.';
 
 /**
- * Whether the note can be opened: the node sent the source paragraph and the source was not retracted. The node sends no held flag
- * (a 200 means the note is held), so this also hides the link on a held note whose quote was not found in its text.
+ * Whether the note can be opened: the source was not retracted. The node answers an idea only when the viewer holds and reads its
+ * source (a 200 means the note is held), so the link does not wait on the source paragraph: an adoption with no quote, or a quote not
+ * found in the note's text, still opens the note.
  */
-export const ideaNoteHeld = (d: Pick<IdeaDetail, 'source' | 'source_retracted'>): boolean => !d.source_retracted && d.source !== undefined;
+export const ideaNoteHeld = (d: Pick<IdeaDetail, 'source_retracted'>): boolean => !d.source_retracted;
+
+const TRACKER_SCHEMES = new Set(['http:', 'https:']);
+
+/**
+ * The tracker link of an adoption as an href, or undefined when it is not an http or https URL. The link is whatever the adopter's
+ * credit says, so a javascript: or data: URL would run on the node's own origin when clicked.
+ */
+export function ideaTrackerHref(link: string | undefined): string | undefined {
+  if (link === undefined) return undefined;
+  try {
+    return TRACKER_SCHEMES.has(new URL(link).protocol) ? link : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The badge of a row whose source was retracted, in the words a retracted message has; nothing otherwise. */
 export const ideaRetracted = (row: Pick<IdeaRow, 'source_retracted'>): StatusLabel | undefined =>

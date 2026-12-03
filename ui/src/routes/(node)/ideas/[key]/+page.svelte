@@ -3,7 +3,7 @@
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { relativeTime } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
-  import { IDEA_NO_ADOPTION, ideaAdoptedBy, ideaHow, ideaMeta, ideaNoteHeld, ideaRetracted } from '#lib/ideas.ts';
+  import { IDEA_NO_ADOPTION, ideaAdoptedBy, ideaHow, ideaMeta, ideaNoteHeld, ideaRetracted, ideaTrackerHref } from '#lib/ideas.ts';
   import type { PageData } from './$types';
 
   // One idea in one column (DIG-817): its text, the paragraph of its source with the quote marked, who adopted it how and when,
@@ -49,13 +49,14 @@
   {:else}
     <ul>
       {#each idea.adoptions as adoption (adoption.member.identity)}
+        {@const tracker = ideaTrackerHref(adoption.link)}
         <li class="border-t border-stone-200 px-4 py-3 text-sm first:border-t-0 dark:border-stone-800" data-testid="idea-adoption">
           <p><a class="dg-link" href={href.member(adoption.member.identity)}>{adoption.member.name}</a></p>
           <p class="dg-muted text-xs">
             <span data-testid="idea-how">{ideaHow(adoption.how)}</span> · {relativeTime(adoption.at)}
           </p>
           <p class="flex flex-wrap gap-x-4 text-xs">
-            {#if adoption.link !== undefined}<a class="dg-link inline-flex min-h-11 items-center" href={adoption.link} data-testid="idea-link"
+            {#if tracker !== undefined}<a class="dg-link inline-flex min-h-11 items-center" href={tracker} data-testid="idea-link"
                 >Open the tracker link</a
               >{/if}
             {#if adoption.credit_item_id !== undefined}<a

@@ -13,6 +13,7 @@ import {
   ideaParams,
   ideaPeople,
   ideaRetracted,
+  ideaTrackerHref,
   ideaView,
   ideaYouAdopted
 } from './ideas.ts';
@@ -65,11 +66,19 @@ describe('ideas detail words', () => {
     expect(IDEA_NO_ADOPTION).toBe('No one has adopted this idea yet.');
   });
 
-  it('holds the note only when its text was found and the source was not retracted', () => {
-    const source = { before: 'a ', quote: 'b', after: ' c' };
-    expect(ideaNoteHeld({ source, source_retracted: false })).toBe(true);
-    expect(ideaNoteHeld({ source_retracted: false })).toBe(false);
-    expect(ideaNoteHeld({ source, source_retracted: true })).toBe(false);
+  it('holds the note whenever its source was not retracted, whether or not the quote was found', () => {
+    expect(ideaNoteHeld({ source_retracted: false })).toBe(true);
+    expect(ideaNoteHeld({ source_retracted: true })).toBe(false);
+  });
+
+  it('tracker link is an http or https URL only', () => {
+    expect(ideaTrackerHref('https://github.com/o/r/issues/1')).toBe('https://github.com/o/r/issues/1');
+    expect(ideaTrackerHref('http://tracker.example/7')).toBe('http://tracker.example/7');
+    expect(ideaTrackerHref('javascript:alert(document.domain)')).toBeUndefined();
+    expect(ideaTrackerHref(' JavaScript:alert(1)')).toBeUndefined();
+    expect(ideaTrackerHref('data:text/html,<script>1</script>')).toBeUndefined();
+    expect(ideaTrackerHref('not a url')).toBeUndefined();
+    expect(ideaTrackerHref(undefined)).toBeUndefined();
   });
 });
 
@@ -84,7 +93,11 @@ describe('ideas query', () => {
   });
 
   it('reads the default newest, an unknown sort and empty values as not set', () => {
-    expect(ideaView(new URLSearchParams('sort=newest&author=&adopter='))).toEqual({ sort: undefined, author: undefined, adopter: undefined });
+    expect(ideaView(new URLSearchParams('sort=newest&author=&adopter='))).toEqual({
+      sort: undefined,
+      author: undefined,
+      adopter: undefined
+    });
     expect(ideaView(new URLSearchParams('sort=oldest')).sort).toBeUndefined();
     expect(ideaParams({ sort: IdeaSort.Newest }).toString()).toBe('');
   });
