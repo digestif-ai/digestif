@@ -9277,14 +9277,30 @@ let inbox_ages_out () =
   Store.Items.settle log "member-archived" ~why:"answered" ~at:(ago 8.);
   Store.Items.archive log "member-archived" ~at:(ago 3.);
   (* DIG-683: a question its author closed, with no settlement stored. *)
+  let close ?(by = roman) ?(counts = true) ?(z = true) id ~hash ~at =
+    let created_at = ago at in
+    let created_at =
+      if z then created_at
+      else String.sub created_at 0 (String.length created_at - 1) ^ "+00:00"
+    in
+    Store.Items.put_close log ~hash ~created_at
+      (Some ("sha256:" ^ id, by, true, None, "person"));
+    Store.Items.decide_close log hash counts
+  in
   let closed_by_author id ~at =
     add ~kind:"question" ~at:(ago 20.) id;
-    Store.Items.put_close log ~hash:("sha256:close-" ^ id) ~created_at:(ago at)
-      (Some ("sha256:" ^ id, roman, true, None, "person"));
+    close id ~hash:("sha256:close-" ^ id) ~at;
     Store.Items.set_closed log id ~closed:true ~closes_unix:None
   in
   closed_by_author "closed-long" ~at:8.;
   closed_by_author "closed-lately" ~at:2.;
+  (* DIG-730: a close that counts for nothing (a peer's, rejected by decide_follow_ups; one not
+     signed in the Z form) is no new activity: it postpones nothing. *)
+  closed_by_author "closed-then-rejected" ~at:8.;
+  close "closed-then-rejected" ~by:"ed25519:peer" ~counts:false
+    ~hash:"sha256:peer-close" ~at:0.;
+  closed_by_author "closed-then-not-z" ~at:8.;
+  close "closed-then-not-z" ~z:false ~hash:"sha256:not-z-close" ~at:0.;
   (* DIG-683: moved back to the Inbox by the member, it stays there. *)
   add ~kind:"question" ~at:(ago 20.) "kept";
   Store.Items.settle log "kept" ~why:"answered" ~at:(ago 8.);
@@ -9309,6 +9325,8 @@ let inbox_ages_out () =
       ("member-archived", "archived");
       ("closed-long", "settled");
       ("closed-lately", "in");
+      ("closed-then-rejected", "settled");
+      ("closed-then-not-z", "settled");
       ("kept", "in");
     ]
     (List.map
@@ -9328,6 +9346,8 @@ let inbox_ages_out () =
          "member-archived";
          "closed-long";
          "closed-lately";
+         "closed-then-rejected";
+         "closed-then-not-z";
          "kept";
        ]);
   Store.Items.archive log "kept" ~at:(Time_fmt.of_unix now);

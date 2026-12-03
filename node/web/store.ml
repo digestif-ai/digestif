@@ -3387,10 +3387,13 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      ui_item_answers a WHERE a.item = ui_items.hash UNION ALL SELECT \
      p.created_at FROM ui_item_picks p WHERE p.item = ui_items.hash)), '')"
 
-  (* DIG-683: the newest close or reopen of the item being updated, else ''. *)
+  (* DIG-683: the newest close or reopen of the item being updated that counts, else ''. DIG-730:
+     only what Api.Inbox.standing could stand on is activity: a close decided to count (by the
+     item's author, under a valid key; decide_follow_ups) and signed in the Z form. A rejected or
+     undecided close is kept but postpones nothing. *)
   let last_close =
     "COALESCE((SELECT MAX(c.created_at) FROM ui_item_closes c WHERE c.item = \
-     ui_items.hash), '')"
+     ui_items.hash AND c.counts = 1 AND c.at_z = 1), '')"
 
   (* DIG-507: the node archives by itself, at [now], every item the member has opened (never a
      draft or a New one) that waits on nobody any more: [settled] once it has been settled, or shut
