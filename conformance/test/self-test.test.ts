@@ -122,6 +122,7 @@ const nodeBreaks: Array<[NodeBreak, string]> = [
   ["keep-admin", "node.keep.admins-only"],
   ["keep-at", "node.keep.admins-only"],
   ["hybrid", "node.keep.hybrid"],
+  ["hybrid-digest", "node.keep.hybrid"],
   ["seal-x25519", "node.seal.hybrid-only"],
   ["relay-order", "node.divergent.same-fold-and-feed"],
   ["backfill", "node.gap.backfilled-from-other-relay"],

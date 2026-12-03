@@ -41,6 +41,12 @@ function keyText(prefix, raw) {
   return `${prefix}:${b64url(raw)}`;
 }
 
+// An X-Wing key as a recipient entry names it by its digest (docs/protocol.md, Sealing):
+// `xwing-sha256:` and SHA-256 of the raw key, in place of the 1622-character `xwing:` text.
+export async function xwingDigest(raw) {
+  return keyText("xwing-sha256", await sha256(raw));
+}
+
 function keyRaw(prefix, text) {
   if (!text.startsWith(`${prefix}:`)) throw new Error(`not an ${prefix} key: ${text}`);
   return unb64url(text.slice(prefix.length + 1));
@@ -96,13 +102,14 @@ export function importX25519Private(privateRaw, publicRaw) {
   );
 }
 
-// One recipient entry: a raw 32-byte key is an X25519 recipient, a raw 1216-byte key an X-Wing one.
-async function sealEntry(recipient, contentKey) {
+// One recipient entry: a raw 32-byte key is an X25519 recipient, a raw 1216-byte key an X-Wing one,
+// named by its key or, with `byDigest`, by its digest.
+async function sealEntry(recipient, contentKey, byDigest) {
   if (recipient.length === xwing.PUBLIC_SIZE) {
     const { ss, ct } = await xwing.encapsulate(recipient);
     const w = await hkdf(ss, concat(ct, recipient), WRAP_INFO);
     return {
-      key: keyText("xwing", recipient),
+      key: byDigest ? await xwingDigest(recipient) : keyText("xwing", recipient),
       encapsulation: b64url(ct),
       wrapped: b64url(await gcm("encrypt", w, ZERO_NONCE, contentKey)),
     };
@@ -122,13 +129,14 @@ async function sealEntry(recipient, contentKey) {
 // A body sealed to raw public keys, each by its own construction (sealEntry), as a release before
 // the hybrid key was required sealed one: the alg is the hybrid one only when every recipient is an
 // X-Wing key. The tests and the UI's mock write such bodies, which every reader still opens; a
-// writer seals through `seal`, which takes X-Wing keys alone.
-export async function sealAnyKeyType(recipients, plaintext) {
+// writer seals through `seal`, which takes X-Wing keys alone. `byDigest` names each X-Wing entry by
+// its key's digest, which every reader finds; no writer names one so yet.
+export async function sealAnyKeyType(recipients, plaintext, { byDigest = false } = {}) {
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await gcm("encrypt", contentKey, nonce, enc.encode(jcs(plaintext)), CONTENT_ADATA);
   const entries = [];
-  for (const recipient of recipients) entries.push(await sealEntry(recipient, contentKey));
+  for (const recipient of recipients) entries.push(await sealEntry(recipient, contentKey, byDigest));
   const hybrid = recipients.length > 0 && recipients.every((r) => r.length === xwing.PUBLIC_SIZE);
   return { alg: hybrid ? HYBRID_ALG : ALG, recipients: entries, nonce: b64url(nonce), ciphertext: b64url(ciphertext) };
 }
@@ -163,12 +171,17 @@ export async function sealPublished(recipients, plaintext) {
 }
 
 // Open a sealed value with our X25519 private CryptoKey and its raw public half and, when we hold
-// one, our X-Wing key ({ secret, public }, raw bytes). An X-Wing entry for us is preferred; under the
-// hybrid alg an X25519 entry is refused, since that alg says every recipient is an X-Wing key.
+// one, our X-Wing key ({ secret, public }, raw bytes). An X-Wing entry for us, named by our key or
+// by its digest, is preferred; under the hybrid alg an X25519 entry is refused, since that alg says
+// every recipient is an X-Wing key.
 export async function openSealed(privateKey, publicRaw, sealed, hybrid) {
   if (sealed.alg !== ALG && sealed.alg !== HYBRID_ALG) throw new Error(`unknown alg ${sealed.alg}`);
   let w;
-  let entry = hybrid && sealed.recipients.find((r) => r.key === keyText("xwing", hybrid.public));
+  let entry;
+  if (hybrid) {
+    const names = [keyText("xwing", hybrid.public), await xwingDigest(hybrid.public)];
+    entry = sealed.recipients.find((r) => names.includes(r.key));
+  }
   if (entry) {
     const ct = unb64url(entry.encapsulation);
     w = await hkdf(await xwing.decapsulate(hybrid.secret, ct), concat(ct, hybrid.public), WRAP_INFO);

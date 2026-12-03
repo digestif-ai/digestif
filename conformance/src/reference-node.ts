@@ -68,6 +68,7 @@ export type NodeBreak =
   | "keep-admin"
   | "keep-at"
   | "hybrid"
+  | "hybrid-digest"
   | "seal-x25519";
 
 interface Held {
@@ -241,7 +242,9 @@ function honouredKeeps(
   for (const held of folded) {
     const body = held.body;
     if (held.envelope.kind !== "keep" || typeof body !== "object" || body === null || Array.isArray(body)) continue;
-    const keep = verifiedKeep(openSealed(body["sealed"], encryption, breaks.has("hybrid") ? undefined : hybrid));
+    const keep = verifiedKeep(
+      openSealed(body["sealed"], encryption, breaks.has("hybrid") ? undefined : hybrid, { byKeyOnly: breaks.has("hybrid-digest") }),
+    );
     if (keep === undefined) continue;
     const by = fold.keys.get(keep.by);
     if (by?.role !== "device" || by.identity === keep.member) continue;

@@ -117,12 +117,15 @@ export class HybridKey {
   readonly secret: Uint8Array;
   readonly raw: Uint8Array;
   readonly key: string;
+  /** The key as a recipient entry names it by its digest: `xwing-sha256:` and SHA-256 of the raw key. */
+  readonly digest: string;
 
   constructor(secret: Uint8Array) {
     if (secret.length !== 32) throw new Error("an X-Wing secret is 32 bytes");
     this.secret = secret;
     this.raw = xwingPublic(secret);
     this.key = `xwing:${b64url(this.raw)}`;
+    this.digest = xwingDigest(this.raw);
   }
 
   static random(): HybridKey {
@@ -132,6 +135,11 @@ export class HybridKey {
   get secretText(): string {
     return b64url(this.secret);
   }
+}
+
+/** An X-Wing key as a recipient entry names it by its digest (docs/protocol.md, Sealing). */
+export function xwingDigest(raw: Uint8Array): string {
+  return `xwing-sha256:${b64url(new Uint8Array(createHash("sha256").update(raw).digest()))}`;
 }
 
 function wrapKey(shared: Uint8Array, ephemeral: Uint8Array, recipient: Uint8Array): Buffer {
@@ -153,9 +161,10 @@ function decrypt(key: Uint8Array, nonce: Uint8Array, data: Uint8Array, adata?: s
 
 /**
  * `plaintext` sealed to every recipient's raw public key: 32 bytes is an X25519 key, 1216 an X-Wing
- * key. The alg is the hybrid one when every recipient is an X-Wing key.
+ * key. The alg is the hybrid one when every recipient is an X-Wing key. With `byDigest` each X-Wing
+ * entry names its recipient by the key's digest, which every reader finds.
  */
-export function seal(plaintext: Json, recipients: Uint8Array[]): Json {
+export function seal(plaintext: Json, recipients: Uint8Array[], { byDigest = false }: { byDigest?: boolean } = {}): Json {
   const content = new Uint8Array(randomBytes(32));
   const nonce = new Uint8Array(randomBytes(12));
   const hybrid = recipients.length > 0 && recipients.every((r) => r.length === XWING_PUBLIC_SIZE);
@@ -165,7 +174,7 @@ export function seal(plaintext: Json, recipients: Uint8Array[]): Json {
       if (recipient.length === XWING_PUBLIC_SIZE) {
         const { ss, ct } = xwingEncapsulate(recipient);
         return {
-          key: `xwing:${b64url(recipient)}`,
+          key: byDigest ? xwingDigest(recipient) : `xwing:${b64url(recipient)}`,
           encapsulation: b64url(ct),
           wrapped: encrypt(wrapKey(ss, ct, recipient), new Uint8Array(12), content),
         };
@@ -207,21 +216,28 @@ export function sealNew(plaintext: Json, recipients: PublishedRecipient[]): Json
 
 /**
  * The plaintext of `sealed` when it is sealed to `key` or to `hybrid` and opens, else undefined.
- * Never throws. Under the hybrid alg an X25519 entry opens nothing.
+ * Never throws. An X-Wing entry is found by the key or by its digest. Under the hybrid alg an X25519
+ * entry opens nothing.
  */
-export function openSealed(sealed: Json | undefined, key: EncryptionKey, hybrid?: HybridKey): Json | undefined {
+export function openSealed(
+  sealed: Json | undefined,
+  key: EncryptionKey,
+  hybrid?: HybridKey,
+  { byKeyOnly = false }: { byKeyOnly?: boolean } = {},
+): Json | undefined {
   try {
     if (typeof sealed !== "object" || sealed === null || Array.isArray(sealed)) return undefined;
     const alg = sealed["alg"];
     if (alg !== ALG && alg !== HYBRID_ALG) return undefined;
     const recipients = sealed["recipients"];
     if (!Array.isArray(recipients)) return undefined;
-    const find = (k: string) => recipients.find((r) => typeof r === "object" && r !== null && !Array.isArray(r) && r["key"] === k);
+    const find = (...names: string[]) =>
+      recipients.find((r) => typeof r === "object" && r !== null && !Array.isArray(r) && typeof r["key"] === "string" && names.includes(r["key"]));
     const nonce = sealed["nonce"];
     const ciphertext = sealed["ciphertext"];
     if (typeof nonce !== "string" || typeof ciphertext !== "string") return undefined;
     let wrap: Buffer;
-    let entry = hybrid === undefined ? undefined : find(hybrid.key);
+    let entry = hybrid === undefined ? undefined : byKeyOnly ? find(hybrid.key) : find(hybrid.key, hybrid.digest);
     if (hybrid !== undefined && typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
       const ct = entry["encapsulation"];
       if (typeof ct !== "string") return undefined;

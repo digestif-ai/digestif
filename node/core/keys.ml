@@ -27,6 +27,11 @@ let decode_ed25519 = decode_32 ed25519_prefix
 let decode_x25519 = decode_32 x25519_prefix
 let encode_xwing raw = xwing_prefix ^ B64url.encode raw
 
+(* An X-Wing key named by its digest in a sealed body's recipient entry (protocol.md, Sealing):
+   SHA-256 of the raw 1216-byte key, 43 characters of base64url in place of the key's 1622. *)
+let xwing_digest_prefix = "xwing-sha256:"
+let xwing_digest raw = xwing_digest_prefix ^ B64url.encode (Crypto.sha256 raw)
+
 (* An X-Wing encapsulation key: 1216 bytes, the ML-KEM-768 key then the X25519 key. *)
 let decode_xwing s =
   match strip xwing_prefix s with

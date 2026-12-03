@@ -30,8 +30,8 @@ let h_reader () =
 
 (* A body as a release before the hybrid key was required sealed it, by each recipient's key type:
    the tests' route to an X25519 entry, which every reader still opens. *)
-let seal_any ~recipients plaintext =
-  Seal.seal_to_with ~content_key:(Mail_crypto.random 32)
+let seal_any ?naming ~recipients plaintext =
+  Seal.seal_to_with ?naming ~content_key:(Mail_crypto.random 32)
     ~nonce:(Mail_crypto.random 12)
     ~ephemerals:
       (List.map
@@ -46,7 +46,9 @@ let seal_x25519 ~recipients =
 
 let x25519_recipients sealed =
   Result.map
-    (List.filter_map (function Seal.X25519 r -> Some r | Seal.Xwing _ -> None))
+    (List.filter_map (function
+      | Seal.Key (Seal.X25519 r) -> Some r
+      | Seal.Key (Seal.Xwing _) | Seal.Xwing_digest _ -> None))
     (Seal.recipients_to sealed)
 
 let test_hkdf () =
@@ -619,6 +621,62 @@ let test_seal_hybrid () =
     "recipients_to" 2
     (List.length (ok (Seal.recipients_to sealed)))
 
+(* DIG-688: an X-Wing entry may name its recipient by the key's digest, and a reader finds its entry
+   by either name; an entry naming another key's digest opens nothing for it. *)
+let test_seal_by_digest () =
+  let h1 = hybrid_pair () and h2 = hybrid_pair () in
+  let p3, k3 = x_pair () in
+  let plaintext = `Assoc [ ("q", `String "digest") ] in
+  let opener (h : Crypto.hybrid_key) =
+    { Seal.x25519 = Mail_crypto.X25519.generate (); xwing = Some h }
+  in
+  let recipients =
+    [ Seal.Xwing h1.hybrid_public; Seal.Xwing h2.hybrid_public ]
+  in
+  let by_digest = seal_any ~naming:Seal.By_digest ~recipients plaintext in
+  let by_key = seal_any ~recipients plaintext in
+  Alcotest.(check string)
+    "alg" Seal.hybrid_alg
+    (ok (Seal.string_member "alg" by_digest));
+  Alcotest.(check bool)
+    "each entry names its key's digest" true
+    (ok (Seal.recipients_to by_digest)
+    = [
+        Seal.Xwing_digest (Keys.xwing_digest h1.hybrid_public);
+        Seal.Xwing_digest (Keys.xwing_digest h2.hybrid_public);
+      ]);
+  Alcotest.check json "first opens" plaintext
+    (ok (Seal.open_with (opener h1) by_digest));
+  Alcotest.check json "second opens" plaintext
+    (ok (Seal.open_with (opener h2) by_digest));
+  is_error "another x-wing key"
+    (Seal.open_with (opener (hybrid_pair ())) by_digest);
+  is_error "an x25519 key" (Seal.open_ ~priv:p3 by_digest);
+  let size j = String.length (Yojson.Safe.to_string j) in
+  Alcotest.(check bool)
+    "each entry is at least 1.5 KB shorter" true
+    (size by_key - size by_digest >= 2 * 1_500);
+  (* A digest-named X-Wing entry beside an X25519 one: the X25519 alg, and both readers open it. *)
+  let mixed =
+    seal_any ~naming:Seal.By_digest
+      ~recipients:[ Seal.Xwing h1.hybrid_public; Seal.X25519 k3 ]
+      plaintext
+  in
+  Alcotest.(check string)
+    "mixed alg" Seal.alg
+    (ok (Seal.string_member "alg" mixed));
+  Alcotest.check json "the x25519 reader" plaintext
+    (ok (Seal.open_ ~priv:p3 mixed));
+  Alcotest.check json "the hybrid reader" plaintext
+    (ok (Seal.open_with (opener h1) mixed));
+  is_error "a digest that is not 32 bytes"
+    (Seal.recipients_to
+       (`Assoc
+          [
+            ( "recipients",
+              `List [ `Assoc [ ("key", `String "xwing-sha256:AAAA") ] ] );
+          ]))
+
 let () =
   Ci_alcotest.run "digestif_mail"
     [
@@ -630,6 +688,7 @@ let () =
           Alcotest.test_case "x-wing vectors" `Quick test_xwing_vectors;
           Alcotest.test_case "hybrid recipients" `Quick test_seal_hybrid;
           Alcotest.test_case "published keys" `Quick test_seal_published;
+          Alcotest.test_case "named by digest" `Quick test_seal_by_digest;
         ] );
       ( "links",
         [

@@ -75,6 +75,14 @@ let () =
         ]
       plaintext
   in
+  (* The hybrid body again with each entry naming its recipient by the key's digest. *)
+  let digest_sealed =
+    Seal.seal_to_with ~naming:Seal.By_digest ~content_key:(bytes 32 0x14)
+      ~nonce:(bytes 12 0x15)
+      ~ephemerals:[ bytes 64 0x16; bytes 64 0x17 ]
+      ~recipients:[ Seal.Xwing (Xwing.public h1); Seal.Xwing (Xwing.public h2) ]
+      plaintext
+  in
   let phone_xwing = Xwing.public (bytes 32 0x1c) in
   let h priv =
     `Assoc
@@ -106,6 +114,7 @@ let () =
               ("recipients", `List [ h h1; h h2 ]);
               ("sealed", hybrid_sealed);
               ("mixed", mixed_sealed);
+              ("by_digest", digest_sealed);
               ("plaintext_jcs", `String (Jcs.encode plaintext));
             ] );
         ( "link",

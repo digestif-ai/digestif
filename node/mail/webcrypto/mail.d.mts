@@ -63,6 +63,8 @@ export function keyTextX25519(raw: Uint8Array<ArrayBuffer>): string;
 export function keyRawX25519(text: string): Uint8Array<ArrayBuffer>;
 export function keyTextXwing(raw: Uint8Array<ArrayBuffer>): string;
 export function keyRawXwing(text: string): Uint8Array<ArrayBuffer>;
+/** An X-Wing key as a recipient entry names it by its digest: `xwing-sha256:<base64url>`. */
+export function xwingDigest(raw: Uint8Array<ArrayBuffer>): Promise<string>;
 export function importHybridKey(
   secret: Uint8Array<ArrayBuffer>,
 ): Promise<HybridKey>;
@@ -86,6 +88,7 @@ export function seal(
 export function sealAnyKeyType(
   recipients: Uint8Array<ArrayBuffer>[],
   plaintext: unknown,
+  options?: { byDigest?: boolean },
 ): Promise<Sealed>;
 /** A recipient as its holder publishes it: its X-Wing key. */
 export interface Published {

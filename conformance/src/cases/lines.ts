@@ -13,7 +13,7 @@ export const LINES = {
   adminRevoke:
     "Admin revoke: a revoke signed by an admin key of the circle's signer set, every key of which is bound to an identity, and authored by a device of the identity its key is bound to, revokes a member whose identity holds no key of the set; one of an identity a key of the set is bound to, by a key outside the set, or authored by another member's device is refused.",
   sealing:
-    "Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.",
+    "Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, its entry named by the key or by the key's digest, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.",
   keep: "Keep: a relay accepts a `keep` from an admitted author as content, checking only the envelope, and serves it, its sealed body intact, to a reader admitted before it; a node honours a Keep only from a device of an identity bound to a key of the signer set at its `created_at`, and ignores any other.",
   clock: "Clock drift: a request skewed inside the window passes, outside fails; a replayed nonce fails.",
   bootstrap: "Bootstrap: a join from an unknown, spent or expired invite key is refused.",

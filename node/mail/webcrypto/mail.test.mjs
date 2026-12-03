@@ -20,6 +20,7 @@ import {
   pairingCode,
   seal,
   sealAnyKeyType,
+  xwingDigest,
   HYBRID_ALG,
   ALG,
   importHybridKey,
@@ -87,6 +88,25 @@ test("opens what the node sealed to X-Wing keys", async () => {
   assert.equal(jcs(await openSealed(priv, pub, v.mixed)), v.plaintext_jcs);
   await assert.rejects(openSealed(priv, pub, v.sealed), /not sealed to this key/);
   await assert.rejects(openSealed(priv, pub, { ...v.mixed, alg: HYBRID_ALG }), /hybrid alg/);
+});
+
+test("opens what the node sealed naming each X-Wing recipient by its digest", async () => {
+  const v = vectors.hybrid;
+  assert.equal(v.by_digest.alg, HYBRID_ALG);
+  const unrelated = await keyOf(vectors.seal.recipients[1]);
+  for (const [i, r] of v.recipients.entries()) {
+    const hybrid = await importHybridKey(unb64url(r.private));
+    assert.equal(v.by_digest.recipients[i].key, await xwingDigest(hybrid.public));
+    assert.equal(jcs(await openSealed(unrelated[0], unrelated[1], v.by_digest, hybrid)), v.plaintext_jcs);
+  }
+  await assert.rejects(openSealed(unrelated[0], unrelated[1], v.by_digest, await xwing.generate()), /not sealed to this key/);
+  // What the WebCrypto reference seals by digest opens too, beside an X25519 entry.
+  const a = await xwing.generate();
+  const [priv, pub] = await keyOf(vectors.seal.recipients[0]);
+  const mixed = await sealAnyKeyType([a.public, pub], { q: 3 }, { byDigest: true });
+  assert.equal(mixed.recipients[0].key, await xwingDigest(a.public));
+  assert.deepEqual(await openSealed(priv, pub, mixed, a), { q: 3 });
+  assert.deepEqual(await openSealed(priv, pub, mixed), { q: 3 });
 });
 
 test("seals to X-Wing keys what it opens", async () => {

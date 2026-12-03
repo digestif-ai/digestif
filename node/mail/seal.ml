@@ -4,7 +4,8 @@
    key's is an X25519 exchange with an ephemeral key, an `xwing:` key's an X-Wing encapsulation
    (Digestif_core.Xwing). A new body is sealed to X-Wing keys alone, under the hybrid alg
    (seal_published); a reader still opens a body sealed under the X25519 alg, since bodies sealed
-   before every holder published a hybrid key exist. *)
+   before every holder published a hybrid key exist. An X-Wing entry names its recipient by the key
+   itself or by the key's digest (Keys.xwing_digest), and a reader finds its entry by either. *)
 
 open Digestif_core
 
@@ -17,6 +18,12 @@ let ( let* ) = Result.bind
 
 (* A recipient by its raw public key: 32 bytes for X25519, 1216 for X-Wing. *)
 type recipient = X25519 of string | Xwing of string
+
+(* How an X-Wing entry names its recipient: by its `xwing:` key, or by its `xwing-sha256:` digest,
+   about 1.6 KB shorter. A writer names by the key until every reader finds its entry by the
+   digest (docs/protocol.md, Sealing, Naming a recipient by its digest); an X25519 entry is named
+   by its key either way. *)
+type naming = By_key | By_digest
 
 (* The keys a reader opens with: its X25519 private key and, when it holds one, its X-Wing key. *)
 type opener = { x25519 : string; xwing : Crypto.hybrid_key option }
@@ -33,7 +40,7 @@ let wrapped ~w content_key =
 
 (* One recipient entry. [eph] is the entry's randomness: a 32-byte ephemeral X25519 secret, or the
    64-byte X-Wing encapsulation seed. *)
-let entry ~content_key recipient eph =
+let entry ~naming ~content_key recipient eph =
   match recipient with
   | X25519 r -> (
       let ephemeral_pub = Mail_crypto.X25519.public eph in
@@ -56,7 +63,11 @@ let entry ~content_key recipient eph =
       | Ok (shared, ct) ->
           `Assoc
             [
-              ("key", `String (Keys.encode_xwing r));
+              ( "key",
+                `String
+                  (match naming with
+                  | By_key -> Keys.encode_xwing r
+                  | By_digest -> Keys.xwing_digest r) );
               ("encapsulation", `String (B64url.encode ct));
               ( "wrapped",
                 `String
@@ -73,7 +84,7 @@ let alg_of recipients =
 (* [ephemerals] supplies each recipient's randomness (see [entry]). Only the test vectors and the
    tests pass fixed values, and only they name an X25519 recipient: a writer seals through
    [seal_published], which takes X-Wing keys alone. *)
-let seal_to_with ~content_key ~nonce ~ephemerals ~recipients
+let seal_to_with ?(naming = By_key) ~content_key ~nonce ~ephemerals ~recipients
     (plaintext : Yojson.Safe.t) =
   if List.length ephemerals <> List.length recipients then
     invalid_arg "Seal.seal_to_with";
@@ -85,7 +96,7 @@ let seal_to_with ~content_key ~nonce ~ephemerals ~recipients
     [
       ("alg", `String (alg_of recipients));
       ( "recipients",
-        `List (List.map2 (entry ~content_key) recipients ephemerals) );
+        `List (List.map2 (entry ~naming ~content_key) recipients ephemerals) );
       ("nonce", `String (B64url.encode nonce));
       ("ciphertext", `String (B64url.encode ciphertext));
     ]
@@ -144,13 +155,23 @@ let b64_member name j =
   let* s = string_member name j in
   B64url.decode s
 
-let recipient_of_text k =
+(* A recipient entry's name: a key, or an X-Wing key's digest, which names no key it can be read
+   back to. *)
+type named = Key of recipient | Xwing_digest of string
+
+let named_of_text k =
   match Keys.decode_x25519 k with
-  | Ok raw -> Ok (X25519 raw)
+  | Ok raw -> Ok (Key (X25519 raw))
   | Error _ -> (
       match Keys.decode_xwing k with
-      | Ok raw -> Ok (Xwing raw)
-      | Error _ -> Error ("not an x25519 or xwing key: " ^ k))
+      | Ok raw -> Ok (Key (Xwing raw))
+      | Error _ -> (
+          match Keys.strip Keys.xwing_digest_prefix k with
+          | Some d -> (
+              match B64url.decode d with
+              | Ok raw when String.length raw = 32 -> Ok (Xwing_digest k)
+              | _ -> Error ("not a 32-byte xwing-sha256 digest: " ^ k))
+          | None -> Error ("not an x25519, xwing or xwing-sha256 name: " ^ k)))
 
 (* The recipients a sealed value names, in order. *)
 let recipients_to sealed =
@@ -161,25 +182,36 @@ let recipients_to sealed =
         (fun e acc ->
           let* acc = acc in
           let* k = string_member "key" e in
-          let* r = recipient_of_text k in
+          let* r = named_of_text k in
           Ok (r :: acc))
         entries (Ok [])
   | _ -> Error "recipients is not a list"
 
-let find_entry entries key =
+(* The first entry named by one of [names]. *)
+let find_entry entries names =
   match entries with
-  | `List l -> List.find_opt (fun e -> string_member "key" e = Ok key) l
+  | `List l ->
+      List.find_opt
+        (fun e ->
+          match string_member "key" e with
+          | Ok k -> List.mem k names
+          | Error _ -> false)
+        l
   | _ -> None
 
-(* The content key from the entry for one of [o]'s keys. An X-Wing entry is preferred, so a body
-   sealed to both of a reader's keys is opened by the hybrid one. Under the hybrid alg an X25519
+(* The content key from the entry for one of [o]'s keys. An X-Wing entry, named by the key or by its
+   digest, is preferred, so a body sealed to both of a reader's keys is opened by the hybrid one. Under the hybrid alg an X25519
    entry is refused: that alg says every recipient is an X-Wing key. *)
 let content_key ~alg:a (o : opener) entries =
   let hybrid_entry =
     Option.bind o.xwing (fun (h : Crypto.hybrid_key) ->
         Option.map
           (fun e -> (h, e))
-          (find_entry entries (Keys.encode_xwing h.hybrid_public)))
+          (find_entry entries
+             [
+               Keys.encode_xwing h.hybrid_public;
+               Keys.xwing_digest h.hybrid_public;
+             ]))
   in
   let x25519_pub = Mail_crypto.X25519.public o.x25519 in
   let* w, entry =
@@ -189,7 +221,7 @@ let content_key ~alg:a (o : opener) entries =
         let* shared = Xwing.decapsulate ~secret:h.hybrid_secret ct in
         Ok (wrap_key ~shared ~salt:(ct ^ h.hybrid_public), e)
     | None -> (
-        match find_entry entries (Keys.encode_x25519 x25519_pub) with
+        match find_entry entries [ Keys.encode_x25519 x25519_pub ] with
         | None -> Error "not sealed to this key"
         | Some _ when a = hybrid_alg ->
             Error "an x25519 recipient under the hybrid alg"

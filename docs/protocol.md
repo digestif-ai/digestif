@@ -974,7 +974,8 @@ used as published. A sealed value:
   "alg": "x25519-hkdf-sha256-a256gcm" | "xwing-hkdf-sha256-a256gcm",
   "recipients": [
     { "key": "x25519:<recipient>", "ephemeral": "x25519:<ephemeral public>", "wrapped": "<base64url>" },
-    { "key": "xwing:<recipient>", "encapsulation": "<base64url, 1120 bytes>", "wrapped": "<base64url>" }
+    { "key": "xwing:<recipient>", "encapsulation": "<base64url, 1120 bytes>", "wrapped": "<base64url>" },
+    { "key": "xwing-sha256:<SHA-256 of the raw recipient key>", "encapsulation": "<base64url, 1120 bytes>", "wrapped": "<base64url>" }
   ],
   "nonce": "<base64url, 12 bytes>",
   "ciphertext": "<base64url>"
@@ -996,7 +997,10 @@ To seal a JSON plaintext `P` to recipient keys `R1..Rn`:
 
    Then derive `W = HKDF-SHA256(ikm S, salt, info "digestif-v0 seal", 32 bytes)` and set
    `wrapped = AES-256-GCM(W, twelve zero bytes, K)`. `W` is used once, so the fixed nonce is safe.
-4. `alg` is `xwing-hkdf-sha256-a256gcm` when every recipient is an `xwing:` key, and
+4. The entry's `key` names `R`: an `x25519:` key by itself, an `xwing:` key by itself or by its
+   digest, `xwing-sha256:` followed by the base64url SHA-256 of the raw 1216-byte key (43 characters
+   in place of 1622). The salt is the same either way.
+5. `alg` is `xwing-hkdf-sha256-a256gcm` when every recipient is an `xwing:` key, and
    `x25519-hkdf-sha256-a256gcm` otherwise.
 
 **A new body is hybrid only.** A writer seals to `xwing:` keys alone, so every body it writes is
@@ -1008,10 +1012,12 @@ paired with a `p1` code pairs again. A body names at most 16 recipients: each X-
 3.2 KB of JSON and a relay takes 64 KiB of envelope and body (Relay limits), so a writer refuses a
 named item, approval or Keep to more readers than that before it signs.
 
-A reader finds its own key in `recipients`, preferring its `xwing:` key's entry when the body names
-both of its keys, recomputes `W`, unwraps `K` and decrypts. Under the hybrid alg an `x25519:` entry
+A reader finds its own key in `recipients`, an `xwing:` key's entry by the key or by its digest,
+preferring its `xwing:` key's entry when the body names both of its keys, recomputes `W`, unwraps `K`
+and decrypts. Under the hybrid alg an `x25519:` entry
 opens nothing: that alg says every recipient's key survives a break of X25519. The recipient keys
-are in the clear: a relay host sees whom a sealed body is for, never what it says.
+are in the clear, and so is a digest, which names the key as surely as the key does: a relay host
+sees whom a sealed body is for, never what it says.
 
 A reader opens both algs: bodies sealed under the X25519 alg, to X25519 keys alone or to an X25519
 key beside another recipient's X-Wing key, were written before every holder published a hybrid key,
@@ -1059,6 +1065,20 @@ breaks X25519, and a quantum computer running Shor's algorithm does. Every body 
 reader's hybrid key was in use, and every copy of one a relay host or anyone else already holds,
 stays readable that way; no later release changes that. Signatures need no such move: a signature
 cannot be forged after the fact.
+
+### Naming a recipient by its digest
+
+An `xwing:` key is 1622 characters of a recipient entry's 3.2 KB; its digest is 56. Naming each
+recipient by its digest takes an entry to about 1.6 KB, so a body reaches more readers under the
+relay's limit and a digest's answer links, a sealed pick each, carry more Inbox entries. It moves
+like the construction did, readers first:
+
+1. **Readers find either name.** Node, relay Worker, phone and the conformance suite find an X-Wing
+   entry by the key or by its digest. Writers still name every recipient by its key, so a reader on
+   the release before opens every new body.
+2. **Writers name by digest** once readers that find a digest have reached deployed nodes, relays
+   and phones, and the most recipients a body names rises to what the relay's limit holds at the
+   shorter entry.
 
 ## The mail key
 
@@ -1486,7 +1506,7 @@ The repo's conformance suite runs these against any relay and any node:
   bound to an identity, and authored by a device of the identity its key is bound to, revokes a
   member whose identity holds no key of the set; one of an identity a key of the set is bound to, by
   a key outside the set, or authored by another member's device is refused.
-- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
+- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, its entry named by the key or by the key's digest, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
 - Keep: a relay accepts a `keep` from an admitted author as content, checking only the envelope, and
   serves it, its sealed body intact, to a reader admitted before it; a node honours a Keep only from
   a device of an identity bound to a key of the signer set at its `created_at`, and ignores any
