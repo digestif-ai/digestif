@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { fileAll, lockTiming, processStart, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
+import { fileAll, lockProbe, processStart, noticeTitles, readFailed, readFiled, retryFiling, withFilingLock, type BatchMessage, type FiledOutcome, type Filing, type InboxRunArgs, type RetryArgs } from "../src/inbox.ts";
 
 let dir = "";
 let calls: string[] = [];
@@ -102,8 +102,11 @@ test("a ledger that cannot be read files nothing and is left as it was; so is a 
 const leave = (owner: string, ageMs = 0): string => {
   const lock = join(dir, "filing.lock");
   mkdirSync(lock);
-  if (owner !== "") writeFileSync(join(lock, "owner"), owner);
   const t = new Date(Date.now() - ageMs);
+  if (owner !== "") {
+    writeFileSync(join(lock, "owner"), owner);
+    utimesSync(join(lock, "owner"), t, t);
+  }
   utimesSync(lock, t, t);
   return lock;
 };
@@ -128,7 +131,7 @@ test("a lock left by a run that died is taken: its pid gone, this pid with a tok
   const cases: [string, number][] = [
     ["2147483646 dead-token", 0], // pid gone
     [`${process.pid} other-token`, 1000], // an earlier run's, whose pid this process now has
-    [`${process.ppid} live-token`, 3 * 60 * 60 * 1000], // a live pid that reused the number, not touched for hours
+    [`${process.ppid} live-token`, 3 * 60 * 60 * 1000], // a live pid that reused the number: no recorded start, and its process started after the owner file was written
     ["", 60 * 1000], // no owner file
     ["not-a-pid x", 60 * 1000], // garbled owner
     ["0 ", 60 * 1000], // pid 0 is no run
@@ -145,26 +148,62 @@ test("a lock left by a run that died is taken: its pid gone, this pid with a tok
   }
 });
 
-test("a holder touches its lock, so a filing that outlasts the stale bound keeps it", async () => {
-  const was = { ...lockTiming };
-  lockTiming.heartbeatMs = 30;
-  lockTiming.staleMs = 250;
+test("a filing that runs long keeps its lock", async () => {
+  let release = (): void => {};
+  const holder = withFilingLock(dir, () => new Promise<void>((r) => (release = r)));
+  const lock = join(dir, "filing.lock");
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  utimesSync(lock, old, old);
+  let got = false;
+  const waiting = withFilingLock(dir, async () => {
+    got = true;
+  });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(got, false, "untouched for hours, and not taken");
+  release();
+  await holder;
+  await waiting;
+  assert.equal(got, true);
+});
+
+test("a live holder whose start ps cannot read keeps its lock, recorded start or not, however long it goes untouched", async () => {
+  const start = processStart(process.ppid);
+  assert.notEqual(start, undefined);
+  const was = lockProbe.start;
+  lockProbe.start = () => undefined;
   try {
-    let release = (): void => {};
-    const holder = withFilingLock(dir, () => new Promise<void>((r) => (release = r)));
-    let got = false;
-    const waiting = withFilingLock(dir, async () => {
-      got = true;
-    });
-    await new Promise((r) => setTimeout(r, 700));
-    assert.equal(got, false, "held past the stale bound, and not taken");
-    release();
-    await holder;
-    await waiting;
-    assert.equal(got, true);
+    for (const owner of [`${process.ppid} live-token ${start}`, `${process.ppid} live-token`]) {
+      const lock = leave(owner, 3 * 60 * 60 * 1000);
+      let got = false;
+      const waiting = withFilingLock(dir, async () => {
+        got = true;
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(got, false, `not taken: ${owner}`);
+      rmSync(lock, { recursive: true });
+      await waiting;
+      assert.equal(got, true);
+    }
   } finally {
-    Object.assign(lockTiming, was);
+    lockProbe.start = was;
   }
+});
+
+test("a live holder with no recorded start whose process started before its owner file keeps its lock however long it goes untouched", async () => {
+  const lock = join(dir, "filing.lock");
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner"), `${process.ppid} live-token`);
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  utimesSync(lock, old, old);
+  let got = false;
+  const waiting = withFilingLock(dir, async () => {
+    got = true;
+  });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(got, false, "not taken: its process predates the owner file");
+  rmSync(lock, { recursive: true });
+  await waiting;
+  assert.equal(got, true);
 });
 
 test("a lock whose owner is another live run, touched lately, is not taken", async () => {
