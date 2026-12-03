@@ -778,7 +778,7 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
   const withoutRepeats = async (note: string): Promise<string> => {
     if (earlier === undefined) return note;
     const r = dropRepeatedQuestions(note, earlier);
-    if (r.dropped.length > 0) await log(`dropped ${r.dropped.length} question${r.dropped.length === 1 ? "" : "s"} already asked in the last ${EARLIER_QUESTION_DAYS} days: ${r.dropped.map((q) => `"${q.replace(/\s+/g, " ")}"`).join("; ")}`);
+    if (r.dropped.length > 0) await log(`dropped ${r.dropped.length} question${r.dropped.length === 1 ? "" : "s"} already asked in the last ${EARLIER_QUESTION_DAYS} days`);
     return r.note;
   };
 

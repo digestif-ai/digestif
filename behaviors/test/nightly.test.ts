@@ -153,6 +153,9 @@ test("the writer is shown the earlier questions with their replies, and a questi
   const note = recorded().find((c) => c.args[0] === "note")!.stdin;
   assert.ok(!note.includes("fake clock"), "the repeated question is dropped");
   assert.ok(note.includes("Which relay region answers fastest from Europe?"), "a new question stays");
+  const log = readFileSync(join(stateDir, "logs", "nightly-2026-10-29.log"), "utf8");
+  assert.ok(log.includes("dropped 1 question already asked in the last 14 days"), "the log counts the dropped question");
+  assert.ok(!log.includes("fake clock"), "the log names no question's text");
 });
 
 test("a run whose earlier questions cannot be read hands over no note (DIG-791)", async () => {
