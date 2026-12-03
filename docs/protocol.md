@@ -1007,7 +1007,8 @@ To seal a JSON plaintext `P` to recipient keys `R1..Rn`:
 under `xwing-hkdf-sha256-a256gcm`. A recipient that publishes no hybrid key is refused, named, and
 sealed to by no other key: a member whose newest card names no `hybrid_key` updates Digestif (its node
 writes the card again), a mailing relay whose newest `relay` message names none is upgraded by its
-operator, a machine that holds none yet takes it from the phrase (`digestif hybrid-key`), and a phone
+operator, a machine that holds none yet takes it from the phrase (`digestif hybrid-key`; until it does, its
+pages and its `health.json` say so), and a phone
 paired with a `p1` code pairs again. A body names at most 16 recipients: each X-Wing entry is about
 3.2 KB of JSON and a relay takes 64 KiB of envelope and body (Relay limits), so a writer refuses a
 named item, approval or Keep to more readers than that before it signs.

@@ -476,7 +476,9 @@ names to move back to), points `current` at the new release, and exits. The supe
 new release and watches it:
 
 - `digestif run` writes `health.json` (its version and pid; on a Mac, each pass adds its reading of
-  the service, The launcher) once it has started: its store open and
+  the service, The launcher; each pass of the machine's own node adds `hybrid_key`, `held` true or
+  false, with the `digestif hybrid-key` command while false, since a node without that key seals
+  nothing) once it has started: its store open and
   initialized and its web UI serving, before its first pass, whose length grows with the node's
   history and says nothing about whether the release runs. The new release is then kept: `good` moves to it,
   `installed` in `update.json` is saved, and the digest says "Updated Digestif to <version>."

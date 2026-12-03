@@ -1266,6 +1266,8 @@ export interface NodeStatus {
   version?: string;
   /** Present three days before a pause: the banner on every page. */
   pause_warning?: PauseWarning;
+  /** Present, true, while this machine holds an identity but not the member's hybrid (X-Wing) key, so it seals nothing (docs/protocol.md, Sealing): the banner on every page naming digestif hybrid-key. Absent once the key is cached (DIG-689). */
+  no_hybrid_key?: boolean;
 }
 
 /**

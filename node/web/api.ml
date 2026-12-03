@@ -1383,6 +1383,13 @@ let status c =
            ( "notes_awaiting_approval",
              `Int (List.length (Store.Notes.waiting (log c))) );
          ]
+       (* The banner while this node seals nothing for want of the hybrid key, from the time it
+          holds an identity until the member enters the phrase. DIG-689 *)
+       @ (if
+            Log.get_config (log c) Node.k_identity <> None
+            && not (Node.holds_hybrid c.node)
+          then [ ("no_hybrid_key", `Bool true) ]
+          else [])
        @ (match First_note.ref_ c with
          | Some j -> [ ("first_note", j) ]
          | None -> [])

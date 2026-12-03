@@ -8144,6 +8144,35 @@ let test_health_carries_the_service_reading () =
     "the last reading" (Some {|{"x":2}|})
     (Option.map Yojson.Safe.to_string (Health.service dir))
 
+(* The pass says in health.json whether the machine's node holds the hybrid key, naming the command
+   that takes it while it does not, and clears that once it does. DIG-689 *)
+let test_health_carries_the_hybrid_key () =
+  let dir = temp_dir () in
+  Health.write dir { version = "0.3.11"; pid = 42; at = 1. };
+  Health.set_service dir (`Assoc [ ("x", `Int 1) ]);
+  Health.set_hybrid_key dir ~held:false;
+  let fix () =
+    Option.bind (Health.hybrid_key dir) (fun j ->
+        match Yojson.Safe.Util.member "fix" j with
+        | `String s -> Some s
+        | _ -> None)
+  in
+  Alcotest.(check bool)
+    "missing, it names the command" true
+    (match fix () with
+    | Some s -> Layout.contains ~sub:"digestif hybrid-key" s
+    | None -> false);
+  Health.set_hybrid_key dir ~held:true;
+  Alcotest.(check (option string))
+    "held, it says so and nothing else" (Some {|{"held":true}|})
+    (Option.map Yojson.Safe.to_string (Health.hybrid_key dir));
+  Alcotest.(check (option string))
+    "the service reading stays beside it" (Some {|{"x":1}|})
+    (Option.map Yojson.Safe.to_string (Health.service dir));
+  Alcotest.(check bool)
+    "the supervisor still reads it" true
+    (Health.read dir = Some { version = "0.3.11"; pid = 42; at = 1. })
+
 (* The launcher a macOS node binary embeds is the one ../../launcher builds, and it holds a source
    digest whatever the system. *)
 let test_launcher_embeds_its_build () =
@@ -8324,6 +8353,8 @@ let () =
             test_service_health_public_form;
           t "health.json carries the service reading"
             test_health_carries_the_service_reading;
+          t "health.json says whether the node holds the hybrid key"
+            test_health_carries_the_hybrid_key;
           t "the launcher exits with its child"
             test_launcher_exits_with_its_child;
           t "the launcher forwards SIGTERM" test_launcher_forwards_sigterm;

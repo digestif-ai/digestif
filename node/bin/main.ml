@@ -3456,6 +3456,10 @@ let run =
             | None -> ());
             Digestif_web.Store.Problems.resolve bnode.log ~job:"pass" ();
             service_reading bnode machine;
+            (* Whether the machine's own node holds the hybrid key: one without it seals nothing,
+               which its health report says until the key is cached. DIG-689 *)
+            if Node.is_standard bnode.dir then
+              U.Health.set_hybrid_key machine ~held:(Node.holds_hybrid bnode);
             flush stdout
           in
           let pass () = guarded "pass" pass in

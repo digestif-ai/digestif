@@ -39,10 +39,9 @@ let read dir =
 
 let clear dir = try Sys.remove (Layout.health_path dir) with Sys_error _ -> ()
 
-(* Put the node's reading of its macOS service (Service_health) in the report, beside what the
-   start wrote, every pass. A report a trial cleared is left cleared: only a start writes one.
-   DIG-672 *)
-let set_service dir (reading : Yojson.Safe.t) =
+(* Put one reading the node takes every pass in the report under [key], beside what the start
+   wrote. A report a trial cleared is left cleared: only a start writes one. *)
+let set dir key (reading : Yojson.Safe.t) =
   match State.read_file (Layout.health_path dir) with
   | exception Sys_error _ -> ()
   | bytes -> (
@@ -51,16 +50,40 @@ let set_service dir (reading : Yojson.Safe.t) =
           Fs.write_atomic (Layout.health_path dir)
             (Yojson.Safe.pretty_to_string
                (`Assoc
-                  (List.filter (fun (k, _) -> k <> "service") fields
-                  @ [ ("service", reading) ]))
+                  (List.filter (fun (k, _) -> k <> key) fields
+                  @ [ (key, reading) ]))
             ^ "\n")
       | _ | (exception Yojson.Json_error _) -> ())
 
-(* The reading the last pass put in the report, if any. *)
-let service dir =
+(* The reading the last pass put in the report under [key], if any. *)
+let get dir key =
   match State.read_file (Layout.health_path dir) with
   | exception Sys_error _ -> None
   | bytes -> (
       match Yojson.Safe.from_string bytes with
-      | `Assoc fields -> List.assoc_opt "service" fields
+      | `Assoc fields -> List.assoc_opt key fields
       | _ | (exception Yojson.Json_error _) -> None)
+
+(* The node's reading of its macOS service (Service_health), every pass. DIG-672 *)
+let set_service dir reading = set dir "service" reading
+
+(* The service reading the last pass put in the report, if any. *)
+let service dir = get dir "service"
+
+(* Whether the machine's own node holds the member's hybrid key, every pass: one without it seals
+   nothing (docs/protocol.md, Sealing), so the report says so, with the command that takes the key,
+   until it is cached. DIG-689 *)
+let hybrid_key_reading ~held : Yojson.Safe.t =
+  if held then `Assoc [ ("held", `Bool true) ]
+  else
+    `Assoc
+      [
+        ("held", `Bool false);
+        ( "fix",
+          `String
+            "this machine seals nothing until it holds the hybrid key: run \
+             digestif hybrid-key with the recovery phrase on stdin" );
+      ]
+
+let set_hybrid_key dir ~held = set dir "hybrid_key" (hybrid_key_reading ~held)
+let hybrid_key dir = get dir "hybrid_key"

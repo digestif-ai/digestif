@@ -71,6 +71,11 @@ let cache_hybrid t (enc : Crypto.encryption_key) =
       Log.set_config t.log k_hybrid (Keys.encode_xwing h.hybrid_public);
       Ok ()
 
+(* Whether this node holds the member's hybrid key. Since every new body is sealed hybrid alone
+   (docs/protocol.md, Sealing), a node without one seals nothing: its pages and its health report
+   say so until the member enters the phrase (identity_from_phrase). DIG-689 *)
+let holds_hybrid t = Log.get_config t.log k_hybrid <> None
+
 (* Create this machine's device and mail keys, cache the encryption and hybrid keys, and record the
    public halves. The phrase is read, used and dropped here; nothing derived from it but those two
    keys is kept. *)

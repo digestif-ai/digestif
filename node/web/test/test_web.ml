@@ -508,6 +508,19 @@ let api () =
   Alcotest.(check bool)
     "one note waits" true
     (member "notes_awaiting_approval" status = `Int 1);
+  Alcotest.(check bool)
+    "Ada's node holds the hybrid key, so no banner" true
+    (member "no_hybrid_key" status = `Null);
+  Log.unset_config n.log Node.k_hybrid;
+  let _, without = call "status" in
+  Alcotest.(check bool)
+    "a node set up before the hybrid key says it seals nothing (DIG-689)" true
+    (member "no_hybrid_key" without = `Bool true);
+  ignore (ok (Node.identity_from_phrase n Demo.ada_phrase));
+  let _, cached = call "status" in
+  Alcotest.(check bool)
+    "the phrase caches it and the banner goes" true
+    (member "no_hybrid_key" cached = `Null);
   let _, feed = call "feed" in
   Alcotest.(check (list string))
     "the feed is notes: no directed kinds" [ "summary" ]

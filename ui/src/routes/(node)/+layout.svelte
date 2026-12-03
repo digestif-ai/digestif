@@ -199,6 +199,15 @@
       <a class="font-medium underline" href={href.note(status.pause_warning.note.id)}>{warning.note}</a>{warning.rest}
     </p>
   {/if}
+  {#if status?.no_hybrid_key === true}
+    <p
+      class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100"
+      data-testid="no-hybrid-key"
+    >
+      This machine holds no hybrid key, so it seals nothing: no digest, ask or answer goes out. Run
+      <code class="font-mono">digestif hybrid-key</code> with your recovery phrase on stdin.
+    </p>
+  {/if}
   {#if !(status?.first_run ?? false) && !paused}
     <nav aria-label="Sections" class="-mx-3 mb-6 overflow-x-auto border-b border-stone-200 px-3 dark:border-stone-800">
       <ul class="flex gap-1 whitespace-nowrap">
