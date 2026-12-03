@@ -1040,15 +1040,20 @@ draft whose `manifest.json` has the decision's `manifest_sha256`, after the job 
 integrity check itself: exactly the conditions under which `sign --next` does not offer a version
 (What ties a version to its build), which no answer overrides. It never runs the history check,
 which is the signing check's. A sign whose draft fails either check is not signed, the log says
-why, and the next answer that carries the decision checks it again. A relay signature that
-completes the signer set publishes the version, as `sign --next` does. Each answer's signatures
+why, and the next answer that carries the decision checks it again. A relay draft's publication
+is read from a fresh listing of the releases after the upload, and again on every answer while the
+draft carries every signer's signature and is still unpublished: once every signature is there the
+job publishes it, as `sign --next` does, and a publication that fails leaves the decision open, so
+the next answer tries again. Each answer's signatures
 are made with the signer's own `gh` login, and every line the job says goes, stamped, to
 `~/.digestif/signer/signer.log`.
 
 The job reads its key and its token from the login Keychain, from two items its pinned copy
 created itself (`digestif-release-key` and `digestif-signer-token`): an item's access list trusts
 the application that added it, so that copy reads both without a prompt, and every other reader,
-`security` included, is asked. What the copy signs is bounded by its own code: only a manifest a
+`security` included, is asked. `signer run` takes no address: it reads decisions from
+`https://api.idempotent.io` alone, over https, so the token reaches idempotent and nothing else, and
+no other server's answer is signed. What the copy signs is bounded by its own code: only a manifest a
 decision fetched with the signer token approved, whose files the release workflow attested at the
 tag, and whose sha256 matches.
 

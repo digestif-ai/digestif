@@ -4103,6 +4103,34 @@ let relay_gh ?node_draft ?draft ?extra ?manifest_digest ?relay_bytes ~signed_by
   in
   (f, gh)
 
+(* The clone a relay draft's tags are read from, as git answers for it. *)
+let relay_git ?(migration = migration_text) ?(files = []) f =
+  fake_git ~calls:f.r_git
+    ~shas:
+      [
+        ("relay-v0.3.0", "def456");
+        ("relay-v0.2.0", "rel020");
+        ("v0.2.1", "abc123");
+        ("v0.2.0", "aaa000");
+      ]
+    ~logs:
+      [
+        ("relay-v0.2.0..relay-v0.3.0", "Report the relay version\n");
+        ("v0.2.0..v0.2.1", "Fix the digest\n");
+      ]
+    ~paths:
+      [
+        ( "relay-v0.3.0",
+          "# the relay\n\
+           relay/src\n\n\
+           relay/migrations\n\
+           :(exclude,glob)relay/**/*.test.ts\n" );
+      ]
+    ~files:
+      (("relay-v0.3.0:relay/migrations/0003_relay_version.sql", migration)
+      :: files)
+    ()
+
 let run_relay ?node_draft ?relay_bytes ?(signed_by = []) ?(key = mike)
     ?(answers = [ "s" ]) ?(migration = migration_text) ?(files = []) () =
   let f, gh = relay_gh ?node_draft ?relay_bytes ~signed_by () in
@@ -4126,33 +4154,7 @@ let run_relay ?node_draft ?relay_bytes ?(signed_by = []) ?(key = mike)
           Ok ());
     }
   in
-  let git =
-    fake_git ~calls:f.r_git
-      ~shas:
-        [
-          ("relay-v0.3.0", "def456");
-          ("relay-v0.2.0", "rel020");
-          ("v0.2.1", "abc123");
-          ("v0.2.0", "aaa000");
-        ]
-      ~logs:
-        [
-          ("relay-v0.2.0..relay-v0.3.0", "Report the relay version\n");
-          ("v0.2.0..v0.2.1", "Fix the digest\n");
-        ]
-      ~paths:
-        [
-          ( "relay-v0.3.0",
-            "# the relay\n\
-             relay/src\n\n\
-             relay/migrations\n\
-             :(exclude,glob)relay/**/*.test.ts\n" );
-        ]
-      ~files:
-        (("relay-v0.3.0:relay/migrations/0003_relay_version.sql", migration)
-        :: files)
-      ()
-  in
+  let git = relay_git ~migration ~files f in
   let result =
     Sign_next.run ~gh ~git ~clone:(temp_dir ()) ~signers:founders
       ~config:
@@ -7501,6 +7503,115 @@ let test_signing_job_outsider_key () =
   | _ -> Alcotest.fail "an outsider's key signed");
   Alcotest.(check bool) "nothing uploaded" true (!(f.uploaded) = None)
 
+(* The signing job on the relay line: a relay draft against [gh], signed with Mike's key, whose
+   publication answers each of [publishes] in turn, recording the version of each call. *)
+let relay_job_env ~gh ~git ~publishes =
+  let said = Buffer.create 256 in
+  let published = ref [] in
+  let publishes = ref publishes in
+  let env =
+    {
+      Signing_job.gh;
+      git;
+      clone = temp_dir ();
+      signers = founders;
+      config =
+        {
+          Sign_next.key_command = "";
+          repo = "o/r";
+          public_key = Some (Keys.public mike);
+        };
+      read_key = (fun () -> Ok (Keys.encode_secret mike));
+      tmp = temp_dir ();
+      relay =
+        {
+          Sign_next.relay_versions = (fun () -> None);
+          publish =
+            (fun ~manifest v ->
+              Alcotest.(check string) "the approved manifest" bytes_030 manifest;
+              published := !published @ [ Version.to_string v ];
+              match !publishes with
+              | r :: rest ->
+                  publishes := rest;
+                  r
+              | [] -> Ok ());
+        };
+      cache = Attestation.no_cache;
+      say = (fun l -> Buffer.add_string said (l ^ "\n"));
+    }
+  in
+  (env, published, said)
+
+let relay_decision () =
+  decision_json ~line:"relay" ~tag:"relay-v0.3.0"
+    ~sha:(Some (Attestation.hex (Keys.hash_of_bytes bytes_030)))
+    ()
+
+(* DIG-690: a relay draft carrying every signature, this signer's among them, whose publication
+   failed is published on the next answer, never settled by the signature alone. *)
+let test_signing_job_relay_publication_retried () =
+  let f, gh = relay_gh ~signed_by:[ (53, mike); (54, roman) ] () in
+  let env, published, _ =
+    relay_job_env ~gh ~git:(relay_git f)
+      ~publishes:[ Error "gh release edit failed" ]
+  in
+  let settled = ref [] in
+  let answer () =
+    let outcomes =
+      Signing_job.act env ~settled:!settled (decisions_of [ relay_decision () ])
+    in
+    List.iter
+      (fun ((d : Signing_job.decision), o) ->
+        if Signing_job.settles o then
+          settled := (d.id, d.manifest_sha256) :: !settled)
+      outcomes;
+    List.map snd outcomes
+  in
+  (match answer () with
+  | [ Signing_job.Refused (_, why) ] ->
+      Alcotest.(check bool)
+        ("names the failed publication: " ^ why)
+        true
+        (contains ~sub:"was not published" why)
+  | _ -> Alcotest.fail "a failed publication settled the decision");
+  (match answer () with
+  | [ Signing_job.Already "relay-v0.3.0" ] -> ()
+  | _ -> Alcotest.fail "the next answer did not publish it");
+  Alcotest.(check (list string))
+    "published again on the next answer" [ "0.3.0"; "0.3.0" ] !published;
+  Alcotest.(check int) "then settled" 0 (List.length (answer ()));
+  Alcotest.(check int) "not published a third time" 2 (List.length !published)
+
+(* DIG-690: two signers' jobs that listed the draft before either uploaded: the one whose fresh
+   listing after its upload shows both signatures publishes it. *)
+let test_signing_job_relay_publishes_after_race () =
+  let f, _ = relay_gh ~signed_by:[] () in
+  let listings = ref 0 in
+  let gh args =
+    let signed_by =
+      match args with
+      | [ "api"; "repos/o/r/releases?per_page=50" ] ->
+          incr listings;
+          if !listings = 1 then [] else [ (53, mike); (54, roman) ]
+      | _ -> []
+    in
+    with_attest (relay_answer f ~signed_by) args
+  in
+  let env, published, said =
+    relay_job_env ~gh ~git:(relay_git f) ~publishes:[]
+  in
+  (match
+     List.map snd
+       (Signing_job.act env ~settled:[] (decisions_of [ relay_decision () ]))
+   with
+  | [ Signing_job.Signed "relay-v0.3.0" ] -> ()
+  | [ o ] ->
+      Alcotest.fail (Signing_job.outcome_line o ^ "\n" ^ Buffer.contents said)
+  | _ -> Alcotest.fail "one outcome");
+  Alcotest.(check (list string))
+    ("published from the fresh listing: " ^ Buffer.contents said)
+    [ "0.3.0" ] !published
+
 (* A HOME whose login Keychain is a fresh one of the test's own, unlocked: `security` and the
    Keychain calls of a program run under it read and write that Keychain alone. *)
 let keychain_home () =
@@ -8264,6 +8375,10 @@ let () =
           t "repeats the integrity check" test_signing_job_repeats_integrity;
           t "a published version" test_signing_job_published;
           t "an outsider's key" test_signing_job_outsider_key;
+          t "a relay publication failed is retried"
+            test_signing_job_relay_publication_retried;
+          t "a relay both signed at once is published"
+            test_signing_job_relay_publishes_after_race;
           t "install's pieces" test_signing_job_install_pieces;
           t "adopt replaces another program's items"
             (on_a_mac test_signing_job_adopts_foreign_items);

@@ -100,7 +100,8 @@ let answer_of_string bytes =
 
 (* THE REQUEST. *)
 
-let default_api = "https://api.idempotent.io"
+(* Where idempotent's API answers: the one address the signing job reads decisions from. *)
+let api = "https://api.idempotent.io"
 
 (* How long platform holds a request, in seconds: its cap, under the ingress idle timeout. *)
 let wait = 25
@@ -130,12 +131,13 @@ type fetched =
 type http = token:string -> string -> (int * string, string) result
 
 (* curl, the token among the headers Curl hands over on stdin, never in an argument list another
-   process can read. platform holds the request [wait] seconds; curl gives it 20 more. *)
+   process can read, and over https only. platform holds the request [wait] seconds; curl gives it
+   20 more. *)
 let curl : http =
  fun ~token url ->
   Result.map
     (fun (r : Curl.response) -> (r.status, r.body))
-    (Curl.request ~proto:"=https,http" ~max_time:(wait + 20)
+    (Curl.request ~proto:"=https" ~max_time:(wait + 20)
        ~headers:[ ("Authorization", "Bearer " ^ token) ]
        ~meth:"GET" url)
 
@@ -243,8 +245,61 @@ let sign_node (env : env) ~attest ~releases (d : decision) (r : Sign_next.draft)
     | None -> Already d.tag
     | Some _ -> Signed d.tag)
 
-(* Sign one relay draft the same way; a signature that completes the signer set publishes it, as
-   `sign --next` does ({!Sign_next.settle_relays}). *)
+(* A RELAY'S PUBLICATION, read from a fresh listing of the releases, never from the one the draft
+   was signed against: a relay draft every signer has signed is published now, and every older
+   relay draft, which can then never publish, is dropped, as {!Sign_next.settle_relays} does for
+   `sign --next`. A publication that fails is an error, so the decision is refused and the next
+   answer that carries it reconciles it again: this signer's signature on the draft settles
+   nothing while every signature is there and the draft is unpublished. A draft some signer has
+   not signed waits for them, and their signature, read the same way, publishes it. [settled] is
+   the outcome once nothing is left to publish. *)
+let reconcile_relay (env : env) (d : decision) ~settled =
+  let* listed = env.gh [ "api"; Sign_next.releases_path env.config.repo ] in
+  let* releases = Sign_next.relay_releases_of_string listed in
+  match List.find_opt (fun (r : Sign_next.draft) -> r.tag = d.tag) releases with
+  | None ->
+      Error (Printf.sprintf "no relay release %s on %s" d.tag env.config.repo)
+  | Some r when not r.draft -> Ok settled
+  | Some r -> (
+      match
+        Sign_next.missing ~signers:env.signers
+          ~signed_by:(Sign_next.signed_on ~required:env.signers r)
+      with
+      | _ :: _ as waiting ->
+          env.say
+            (Printf.sprintf "%s waits for %s." r.tag
+               (String.concat ", "
+                  (List.map (fun (x : Release.signer) -> x.name) waiting)));
+          Ok settled
+      | [] ->
+          env.say
+            (Printf.sprintf
+               "%s carries every signer's signature, so it is published now:"
+               r.tag);
+          let* manifest = approved_manifest env d r in
+          let* () =
+            Result.map_error
+              (Printf.sprintf
+                 "%s is signed by every signer but was not published: %s" r.tag)
+              (env.relay.publish ~manifest r.version)
+          in
+          let* () =
+            Sign_next.each
+              (fun (o : Sign_next.draft) ->
+                env.say
+                  (Printf.sprintf "%s is older than %s, just published." o.tag
+                     r.tag);
+                Sign_next.drop ~gh:env.gh ~repo:env.config.repo ~tag:o.tag
+                  ~say:env.say)
+              (List.filter
+                 (fun (o : Sign_next.draft) ->
+                   Version.compare o.version r.version < 0)
+                 (Sign_next.waiting_all releases))
+          in
+          Ok settled)
+
+(* Sign one relay draft the same way, then reconcile its publication ({!reconcile_relay}): the
+   signature that completes the signer set publishes it, whichever signer's job uploaded last. *)
 let sign_relay (env : env) ~attest ~releases (d : decision)
     (r : Sign_next.draft) =
   let* bytes = approved_manifest env d r in
@@ -266,21 +321,16 @@ let sign_relay (env : env) ~attest ~releases (d : decision)
     Sign_next.sign_relay ~signers:env.signers ~config:env.config
       ~read_key:env.read_key ~tmp:env.tmp v
   in
-  let* mes =
+  let* _ =
     Sign_next.upload_signed ~gh:env.gh ~config:env.config ~say:env.say
       ~time:(fun _ f -> f ())
       [ signed ]
   in
-  let* () =
-    Sign_next.settle_relays ~gh:env.gh ~signers:env.signers ~config:env.config
-      ~say:env.say ~relay:env.relay ~me:mes
-      ~waiting:(Sign_next.waiting_all releases)
-      [ v ]
-  in
-  Ok
-    (match snd (snd signed) with
-    | None -> Already d.tag
-    | Some _ -> Signed d.tag)
+  reconcile_relay env d
+    ~settled:
+      (match snd (snd signed) with
+      | None -> Already d.tag
+      | Some _ -> Signed d.tag)
 
 (* The decisions of an answer this job signs: act sign, a manifest named, and not settled by an
    earlier answer ([settled] holds each settled decision's id and manifest sha256). *)
@@ -334,8 +384,15 @@ let act (env : env) ~settled decisions =
                             Printf.sprintf "no %s release %s on %s"
                               (line_name d.line) d.tag env.config.repo )
                     | Some r when not r.draft -> Published d.tag
-                    | Some r when Sign_next.mine_of env.config r ->
-                        Already d.tag
+                    | Some r when Sign_next.mine_of env.config r -> (
+                        match d.line with
+                        | Node -> Already d.tag
+                        | Relay -> (
+                            match
+                              reconcile_relay env d ~settled:(Already d.tag)
+                            with
+                            | Ok o -> o
+                            | Error e -> Refused (d.tag, e)))
                     | Some r -> (
                         let signed =
                           match d.line with

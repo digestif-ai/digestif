@@ -1407,8 +1407,12 @@ let keychain_value service =
     (Keychain.read_error_to_string service)
     (Keychain.read service)
 
-let signer_run ~api ~once =
+(* The decisions come from idempotent alone, at {!Signing_job.api}: the binary the Keychain trusts
+   hands the signer token to no other address and signs no other server's decision, so no argument
+   names one. *)
+let signer_run ~once =
   let ( let* ) = Result.bind in
+  let api = Signing_job.api in
   match
     let* config = job_config () in
     let* token =
@@ -1618,12 +1622,6 @@ let signer_cmd =
       Term.(const signer_install $ const ())
   in
   let run =
-    let api =
-      Arg.(
-        value
-        & opt string Signing_job.default_api
-        & info [ "api" ] ~docv:"URL" ~doc:"Where idempotent's API answers.")
-    in
     let once =
       Arg.(
         value & flag
@@ -1635,7 +1633,7 @@ let signer_cmd =
          ~doc:
            "The signing job: hold the decision stream open and sign exactly \
             what a decision approved, after the integrity check.")
-      Term.(const (fun api once -> signer_run ~api ~once) $ api $ once)
+      Term.(const (fun once -> signer_run ~once) $ once)
   in
   let adopt =
     Cmd.v
