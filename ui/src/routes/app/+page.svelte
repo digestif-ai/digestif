@@ -11,7 +11,7 @@
   import { itemStatus } from '#lib/items.ts';
   import { PHONE_UNPAUSE_WORDS, PHONE_UNPAUSING_WORDS, pausedSince, phonePause, UNPAUSE_OPTION, UNPAUSE_WORDS } from '#lib/pause.ts';
   import { itemDone } from '#lib/phone/circle.ts';
-  import { forget } from '#lib/phone/keystore.ts';
+  import { forgetPairing } from '#lib/phone/keystore.ts';
   import { decide, REPAIR_WORDS } from '#lib/phone/phone.ts';
   import type { PageData } from './$types';
 
@@ -39,12 +39,12 @@
   let repairing = $state(false);
 
   // A phone paired with a p1 code holds no hybrid key, so once the member's card names one, what is
-  // sealed to them no longer opens here. Pair again: the phone forgets its keys and shows a new code.
+  // sealed to them no longer opens here. Pair again: the phone forgets its keys and shows a new code, still reading the circle it was paired to.
   async function handleRepair(): Promise<void> {
     if (repairing) return;
     repairing = true;
     try {
-      await forget();
+      await forgetPairing();
       await invalidate('phone:state');
     } finally {
       repairing = false;

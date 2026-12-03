@@ -123,12 +123,21 @@ export async function saveLog(changed: Held[], after: number): Promise<void> {
   }
 }
 
-/** Forget everything, for a phone being handed on: its key must also be revoked from the laptop. */
-export async function forget(): Promise<void> {
+/**
+ * Forget the phone's keys, enrollment and log so it shows a new pairing code, keeping the circle it
+ * reads: a re-paired phone is admitted to that same circle, and a phone installed for a hosted
+ * circle launches at a bare /app, so without the kept circle it would read the relay's home.
+ */
+export async function forgetPairing(): Promise<void> {
   const db = await open();
   try {
     const t = db.transaction([STORE, LOG], 'readwrite');
-    t.objectStore(STORE).clear();
+    const keys = t.objectStore(STORE);
+    const circle = keys.get('circle');
+    circle.onsuccess = () => {
+      keys.clear();
+      if (typeof circle.result === 'string') keys.put(circle.result, 'circle');
+    };
     t.objectStore(LOG).clear();
     await done(t);
   } finally {
