@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 #
-# The macOS digestif-update is signed with the hardened runtime (docs/releases.md, The signing
-# job): a signer's Keychain items trust the pinned copy by its code identity, and whoever starts
-# that copy chooses its environment, so dyld must not load the libraries DYLD_INSERT_LIBRARIES
-# names into it, which it does for a binary signed without the runtime (the ad-hoc signature the
-# arm64 linker leaves). The signature stays ad-hoc: the runtime needs no certificate.
+# The macOS digestif-update is signed with the hardened runtime: whoever starts it chooses its
+# environment, and it reads a signer's release key when they sign, so dyld must not load the
+# libraries DYLD_INSERT_LIBRARIES names into it, which it does for a binary signed without the
+# runtime (the ad-hoc signature the arm64 linker leaves). The signature stays ad-hoc: the runtime needs no certificate.
 #
 #   ci/hardened-runtime.sh sign FILE    re-sign FILE ad-hoc with the runtime, then check it
 #   ci/hardened-runtime.sh check FILE   refuse FILE unless its signature carries the runtime
 #
-# Checked as `signer install` checks the copy it pins (node/update/lib/signing_job.ml, hardened):
-# the runtime flag, and none of the entitlements that hand back what it takes away. DIG-740
+# Checked: the runtime flag, and none of the entitlements that hand back what it takes away. DIG-740
 
 set -euo pipefail
 

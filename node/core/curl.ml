@@ -1,5 +1,5 @@
 (* One HTTP request through curl, the transport every network call of the node's makes (the relay,
-   the Cloudflare API, the signing job's platform), which every Mac and Linux box carries and which
+   the Cloudflare API), which every Mac and Linux box carries and which
    brings the system's TLS and certificate store with it.
 
    Everything about the request travels in curl's config on stdin (`curl -K -`): the url, the method,
@@ -56,8 +56,7 @@ let config ~meth ~url ~headers payload =
    root's on Linux), started with an environment of PATH alone, so nothing the caller set reaches the
    request: no curl found first on its PATH, no CURL_CA_BUNDLE or SSL_CERT_FILE naming another
    certificate store, no proxy, no HOME holding a .curlrc (and -q, first, reads none anyway). For a
-   request whose credential or answer the caller of this process must not be able to take or forge:
-   the signing job's. *)
+   request whose credential or answer the caller of this process must not be able to take or forge. *)
 let system_program = "/usr/bin/curl"
 let system_env = [ "PATH=/usr/bin:/bin" ]
 

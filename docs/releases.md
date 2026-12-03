@@ -259,9 +259,7 @@ treats an absent branch as holding nothing:
   it meets the version. The files are signed, and every reader checks them against its own set, so
   reading or copying them vouches for nothing.
 - A recall a signer makes runs `~/.local/bin/digestif-update`, the node's own copy, which reads
-  main once that node has updated. **Each signer runs `digestif-update signer install` again from
-  the first version that reads main**, so the signing job's pinned copy writes take-backs to both
-  addresses too (The signing job).
+  main once that node has updated.
 
 The branch also still holds `changelog/<commit>.json`, an earlier What's new hand-off, and its
 earlier `candidate/` and `relay/` records, which nothing writes or reads any more (the Release
@@ -628,7 +626,7 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    sha256, in `ci/node-runtime.json`, so moving to another Node.js is an edit of that file. It then
    stages each archive on a fresh machine with `ci/release-check.sh`, which runs `digestif-update
    stage-test`: the checks a node runs on a release it stages (below). On macOS the build signs
-   `digestif-update` with the hardened runtime (`ci/hardened-runtime.sh`, The signing job) and the
+   `digestif-update` with the hardened runtime (`ci/hardened-runtime.sh`) and the
    check refuses a binary without it. On Linux that machine is a
    container holding no Node.js, so a release that leans on a `node` found on `PATH` fails there.
 3. Only when every platform passed does it leave a **draft** GitHub release `v<version>` holding
@@ -801,6 +799,14 @@ and `relay/src/install-template.ts` together.
 
 ## Signing a release
 
+Every signature is a signer's own act, made with `digestif-update sign --next`; nothing signs
+unattended. When a version waits, the fleet asks each signer: Mike through one Inbox request per
+waiting version, Roman through the sign issue on this repository. Mike's request names the command,
+`digestif-update sign --next` (`s` to sign, `d` to drop), and carries idempotent's signing check's
+reading of the version: the answer it recommends, the integrity, provenance and model review
+results, what landed and the diff. The reading signs nothing. The request closes by itself once the
+version is signed or a newer one replaces it.
+
 A signer signs with one command, the same every time, from the `digestif-update` their own node
 holds, which the install puts on PATH (The commands on PATH). With the key downloaded from
 1Password (Where the key comes from), it is:
@@ -886,8 +892,17 @@ file:
 ```
 
 Answer the Keychain's prompt with Allow, never Always Allow, which would trust `security` with the key
-from then on. The line to sign is then `digestif-update sign --next` alone. The signing job (The signing job)
-replaces this item with one its pinned copy created, which that copy alone reads without a prompt.
+from then on. The line to sign is then `digestif-update sign --next` alone.
+
+`digestif-update signer setup` does both on a Mac: it reads the key from the `digestif-release-key`
+item the Keychain holds (asking once: Allow) or at a hidden prompt, refuses a key that is not a
+release signer's or not the `public_key` `signer.json` names, replaces every `digestif-release-key`
+item with one trusting no app, handed to `security -i` on its stdin so the key is never an
+argument, and writes `signer.json` with that `key_command` and the key's `public_key`, keeping its
+`repo`. On a Mac where an older `digestif-update` installed the signing job, it also stops that
+job (`launchctl bootout gui/<uid>/io.digestif.signer`), deletes its plist, its pinned copies under
+`~/.digestif/signer` and the `digestif-signer-token` item: nothing signs unattended
+(`node/update/lib/signer_setup.ml`).
 
 A key kept as a document that the password manager's app downloads (1Password's Download, with no
 `op` installed) can also be read from where it lands, and the signing line deletes it as soon as
@@ -1034,86 +1049,6 @@ The other versions offered are still signed by one answer; with none left the ru
 the versions it could not sign. Running the workflow again on the tag rebuilds and re-attests the
 draft's files. GitHub runs the workflow a tag's commit holds, so a version whose commit predates
 the attesting workflows can never be attested: it is dropped, and the next version is cut.
-
-### The signing job
-
-A signer's Mac signs a version unattended only through the signing job: a launchd agent running a
-pinned copy of `digestif-update signer run` (`node/update/lib/signing_job.ml`), which signs exactly
-the node or relay manifest a decision approved (design DIG-181). idempotent's signing check records
-one decision per waiting version; the job holds `GET
-https://api.idempotent.io/digestif/signer/decisions` open with the signer's token, a long-poll that
-answers at once with every open decision on connecting and again the moment one is recorded or
-answered. The job asks again as soon as an answer arrives, with that answer's `seen`; nothing
-re-reads on a timer. A request that fails is retried after a backoff (one second, doubling to five
-minutes), reading every open decision again as a connect does. A 401 ends the job, since the token
-is unknown or revoked, and launchd starts it again no sooner than five minutes later.
-
-A decision's `act` is all the job reads: `wait` and `drop` sign nothing, and `sign` signs only the
-draft whose `manifest.json` has the decision's `manifest_sha256`, after the job repeats the
-integrity check itself: exactly the conditions under which `sign --next` does not offer a version
-(What ties a version to its build), which no answer overrides. It never runs the history check,
-which is the signing check's. A sign whose draft fails either check is not signed, the log says
-why, and the next answer that carries the decision checks it again. A relay draft's publication
-is read from a fresh listing of the releases after the upload, and again on every answer while the
-draft carries every signer's signature and is still unpublished: once every signature is there the
-job publishes it, as `sign --next` does, and a publication that fails leaves the decision open, so
-the next answer tries again. A relay release already published is published again on the first
-answer that carries its decision, which skips GitHub's release edit and writes the announcement
-(and drops the older drafts) a run that failed after the edit left undone. Each answer's signatures
-are made with the signer's own `gh` login, and every line the job says goes, stamped, to
-`~/.digestif/signer/signer.log`.
-
-The job reads its key and its token from the login Keychain, from two items its pinned copy
-created itself (`digestif-release-key` and `digestif-signer-token`): an item's access list trusts
-the application that added it, so that copy reads both without a prompt, and every other reader,
-`security` included, is asked. `signer run` takes no address: it reads decisions from
-`https://api.idempotent.io` alone, over https, so the token reaches idempotent and nothing else, and
-no other server's answer is signed. That request runs `/usr/bin/curl` with `-q` and an environment of
-`PATH=/usr/bin:/bin` alone, never the `curl` on the PATH the job was started with: whoever starts
-the pinned copy chooses its PATH and environment, and neither chooses the program the token is
-handed to, its certificate store, a proxy or a `.curlrc`. What the copy signs is bounded by its own code: only a manifest a
-decision fetched with the signer token approved, whose files the release workflow attested at the
-tag, and whose sha256 matches.
-
-The macOS `digestif-update` is signed with the hardened runtime, ad-hoc: the arm64 linker's own
-signature carries none, and dyld loads into such a binary every library `DYLD_INSERT_LIBRARIES`
-names, so a process running as the signer could start the pinned copy with its own code inside and
-read both items with no prompt. `ci/release-artifact.sh` re-signs the binary with
-`ci/hardened-runtime.sh` before the archive is packed and the manifest hashes it, and
-`ci/release-check.sh` refuses a release whose `digestif-update`, beside the archive or in it,
-lacks the runtime. `signer install` reads the copy it pins with `/usr/bin/codesign` and pins none
-signed without the runtime, nor one carrying an entitlement that hands back what it takes away
-(`com.apple.security.cs.allow-dyld-environment-variables`,
-`com.apple.security.cs.disable-library-validation`, `com.apple.security.get-task-allow`); `signer
-run` from a copy pinned before that says so in the log, and only `signer install` from a release
-that carries the runtime moves the items off it. `gh` and `git` are the ones on the job's PATH:
-they receive neither the key nor the token, and a planted `gh` could only misreport an upload of
-a signature that is public anyway.
-
-`signer install` sets it up, once, from the `digestif-update` the node holds:
-
-    ~/.local/bin/digestif-update signer install
-
-It copies the running binary, a published release's, to `~/.digestif/signer/digestif-update-<version>`
-and refuses any other binary. When the Keychain holds no `digestif-release-key` item it asks for the
-key at a hidden prompt; when it holds one, the pinned copy reads it, and the Keychain asks once:
-answer Allow, never Always Allow. It asks for the signer token Mike issued on the signer's page
-(Enter keeps the one in the Keychain), then runs the pinned copy's `signer adopt`, which writes both
-items back as its own, replacing an item whichever program created it, and reads them back silently.
-When an item cannot be replaced, the error names the `security delete-generic-password` line that
-removes it; `signer install` run after that line asks for the value. It writes
-`~/Library/LaunchAgents/io.digestif.signer.plist`, which runs the pinned copy's `signer run` at login
-and keeps it alive with the PATH `signer install` ran under, and loads it with `launchctl bootstrap`.
-It names every other agent of the signer's whose plist runs `sign --next`, the sign-on-assignment
-job the signing job replaces, with the `launchctl bootout` line that stops it.
-
-No automatic update replaces the pinned copy: a new binary is a new code identity, which the
-Keychain does not trust. Upgrading the job is running `signer install` again from the newer
-`digestif-update`; each signer runs it again once their node runs the first version that reads
-`release/` on main, so the job's take-backs reach both of the channel's addresses (The channel
-branch, for nodes older than the move). It pins the new copy, moves both items to it with one Keychain prompt, and
-deletes the older copies. `digestif-update signer run --once` reads the open decisions once, acts
-on them and stops, which shows what the job would do.
 
 ### Reading the signatures back
 

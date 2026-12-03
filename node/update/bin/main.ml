@@ -1391,118 +1391,9 @@ let signers_cmd =
     (Cmd.info "signers" ~doc:"Change the release signer set by approval.")
     [ signers_propose_cmd ]
 
-(* THE SIGNING JOB (docs/releases.md, The signing job): `signer install` pins this digestif-update
-   and installs the launchd agent that runs the pinned copy's `signer run`. *)
-
-let now_stamp () =
-  let t = Unix.gmtime (Unix.gettimeofday ()) in
-  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" (t.tm_year + 1900)
-    (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec
-
-(* A line of the job's log, stamped, written at once. *)
-let say_stamped line =
-  print_endline (now_stamp () ^ " " ^ line);
-  flush stdout
-
-(* The set a signature is checked against now, as sign --next reads it. *)
-let signers_now () =
-  current_signers
-    ~channel:
-      (Feed.read Feed.default_fetch ~base:Feed.default_url
-         ~installed:(Trust_root.version ()))
-
-(* signer.json when the signer wrote one (its repo and public_key), else the default repository.
-   The job never runs its key_command: the key comes from the Keychain. *)
-let job_config () =
-  let path = Sign_next.config_path () in
-  if Sys.file_exists path then Sign_next.load_config path
-  else Ok Sign_next.pasted
-
-let keychain_value service =
-  Result.map_error
-    (Keychain.read_error_to_string service)
-    (Keychain.read service)
-
-(* The decisions come from idempotent alone, at {!Signing_job.api}: the binary the Keychain trusts
-   hands the signer token to no other address and signs no other server's decision, so no argument
-   names one. *)
-let signer_run ~once =
-  let ( let* ) = Result.bind in
-  let api = Signing_job.api in
-  match
-    let* config = job_config () in
-    let* token =
-      Result.bind
-        (keychain_value Keychain.signer_token_service)
-        Signing_job.check_token
-    in
-    let read_key () = keychain_value Keychain.release_key_service in
-    (* The key is read once at start, so a job that cannot read it says so at once, and its public
-       half names whose signature a draft already carries. *)
-    let* printed = read_key () in
-    let* _, pub = Signing_job.check_key ~signers:(signers_now ()) printed in
-    let* () =
-      match config.public_key with
-      | Some named when named <> pub ->
-          Error
-            (Printf.sprintf
-               "the Keychain's release key is %s but signer.json's public_key \
-                is %s"
-               pub named)
-      | _ -> Ok ()
-    in
-    let config = { config with public_key = Some pub } in
-    say_stamped
-      (Printf.sprintf
-         "The signing job reads %s's decisions as %s, signing on %s." api pub
-         config.repo);
-    (* A copy pinned before releases carried the hardened runtime still runs, and says so: only
-       signer install from a release that carries it moves the Keychain's trust off this copy. *)
-    (match
-       Signing_job.hardened
-         (try Unix.realpath Sys.executable_name
-          with Unix.Unix_error _ -> Sys.executable_name)
-     with
-    | Ok () -> ()
-    | Error e ->
-        say_stamped
-          ("WARNING: " ^ e
-         ^ ". Run ~/.local/bin/digestif-update signer install once your node \
-            holds such a release."));
-    let env () =
-      {
-        Signing_job.gh;
-        git = sign_git;
-        clone = Sign_next.clone_path config.repo;
-        signers = signers_now ();
-        config;
-        read_key;
-        tmp = Filename.temp_dir "digestif-signer" "";
-        relay = sign_next_relay ~timer:Timing.none config;
-        cache =
-          Attestation.file_cache
-            (Filename.concat (Sign_next.state_dir ()) "attested.json");
-        say = say_stamped;
-      }
-    in
-    let act ~settled decisions =
-      if Signing_job.to_sign ~settled decisions = [] then []
-      else Signing_job.act (env ()) ~settled decisions
-    in
-    Signing_job.run
-      ~fetch:(Signing_job.fetch ~http:Signing_job.curl ~api ~token)
-      ~act ~sleep:Unix.sleepf ~say:say_stamped
-      ?rounds:(if once then Some 1 else None)
-      ()
-  with
-  | Ok () -> 0
-  | Error e ->
-      say_stamped ("digestif-update signer run: " ^ e);
-      1
-
-let copy_file ~src ~dst =
-  Fs.write_atomic ~perm:0o555 dst
-    (In_channel.with_open_bin src In_channel.input_all)
+(* SIGNER SETUP (docs/releases.md, Where the key comes from): the release key in the login
+   Keychain's digestif-release-key item, trusting no app, and signer.json's key_command reading it;
+   what the signing job left on the Mac is taken away (Signer_setup). *)
 
 let launchctl args =
   match Proc.run ~timeout:60. (Array.of_list ("launchctl" :: args)) with
@@ -1513,166 +1404,61 @@ let launchctl args =
            code (String.trim stderr))
   | Error e -> Error ("launchctl: " ^ e)
 
-let signer_install () =
+let signer_setup () =
   let ( let* ) = Result.bind in
-  let self =
-    try Unix.realpath Sys.executable_name
-    with Unix.Unix_error _ -> Sys.executable_name
-  in
-  let version = Version.to_string (Trust_root.version ()) in
   match
     let* () =
       match Platform.current () with
       | Ok p when String.starts_with ~prefix:"darwin-" p -> Ok ()
       | _ ->
           Error
-            "the signing job runs on a Mac: it reads the key from the login \
-             Keychain"
+            "signer setup keeps the key in the login Keychain, which is a \
+             Mac's; elsewhere name a key_command in signer.json \
+             (docs/releases.md, Where the key comes from)"
     in
-    let* () =
-      if Out_of_date.in_a_node Sys.executable_name && version <> "0.0.0" then
-        Ok ()
-      else
-        Error
-          "signer install pins a published digestif-update: run it as the one \
-           your node holds, ~/.local/bin/digestif-update signer install"
+    let config_path = Sign_next.config_path () in
+    let* config =
+      if Sys.file_exists config_path then
+        Result.map Option.some (Sign_next.load_config config_path)
+      else Ok None
     in
-    let pinned = Signing_job.pinned_path ~version in
-    Fs.mkdir_p ~perm:0o755 (Signing_job.signer_dir ());
-    if not (Sys.file_exists pinned) then copy_file ~src:self ~dst:pinned;
-    let* () = Signing_job.hardened pinned in
-    let signers = signers_now () in
-    let* key =
-      if Keychain.holds Keychain.release_key_service then Ok ""
-      else
-        let* pasted = Sign_next.read_hidden () in
-        let* key, _ = Signing_job.check_key ~signers pasted in
-        Ok key
+    let signers =
+      current_signers
+        ~channel:
+          (Feed.read Feed.default_fetch ~base:Feed.default_url
+             ~installed:(Trust_root.version ()))
     in
-    let* token =
-      let has = Keychain.holds Keychain.signer_token_service in
-      let prompt =
-        if has then
-          "Paste your signer token, or press Enter to keep the one in the \
-           Keychain: "
-        else "Paste your signer token (it is not shown): "
-      in
-      let* pasted =
-        match Sign_next.read_hidden ~prompt () with
-        | Error _ when has -> Ok ""
-        | r -> r
-      in
-      if String.trim pasted = "" then
-        if has then Ok "" else Error "no signer token was pasted"
-      else Signing_job.check_token pasted
+    let io =
+      {
+        Signer_setup.security =
+          (fun ?stdin args ->
+            Proc.run ?stdin ~timeout:900.
+              (Array.of_list ("/usr/bin/security" :: args)));
+        launchctl;
+        read_hidden = (fun () -> Sign_next.read_hidden ());
+        say = print_endline;
+      }
     in
-    print_endline
-      "The pinned copy now takes the key and the token into the Keychain. If \
-       the Keychain asks, answer Allow, never Always Allow.";
-    let* () =
-      match
-        Proc.run ~timeout:900.
-          ~stdin:(Signing_job.handover_to_string { Signing_job.key; token })
-          [| pinned; "signer"; "adopt" |]
-      with
-      | Ok { code = 0; stdout; _ } ->
-          print_string stdout;
-          Ok ()
-      | Ok { stdout; stderr; _ } ->
-          print_string stdout;
-          Error (String.trim stderr)
-      | Error e -> Error e
-    in
-    let path = Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin" in
-    let plist = Signing_job.plist_path () in
-    Fs.mkdir_p ~perm:0o755 (Filename.dirname plist);
-    Out_channel.with_open_bin plist (fun oc ->
-        Out_channel.output_string oc
-          (Signing_job.plist ~pinned ~path ~log:(Signing_job.log_path ())));
-    let domain = Printf.sprintf "gui/%d" (Unix.getuid ()) in
-    ignore (launchctl [ "bootout"; domain ^ "/" ^ Signing_job.label ]);
-    let* () = launchctl [ "bootstrap"; domain; plist ] in
-    (* Older pinned copies: the Keychain no longer trusts them, and nothing runs them. *)
-    Array.iter
-      (fun n ->
-        let p = Filename.concat (Signing_job.signer_dir ()) n in
-        if
-          String.starts_with ~prefix:"digestif-update-" n
-          && p <> pinned
-          && not (Filename.check_suffix n ".tmp")
-        then try Sys.remove p with Sys_error _ -> ())
-      (Sys.readdir (Signing_job.signer_dir ()));
-    Printf.printf "The signing job runs %s signer run as %s; its log is %s.\n"
-      pinned Signing_job.label (Signing_job.log_path ());
-    List.iter
-      (fun job ->
-        Printf.printf
-          "%s runs sign --next on its own; the signing job replaces it: \
-           launchctl bootout %s/%s\n"
-          job domain job)
-      (Signing_job.sign_on_assignment_jobs ~dir:(Filename.dirname plist));
-    Ok ()
+    Signer_setup.run io ~signers ~config ~config_path ~home:(Sys.getenv "HOME")
+      ~uid:(Unix.getuid ()) ~user:(Sys.getenv_opt "USER")
   with
-  | Ok () -> 0
-  | Error e -> exit_err ("signer install: " ^ e)
-
-(* signer adopt, run by signer install as the pinned copy: the key and the token, each the value
-   handed over on stdin or the one already in the Keychain, written back as items this binary
-   created, so their access lists trust it alone, then read back silently. *)
-let signer_adopt () =
-  let ( let* ) = Result.bind in
-  let self =
-    try Unix.realpath Sys.executable_name
-    with Unix.Unix_error _ -> Sys.executable_name
-  in
-  match
-    let* () =
-      if Filename.dirname self = Signing_job.signer_dir () then Ok ()
-      else Error "signer adopt is run by signer install, as the pinned copy"
-    in
-    let* h = Signing_job.handover_of_string (In_channel.input_all stdin) in
-    let account = Option.value (Sys.getenv_opt "USER") ~default:"digestif" in
-    let* pub = Signing_job.adopt ~signers:(signers_now ()) ~account h in
-    Printf.printf
-      "The Keychain's %s and %s items now trust %s alone (key %s).\n"
-      Keychain.release_key_service Keychain.signer_token_service self pub;
-    Ok ()
-  with
-  | Ok () -> 0
-  | Error e -> exit_err ("signer adopt: " ^ e)
+  | Ok _ -> 0
+  | Error e -> exit_err ("signer setup: " ^ e)
 
 let signer_cmd =
-  let install =
+  let setup =
     Cmd.v
-      (Cmd.info "install"
+      (Cmd.info "setup"
          ~doc:
-           "Pin this digestif-update as the signing job, give it the release \
-            key and the signer token in the Keychain, and install its launchd \
-            agent (docs/releases.md, The signing job).")
-      Term.(const signer_install $ const ())
-  in
-  let run =
-    let once =
-      Arg.(
-        value & flag
-        & info [ "once" ]
-            ~doc:"Read the open decisions once, act on them, and stop.")
-    in
-    Cmd.v
-      (Cmd.info "run"
-         ~doc:
-           "The signing job: hold the decision stream open and sign exactly \
-            what a decision approved, after the integrity check.")
-      Term.(const (fun once -> signer_run ~once) $ once)
-  in
-  let adopt =
-    Cmd.v
-      (Cmd.info "adopt" ~doc:"Run by signer install as the pinned copy.")
-      Term.(const signer_adopt $ const ())
+           "Keep your release key in the login Keychain's digestif-release-key \
+            item, trusting no app, and point signer.json's key_command at it; \
+            stop and remove the signing job an older digestif-update installed \
+            (docs/releases.md, Where the key comes from).")
+      Term.(const signer_setup $ const ())
   in
   Cmd.group
-    (Cmd.info "signer" ~doc:"The signing job on a signer's Mac.")
-    [ install; run; adopt ]
+    (Cmd.info "signer" ~doc:"A signer's Mac: where sign --next reads the key.")
+    [ setup ]
 
 (* A file a command names that cannot be read (a --key path that does not exist) ends the command
    with one line naming it, never cmdliner's uncaught-exception report. *)

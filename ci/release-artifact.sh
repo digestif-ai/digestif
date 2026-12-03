@@ -120,8 +120,8 @@ fi
 out="$root/dist/$version/digestif-$platform.tar.gz"
 mkdir -p "$(dirname "$out")"
 # The digestif-update the archive and the release carry. On macOS it is signed with the hardened
-# runtime (ci/hardened-runtime.sh): the signing job's Keychain items trust the copy a signer pins,
-# and dyld must not load into it what the environment that starts it names. Signed here, before
+# runtime (ci/hardened-runtime.sh): dyld must not load into it what the environment that starts it
+# names. Signed here, before
 # the archive is packed and before the release's manifest hashes it; dune's own output is
 # read-only, so the copy is signed.
 update="$bin/digestif-update"

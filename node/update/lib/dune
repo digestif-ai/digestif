@@ -20,34 +20,8 @@
  (name digestif_update)
  (public_name digestif-node.update)
  (libraries digestif-node.core digestif-node.api yojson unix threads.posix)
- (foreign_stubs
-  (language c)
-  (names keychain_stubs))
- (c_library_flags
-  (:include keychain_flags.sexp))
  (flags
   (:standard -open Digestif_core)))
-
-; The signing job's Keychain (keychain_stubs.c) links Apple's Security framework on a Mac; on any
-; other system the stubs answer that the Keychain is macOS's and link nothing.
-
-(rule
- (targets keychain_flags.sexp)
- (enabled_if
-  (= %{system} macosx))
- (action
-  (with-stdout-to
-   %{targets}
-   (echo "(-Wl,-framework,Security -Wl,-framework,CoreFoundation)"))))
-
-(rule
- (targets keychain_flags.sexp)
- (enabled_if
-  (<> %{system} macosx))
- (action
-  (with-stdout-to
-   %{targets}
-   (echo "()"))))
 
 ; The macOS service's launcher (../../launcher), embedded with a digest of its source so the node
 ; writes it to its fixed path only when that source changes (launcher.ml). It is a macOS program:

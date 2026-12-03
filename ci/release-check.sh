@@ -47,7 +47,7 @@ case "$(uname -s)" in
     ;;
   Darwin)
     chmod 755 "$dir/digestif-update"
-    # Both copies a signer may pin carry the hardened runtime (docs/releases.md, The signing job).
+    # Both copies of digestif-update carry the hardened runtime (ci/hardened-runtime.sh).
     "$(dirname "${BASH_SOURCE[0]}")/hardened-runtime.sh" check "$dir/digestif-update"
     unpacked="$(mktemp -d)"
     tar -xzf "$dir/$archive" -C "$unpacked" bin/digestif-update 2>/dev/null ||

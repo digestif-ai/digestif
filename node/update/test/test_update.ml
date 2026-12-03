@@ -7245,652 +7245,276 @@ let test_layout_share () =
   Alcotest.(check (option string))
     "sharing again changes nothing" (Some "0.1.0") (Layout.current dir)
 
-(* The signing job (Signing_job, docs/releases.md, The signing job): the decisions it reads, the
-   loop that reads them, and what it signs against a fake gh. *)
+(* Signer setup (Signer_setup, docs/releases.md, Where the key comes from): the key put back in the
+   login Keychain trusting no app, signer.json pointed at it, and what the signing job left taken
+   away. DIG-742 *)
 
-let manifest_sha version =
-  Attestation.hex (Keys.hash_of_bytes (manifest_json version))
-
-let decision_json ?(id = "dec-1") ?(line = "node") ?(tag = "v0.2.1")
-    ?(sha = Some (manifest_sha "0.2.1")) ?(act = "sign") () =
-  `Assoc
-    ([
-       ("id", `String id);
-       ("line", `String line);
-       ("version", `String "0.2.1");
-       ("tag", `String tag);
-       ("commit", `String "abc123");
-       ("call", `String "sign");
-       ("act", `String act);
-       ("reasons", `List []);
-       ("decided_at", `String "2026-11-23T00:00:00Z");
-     ]
-    @ match sha with Some s -> [ ("manifest_sha256", `String s) ] | None -> [])
-
-let decisions_body ?(seen = "s1") ds =
-  Yojson.Safe.to_string
-    (`Assoc
-       [
-         ("seen", `String seen);
-         ( "signer",
-           `Assoc
-             [
-               ("kind", `String "account");
-               ("key", `String "usr-1");
-               ("label", `String "Mike");
-             ] );
-         ("decisions", `List ds);
-       ])
-
-let decisions_of ds =
-  match Signing_job.answer_of_string (decisions_body ds) with
-  | Ok a -> a.decisions
-  | Error e -> Alcotest.fail e
-
-let test_signing_job_parses () =
+let test_signer_setup_pieces () =
+  Alcotest.(check string)
+    "the line security -i reads"
+    "add-generic-password -s digestif-release-key -a mike -T \"\" -w \
+     ed25519-secret:abc\n"
+    (Signer_setup.add_line ~account:"mike" "ed25519-secret:abc");
+  Alcotest.(check string)
+    "a plain login name" "mike.b"
+    (Signer_setup.account (Some "mike.b"));
+  Alcotest.(check string)
+    "anything else is digestif" "digestif"
+    (Signer_setup.account (Some "m ike\"; rm"));
+  Alcotest.(check string) "no login name" "digestif" (Signer_setup.account None);
+  Alcotest.(check bool)
+    "an outsider's key is refused" true
+    (Result.is_error
+       (Signer_setup.check_key ~signers:founders (Keys.encode_secret mallory)));
+  Alcotest.(check bool)
+    "a signer's key is taken" true
+    (Signer_setup.check_key ~signers:founders (Keys.encode_secret mike)
+    = Ok (Keys.encode_secret mike, Keys.public mike));
   match
-    Signing_job.answer_of_string
-      (decisions_body ~seen:"abc"
-         [
-           decision_json ();
-           decision_json ~id:"dec-2" ~act:"later" ();
-           decision_json ~id:"dec-3" ~act:"drop" ();
-         ])
+    Sign_next.config_of_string
+      (Signer_setup.config_json ~repo:"a/b" ~public_key:(Keys.public mike))
   with
+  | Ok c ->
+      Alcotest.(check string)
+        "key_command" Signer_setup.key_command c.key_command;
+      Alcotest.(check string) "repo kept" "a/b" c.repo;
+      Alcotest.(check bool)
+        "public_key" true
+        (c.public_key = Some (Keys.public mike))
   | Error e -> Alcotest.fail e
-  | Ok a ->
-      Alcotest.(check string) "seen" "abc" a.seen;
-      Alcotest.(check int) "three decisions" 3 (List.length a.decisions);
-      let acts =
-        List.map (fun (d : Signing_job.decision) -> d.act) a.decisions
-      in
-      Alcotest.(check bool)
-        "an act this binary does not know is wait, never sign" true
-        (acts = [ Signing_job.Sign; Signing_job.Wait; Signing_job.Drop ]);
-      Alcotest.(check bool)
-        "an answer without seen is refused" true
-        (Result.is_error (Signing_job.answer_of_string "{\"decisions\":[]}"))
 
-let test_signing_job_url () =
-  Alcotest.(check string)
-    "connect" "https://a/digestif/signer/decisions?wait=25"
-    (Signing_job.decisions_url ~api:"https://a" ~seen:None);
-  Alcotest.(check string)
-    "held with seen, encoded"
-    "https://a/digestif/signer/decisions?wait=25&seen=a%2Bb%3D"
-    (Signing_job.decisions_url ~api:"https://a" ~seen:(Some "a+b="))
+(* A fake Keychain: [items] is every (service, value) it holds; every call is recorded. *)
+type fake_keychain = {
+  mutable items : (string * string) list;
+  mutable calls : string list;
+  add_says : string;
+}
 
-let test_signing_job_fetch () =
-  let http status body : Signing_job.http =
-   fun ~token:_ _ -> Ok (status, body)
+let fake_io f =
+  let ok ?(stdout = "") code = Ok { Proc.code; stdout; stderr = "" } in
+  let security ?stdin args =
+    f.calls <- f.calls @ [ String.concat " " args ];
+    match args with
+    | [ "find-generic-password"; "-s"; s ] ->
+        ok (if List.mem_assoc s f.items then 0 else 44)
+    | [ "find-generic-password"; "-s"; s; "-w" ] -> (
+        match List.assoc_opt s f.items with
+        | Some v -> ok ~stdout:(v ^ "\n") 0
+        | None -> ok 44)
+    | [ "delete-generic-password"; "-s"; s ] ->
+        if List.mem_assoc s f.items then (
+          f.items <- List.remove_assoc s f.items;
+          ok 0)
+        else ok 44
+    | [ "-i" ] -> (
+        let line = Option.value stdin ~default:"" in
+        if f.add_says <> "" then ok ~stdout:f.add_says 0
+        else
+          match String.split_on_char ' ' (String.trim line) with
+          | [ "add-generic-password"; "-s"; s; "-a"; _; "-T"; "\"\""; "-w"; v ]
+            ->
+              f.items <- (s, v) :: f.items;
+              ok 0
+          | _ -> ok ~stdout:"bad line" 0)
+    | _ -> ok 1
   in
-  let fetch h =
-    Signing_job.fetch ~http:h ~api:"https://a" ~token:"dsg_x" ~seen:None
+  {
+    Signer_setup.security;
+    launchctl =
+      (fun args ->
+        f.calls <- f.calls @ [ "launchctl " ^ String.concat " " args ];
+        Ok ());
+    read_hidden = (fun () -> Error "no terminal");
+    say = ignore;
+  }
+
+(* A HOME the signing job was installed in: its plist, two pinned copies and its log. *)
+let job_home () =
+  let home = temp_dir () in
+  let dir = Signer_setup.job_dir ~home in
+  Fs.mkdir_p ~perm:0o755 dir;
+  Fs.mkdir_p ~perm:0o755 (Filename.dirname (Signer_setup.job_plist ~home));
+  List.iter
+    (fun p ->
+      Out_channel.with_open_bin p (fun oc -> Out_channel.output_string oc "x"))
+    [
+      Signer_setup.job_plist ~home;
+      Filename.concat dir "digestif-update-0.4.1";
+      Filename.concat dir "digestif-update-0.4.2";
+      Filename.concat dir "signer.log";
+    ];
+  home
+
+let setup ?config f ~home =
+  let config_path = Filename.concat home ".config/digestif/signer.json" in
+  ( config_path,
+    Signer_setup.run (fake_io f) ~signers:founders ~config ~config_path ~home
+      ~uid:501 ~user:(Some "mike") )
+
+let test_signer_setup_moves_the_key () =
+  let key = Keys.encode_secret mike in
+  let f =
+    {
+      items =
+        [ ("digestif-release-key", key); ("digestif-signer-token", "dsg_x") ];
+      calls = [];
+      add_says = "";
+    }
   in
+  let home = job_home () in
+  let config_path, r = setup f ~home in
   Alcotest.(check bool)
-    "401 is unauthorized" true
-    (fetch (http 401 "{}") = Signing_job.Unauthorized);
-  (match fetch (http 503 "busy") with
-  | Signing_job.Failed e ->
-      Alcotest.(check bool)
-        ("names the status: " ^ e) true (contains ~sub:"503" e)
-  | _ -> Alcotest.fail "a 503 is a failure");
-  match fetch (http 200 (decisions_body [ decision_json () ])) with
-  | Signing_job.Answered a -> Alcotest.(check string) "answered" "s1" a.seen
-  | _ -> Alcotest.fail "a 200 is an answer"
-
-(* The loop asks again at once after an answer, with its seen; after a failure it waits out a
-   backoff and reads every open decision again; a decision signed is not signed again; a 401 ends
-   it. *)
-let test_signing_job_loop () =
-  let answers =
-    ref
-      [
-        Signing_job.Failed "connection reset";
-        Signing_job.Answered
-          { seen = "s1"; decisions = decisions_of [ decision_json () ] };
-        Signing_job.Answered
-          { seen = "s2"; decisions = decisions_of [ decision_json () ] };
-        Signing_job.Unauthorized;
-      ]
-  in
-  let seens = ref [] in
-  let fetch ~seen =
-    seens := !seens @ [ seen ];
-    match !answers with
-    | a :: rest ->
-        answers := rest;
-        a
-    | [] -> Alcotest.fail "asked once too often"
-  in
-  let slept = ref [] in
-  let acted = ref [] in
-  let act ~settled ds =
-    let wanted = Signing_job.to_sign ~settled ds in
-    acted := !acted @ [ List.length wanted ];
-    List.map
-      (fun (d : Signing_job.decision) -> (d, Signing_job.Signed d.tag))
-      wanted
-  in
-  let result =
-    Signing_job.run ~fetch ~act
-      ~sleep:(fun s -> slept := !slept @ [ s ])
-      ~say:ignore ()
-  in
-  (match result with
-  | Ok () -> Alcotest.fail "a refused token ended nothing"
-  | Error e ->
-      Alcotest.(check bool)
-        ("says revoked: " ^ e) true
-        (contains ~sub:"revoked" e));
-  Alcotest.(check (list (option string)))
-    "connect, reconnect after the failure, then held with each seen"
-    [ None; None; Some "s1"; Some "s2" ]
-    !seens;
-  Alcotest.(check (list (float 0.))) "one backoff" [ 1. ] !slept;
-  Alcotest.(check (list int))
-    "the decision is signed once, not again on the next answer" [ 1; 0 ] !acted
-
-let job_env ?attested ?(key = mike) () =
-  let f, gh = fake_gh ?attested () in
-  let said = Buffer.create 256 in
-  let env =
-    {
-      Signing_job.gh;
-      git =
-        fake_git
-          ~shas:[ ("v0.2.1", "abc123"); ("v0.2.0", "aaa000") ]
-          ~logs:[ ("v0.2.0..v0.2.1", "Fix the digest\n") ]
-          ();
-      clone = temp_dir ();
-      signers = founders;
-      config = { Sign_next.key_command = ""; repo = "o/r"; public_key = None };
-      read_key =
-        (fun () ->
-          incr f.keys_read;
-          Ok (Keys.encode_secret key));
-      tmp = temp_dir ();
-      relay = Sign_next.no_relay;
-      cache = Attestation.no_cache;
-      say = (fun l -> Buffer.add_string said (l ^ "\n"));
-    }
-  in
-  (f, env, said)
-
-let outcomes env ds =
-  List.map snd (Signing_job.act env ~settled:[] (decisions_of ds))
-
-let test_signing_job_signs_approved () =
-  let f, env, _ = job_env () in
-  (match outcomes env [ decision_json () ] with
-  | [ Signing_job.Signed "v0.2.1" ] -> ()
-  | _ -> Alcotest.fail "the approved manifest was not signed");
-  match !(f.uploaded) with
-  | None -> Alcotest.fail "nothing was uploaded"
-  | Some path -> (
-      match
-        Release.signatures_of_string
-          (In_channel.with_open_bin path In_channel.input_all)
-      with
-      | Error e -> Alcotest.fail e
-      | Ok sigs ->
-          Alcotest.(check (list string))
-            "Mike's signature over the manifest"
-            [ Keys.public mike ]
-            (Release.valid_signers ~domain:Release.release_domain
-               (manifest_json "0.2.1") sigs))
-
-let test_signing_job_signs_nothing_else () =
-  let f, env, _ = job_env () in
-  Alcotest.(check int)
-    "wait and drop sign nothing and read nothing" 0
-    (List.length
-       (outcomes env
-          [
-            decision_json ~act:"wait" (); decision_json ~id:"d2" ~act:"drop" ();
-          ]));
-  Alcotest.(check int) "no gh call" 0 (List.length !(f.calls));
-  Alcotest.(check int)
-    "a sign without a manifest sha256 is not acted on" 0
-    (List.length (outcomes env [ decision_json ~sha:None () ]))
-
-let test_signing_job_refuses_other_manifest () =
-  let f, env, said = job_env () in
-  (match
-     outcomes env [ decision_json ~sha:(Some (manifest_sha "0.2.2")) () ]
-   with
-  | [ Signing_job.Refused (_, why) ] ->
-      Alcotest.(check bool)
-        ("names the sha256: " ^ why)
-        true
-        (contains ~sub:"not the" why)
-  | _ -> Alcotest.fail "a manifest the decision did not approve was signed");
-  Alcotest.(check bool) "nothing uploaded" true (!(f.uploaded) = None);
-  Alcotest.(check int) "the key is never read" 0 !(f.keys_read);
+    "answers the public half" true
+    (r = Ok (Keys.public mike));
   Alcotest.(check bool)
-    ("logged: " ^ Buffer.contents said)
-    true
-    (contains ~sub:"NOT SIGNED" (Buffer.contents said))
+    "the key is back and the token item is gone" true
+    (f.items = [ ("digestif-release-key", key) ]);
+  Alcotest.(check bool)
+    "the key reaches security on stdin alone" true
+    (List.for_all (fun c -> not (contains ~sub:key c)) f.calls);
+  Alcotest.(check bool)
+    "the job is booted out" true
+    (List.mem "launchctl bootout gui/501/io.digestif.signer" f.calls);
+  Alcotest.(check bool)
+    "its plist is gone" false
+    (Sys.file_exists (Signer_setup.job_plist ~home));
+  Alcotest.(check (list string))
+    "its pinned copies are gone, its log kept" [ "signer.log" ]
+    (Array.to_list (Sys.readdir (Signer_setup.job_dir ~home)));
+  match Sign_next.load_config config_path with
+  | Ok c ->
+      Alcotest.(check string)
+        "signer.json reads the item" Signer_setup.key_command c.key_command
+  | Error e -> Alcotest.fail e
 
-(* The integrity check no answer overrides: a manifest the decision approved, whose files no run
-   of the release workflow attested, is not signed. *)
-let test_signing_job_repeats_integrity () =
-  let f, env, _ = job_env ~attested:(fun _ -> false) () in
-  (match outcomes env [ decision_json () ] with
-  | [ Signing_job.Refused (_, why) ] ->
-      Alcotest.(check bool)
-        ("the integrity check: " ^ why)
-        true
-        (contains ~sub:"integrity check failed" why)
-  | _ -> Alcotest.fail "an unattested manifest was signed");
-  Alcotest.(check bool) "nothing uploaded" true (!(f.uploaded) = None);
-  Alcotest.(check int) "the key is never read" 0 !(f.keys_read)
-
-let test_signing_job_published () =
-  let f, env, _ = job_env () in
-  (match outcomes env [ decision_json ~tag:"v0.2.0" () ] with
-  | [ Signing_job.Published "v0.2.0" ] -> ()
-  | _ -> Alcotest.fail "a published version was not left alone");
-  Alcotest.(check bool) "nothing uploaded" true (!(f.uploaded) = None)
-
-let test_signing_job_outsider_key () =
-  let f, env, _ = job_env ~key:mallory () in
-  (match outcomes env [ decision_json () ] with
-  | [ Signing_job.Refused (_, why) ] ->
-      Alcotest.(check bool)
-        ("names it: " ^ why) true
-        (contains ~sub:"is not a release signer" why)
-  | _ -> Alcotest.fail "an outsider's key signed");
-  Alcotest.(check bool) "nothing uploaded" true (!(f.uploaded) = None)
-
-(* The signing job on the relay line: a relay draft against [gh], signed with Mike's key, whose
-   publication answers each of [publishes] in turn, recording the version of each call. *)
-let relay_job_env ~gh ~git ~publishes =
-  let said = Buffer.create 256 in
-  let published = ref [] in
-  let publishes = ref publishes in
-  let env =
+let test_signer_setup_refuses_before_changing () =
+  let deleted f = List.exists (String.starts_with ~prefix:"delete") f.calls in
+  let f =
     {
-      Signing_job.gh;
-      git;
-      clone = temp_dir ();
-      signers = founders;
-      config =
-        {
-          Sign_next.key_command = "";
-          repo = "o/r";
-          public_key = Some (Keys.public mike);
-        };
-      read_key = (fun () -> Ok (Keys.encode_secret mike));
-      tmp = temp_dir ();
-      relay =
-        {
-          Sign_next.relay_versions = (fun () -> None);
-          publish =
-            (fun ~manifest v ->
-              Alcotest.(check string) "the approved manifest" bytes_030 manifest;
-              published := !published @ [ Version.to_string v ];
-              match !publishes with
-              | r :: rest ->
-                  publishes := rest;
-                  r
-              | [] -> Ok ());
-        };
-      cache = Attestation.no_cache;
-      say = (fun l -> Buffer.add_string said (l ^ "\n"));
+      items = [ ("digestif-release-key", Keys.encode_secret mallory) ];
+      calls = [];
+      add_says = "";
     }
   in
-  (env, published, said)
-
-let relay_decision () =
-  decision_json ~line:"relay" ~tag:"relay-v0.3.0"
-    ~sha:(Some (Attestation.hex (Keys.hash_of_bytes bytes_030)))
-    ()
-
-(* DIG-690: a relay draft carrying every signature, this signer's among them, whose publication
-   failed is published on the next answer, never settled by the signature alone. *)
-let test_signing_job_relay_publication_retried () =
-  let f, gh = relay_gh ~signed_by:[ (53, mike); (54, roman) ] () in
-  let env, published, _ =
-    relay_job_env ~gh ~git:(relay_git f)
-      ~publishes:[ Error "gh release edit failed" ]
-  in
-  let settled = ref [] in
-  let answer () =
-    let outcomes =
-      Signing_job.act env ~settled:!settled (decisions_of [ relay_decision () ])
-    in
-    List.iter
-      (fun ((d : Signing_job.decision), o) ->
-        if Signing_job.settles o then
-          settled := (d.id, d.manifest_sha256) :: !settled)
-      outcomes;
-    List.map snd outcomes
-  in
-  (match answer () with
-  | [ Signing_job.Refused (_, why) ] ->
-      Alcotest.(check bool)
-        ("names the failed publication: " ^ why)
-        true
-        (contains ~sub:"was not published" why)
-  | _ -> Alcotest.fail "a failed publication settled the decision");
-  (match answer () with
-  | [ Signing_job.Already "relay-v0.3.0" ] -> ()
-  | _ -> Alcotest.fail "the next answer did not publish it");
-  Alcotest.(check (list string))
-    "published again on the next answer" [ "0.3.0"; "0.3.0" ] !published;
-  Alcotest.(check int) "then settled" 0 (List.length (answer ()));
-  Alcotest.(check int) "not published a third time" 2 (List.length !published)
-
-(* DIG-736: a publication that failed after GitHub's release edit (the circle announcement) leaves
-   the release published; the next answer completes the publication rather than settling the
-   decision on the published listing. *)
-let test_signing_job_relay_announcement_retried () =
-  let f, _ = relay_gh ~signed_by:[] () in
-  let published_on_github = ref false in
-  let gh args =
-    with_attest
-      (relay_answer f ~draft:(not !published_on_github)
-         ~signed_by:[ (53, mike); (54, roman) ])
-      args
-  in
-  let env, published, said =
-    relay_job_env ~gh ~git:(relay_git f)
-      ~publishes:[ Error "node write failed" ]
-  in
-  let env =
+  let home = job_home () in
+  let config_path, r = setup f ~home in
+  Alcotest.(check bool) "an outsider's key is refused" true (Result.is_error r);
+  Alcotest.(check bool) "nothing was deleted" false (deleted f);
+  Alcotest.(check bool)
+    "no signer.json written" false
+    (Sys.file_exists config_path);
+  Alcotest.(check bool)
+    "the job left as it is" true
+    (Sys.file_exists (Signer_setup.job_plist ~home));
+  let f =
     {
-      env with
-      relay =
-        {
-          env.relay with
-          publish =
-            (fun ~manifest v ->
-              (* The edit succeeds, then the announcement fails. *)
-              published_on_github := true;
-              env.relay.publish ~manifest v);
-        };
+      items = [ ("digestif-release-key", Keys.encode_secret mike) ];
+      calls = [];
+      add_says = "";
     }
   in
-  let settled = ref [] in
-  let answer () =
-    let outcomes =
-      Signing_job.act env ~settled:!settled (decisions_of [ relay_decision () ])
-    in
-    List.iter
-      (fun ((d : Signing_job.decision), o) ->
-        if Signing_job.settles o then
-          settled := (d.id, d.manifest_sha256) :: !settled)
-      outcomes;
-    List.map snd outcomes
+  let config =
+    {
+      Sign_next.pasted with
+      key_command = "cat k";
+      public_key = Some (Keys.public roman);
+    }
   in
-  (match answer () with
-  | [ Signing_job.Refused (_, why) ] ->
+  let _, r = setup ~config f ~home in
+  Alcotest.(check bool)
+    "a key signer.json does not name is refused" true (Result.is_error r);
+  Alcotest.(check bool) "nothing was deleted" false (deleted f)
+
+let test_signer_setup_add_failure_hides_the_key () =
+  let key = Keys.encode_secret mike in
+  let f =
+    {
+      items = [ ("digestif-release-key", key) ];
+      calls = [];
+      add_says = "add-generic-password: returned -25299 for " ^ key;
+    }
+  in
+  match setup f ~home:(temp_dir ()) with
+  | _, Error e ->
       Alcotest.(check bool)
-        ("names the failed announcement: " ^ why)
-        true
-        (contains ~sub:"node write failed" why)
-  | _ -> Alcotest.fail "a failed announcement settled the decision");
-  (match answer () with
-  | [ Signing_job.Published "relay-v0.3.0" ] -> ()
-  | [ o ] ->
-      Alcotest.fail (Signing_job.outcome_line o ^ "\n" ^ Buffer.contents said)
-  | _ -> Alcotest.fail "one outcome");
-  Alcotest.(check (list string))
-    "the published release's publication is completed on the next answer"
-    [ "0.3.0"; "0.3.0" ] !published;
-  Alcotest.(check int) "then settled" 0 (List.length (answer ()));
-  Alcotest.(check int) "not published a third time" 2 (List.length !published)
+        "the failure is said" true (contains ~sub:"-25299" e);
+      Alcotest.(check bool) "the key is not" false (contains ~sub:key e)
+  | _, Ok _ -> Alcotest.fail "a failed add answered Ok"
 
-(* DIG-690: two signers' jobs that listed the draft before either uploaded: the one whose fresh
-   listing after its upload shows both signatures publishes it. *)
-let test_signing_job_relay_publishes_after_race () =
-  let f, _ = relay_gh ~signed_by:[] () in
-  let listings = ref 0 in
-  let gh args =
-    let signed_by =
-      match args with
-      | [ "api"; "repos/o/r/releases?per_page=50" ] ->
-          incr listings;
-          if !listings = 1 then [] else [ (53, mike); (54, roman) ]
-      | _ -> []
-    in
-    with_attest (relay_answer f ~signed_by) args
-  in
-  let env, published, said =
-    relay_job_env ~gh ~git:(relay_git f) ~publishes:[]
-  in
-  (match
-     List.map snd
-       (Signing_job.act env ~settled:[] (decisions_of [ relay_decision () ]))
-   with
-  | [ Signing_job.Signed "relay-v0.3.0" ] -> ()
-  | [ o ] ->
-      Alcotest.fail (Signing_job.outcome_line o ^ "\n" ^ Buffer.contents said)
-  | _ -> Alcotest.fail "one outcome");
-  Alcotest.(check (list string))
-    ("published from the fresh listing: " ^ Buffer.contents said)
-    [ "0.3.0" ] !published
-
-(* A HOME whose login Keychain is a fresh one of the test's own, unlocked: `security` and the
-   Keychain calls of a program run under it read and write that Keychain alone. *)
+(* A HOME whose login Keychain is a fresh one of the test's own, unlocked: `security` run under it
+   reads and writes that Keychain alone. *)
 let keychain_home () =
   let home = temp_dir () in
   let env = [ "HOME=" ^ home ] in
   let keychains = Filename.concat home "Library/Keychains" in
   Fs.mkdir_p ~perm:0o755 keychains;
   Fs.mkdir_p ~perm:0o755 (Filename.concat home "Library/Preferences");
-  let security args =
-    match
-      Proc.run ~timeout:60. ~env (Array.of_list ("/usr/bin/security" :: args))
-    with
-    | Ok r -> r
-    | Error e -> Alcotest.fail ("security: " ^ e)
+  let security ?stdin args =
+    Proc.run ?stdin ~timeout:60. ~env
+      (Array.of_list ("/usr/bin/security" :: args))
   in
   let keychain = Filename.concat keychains "login.keychain-db" in
-  let made = security [ "create-keychain"; "-p"; "pw"; keychain ] in
-  Alcotest.(check int) ("create-keychain: " ^ made.stderr) 0 made.code;
-  let default = security [ "default-keychain" ] in
-  Alcotest.(check bool)
-    ("the default Keychain is the test's: " ^ default.stdout)
-    true
-    (Layout.contains ~sub:home default.stdout);
-  (env, security)
-
-let keychain_adopt ~env ?(args = []) handover =
-  match
-    Proc.run ~timeout:60. ~env
-      ~stdin:(Signing_job.handover_to_string handover)
-      (Array.of_list ("keychain/adopt.exe" :: Keys.public mike :: args))
-  with
-  | Ok r -> r
-  | Error e -> Alcotest.fail ("adopt: " ^ e)
+  (match security [ "create-keychain"; "-p"; "pw"; keychain ] with
+  | Ok { code = 0; _ } -> ()
+  | Ok r -> Alcotest.fail ("create-keychain: " ^ r.stderr)
+  | Error e -> Alcotest.fail e);
+  (match security [ "default-keychain" ] with
+  | Ok r ->
+      Alcotest.(check bool)
+        ("the default Keychain is the test's: " ^ r.stdout)
+        true
+        (contains ~sub:home r.stdout)
+  | Error e -> Alcotest.fail e);
+  (home, security)
 
 let on_a_mac f () = if Keystore.is_macos () then f ()
 
-(* An item another program created: `security` trusts itself alone on an item it adds. *)
-let add_foreign security ~account service =
-  let r : Proc.result =
-    security
-      [ "add-generic-password"; "-s"; service; "-a"; account; "-w"; "old" ]
+(* Through the real security tool: two key items (a pinned copy's and a hand import) and the
+   token's become one key item, added under the signer's account. *)
+let test_signer_setup_real_keychain () =
+  let home, security = keychain_home () in
+  let key = Keys.encode_secret mike in
+  let add service account value =
+    match
+      security
+        [ "add-generic-password"; "-s"; service; "-a"; account; "-w"; value ]
+    with
+    | Ok { code = 0; _ } -> ()
+    | Ok r -> Alcotest.fail ("add-generic-password: " ^ r.stderr)
+    | Error e -> Alcotest.fail e
   in
-  Alcotest.(check int) ("add-generic-password: " ^ r.stderr) 0 r.code
-
-(* adopt replaces items another program created, however many, and reads its own back silently; a
-   second adopt, handed nothing, keeps them. *)
-let test_signing_job_adopts_foreign_items () =
-  let env, security = keychain_home () in
-  add_foreign security ~account:"one" Keychain.release_key_service;
-  add_foreign security ~account:"two" Keychain.release_key_service;
-  add_foreign security ~account:"one" Keychain.signer_token_service;
-  let adopted what handover =
-    let r = keychain_adopt ~env handover in
-    Alcotest.(check int) (what ^ ": " ^ r.stderr) 0 r.code;
-    Alcotest.(check string) what (Keys.public mike) (String.trim r.stdout)
+  add "digestif-release-key" "one" key;
+  add "digestif-release-key" "two" key;
+  add "digestif-signer-token" "one" "dsg_x";
+  let io =
+    {
+      Signer_setup.security;
+      launchctl = (fun _ -> Ok ());
+      read_hidden = (fun () -> Error "no terminal");
+      say = ignore;
+    }
   in
-  adopted "replaced"
-    { Signing_job.key = Keys.encode_secret mike; token = "dsg_x" };
-  adopted "kept" { Signing_job.key = ""; token = "" };
-  List.iter
-    (fun service ->
-      let remove () =
-        (security [ "delete-generic-password"; "-s"; service ]).code
-      in
-      Alcotest.(check int) (service ^ ": one item") 0 (remove ());
-      Alcotest.(check int) (service ^ ": only one") 44 (remove ()))
-    [ Keychain.release_key_service; Keychain.signer_token_service ]
-
-(* An item that could not be replaced: the line the error names removes it, and the install after it
-   takes the pasted key. With none left, the error says to run install again and names no line. *)
-let test_signing_job_adopt_advice () =
-  let env, security = keychain_home () in
-  let handover =
-    { Signing_job.key = Keys.encode_secret mike; token = "dsg_x" }
-  in
-  let line = Keychain.remove_command Keychain.release_key_service in
-  add_foreign security ~account:"one" Keychain.release_key_service;
-  let refused = keychain_adopt ~env ~args:[ "refuse" ] handover in
-  Alcotest.(check int) "refused" 1 refused.code;
-  Alcotest.(check bool)
-    ("names the line: " ^ refused.stderr)
-    true
-    (Layout.contains ~sub:line refused.stderr);
-  (match Proc.run ~timeout:60. ~env [| "/bin/sh"; "-c"; line |] with
-  | Ok r -> Alcotest.(check int) ("the line: " ^ r.stderr) 0 r.code
+  let config_path = Filename.concat home ".config/digestif/signer.json" in
+  (match
+     Signer_setup.run io ~signers:founders ~config:None ~config_path ~home
+       ~uid:501 ~user:(Some "mike")
+   with
+  | Ok pub -> Alcotest.(check string) "the key" (Keys.public mike) pub
   | Error e -> Alcotest.fail e);
-  let gone = keychain_adopt ~env ~args:[ "refuse" ] handover in
-  Alcotest.(check bool)
-    ("nothing to remove: " ^ gone.stderr)
-    true
-    (Layout.contains ~sub:"no longer holds" gone.stderr
-    && not (Layout.contains ~sub:line gone.stderr));
-  let adopted = keychain_adopt ~env handover in
-  Alcotest.(check int) ("adopted: " ^ adopted.stderr) 0 adopted.code
-
-(* The pinned copy's signature (DIG-740): read from what codesign prints, refused without the
-   hardened runtime or with an entitlement that hands back what it takes away. *)
-let test_signing_job_hardened_check () =
-  let display flags =
-    "Executable=/x\n\
-     Identifier=main.exe\n\
-     CodeDirectory v=20500 size=12811 flags=" ^ flags
-    ^ " hashes=394+2 location=embedded\nSignature=adhoc\n"
-  in
-  Alcotest.(check (option int))
-    "the flags" (Some 0x10002)
-    (Signing_job.signature_flags (display "0x10002(adhoc,runtime)"));
-  Alcotest.(check (option int))
-    "no flags" None
-    (Signing_job.signature_flags "code object is not signed at all");
-  let check ?(entitlements = "") flags =
-    Signing_job.check_hardened ~path:"/x" ~display:(display flags) ~entitlements
+  let held service =
+    match security [ "find-generic-password"; "-s"; service ] with
+    | Ok { code = 0; stdout; _ } -> Some stdout
+    | _ -> None
   in
   Alcotest.(check bool)
-    "the runtime passes" true
-    (check "0x10002(adhoc,runtime)" = Ok ());
-  Alcotest.(check bool)
-    "the linker's ad-hoc signature is refused" true
-    (Result.is_error (check "0x20002(adhoc,linker-signed)"));
-  Alcotest.(check bool)
-    "an unsigned binary is refused" true
-    (Result.is_error
-       (Signing_job.check_hardened ~path:"/x"
-          ~display:"/x: code object is not signed at all" ~entitlements:""));
-  List.iter
-    (fun e ->
+    "no token item" true
+    (held "digestif-signer-token" = None);
+  match held "digestif-release-key" with
+  | Some attrs ->
       Alcotest.(check bool)
-        (e ^ " is refused") true
-        (Result.is_error
-           (check
-              ~entitlements:
-                ("<plist><dict><key>" ^ e ^ "</key><true/></dict></plist>")
-              "0x10002(adhoc,runtime)")))
-    Signing_job.refused_entitlements
-
-(* What signer install pins, read with the system's codesign: a copy of this test binary as the
-   linker signed it is refused, and the same copy signed with the hardened runtime is pinned. *)
-let test_signing_job_hardened_codesign () =
-  let dir = Filename.temp_dir "digestif-hardened" "" in
-  let copy = Filename.concat dir "digestif-update" in
-  Out_channel.with_open_bin copy (fun oc ->
-      Out_channel.output_string oc
-        (In_channel.with_open_bin Sys.executable_name In_channel.input_all));
-  Unix.chmod copy 0o755;
-  let ad_hoc_only =
-    (* A linker-signed binary carries no runtime; one signed some other way is signed here first. *)
-    Proc.run ~timeout:60.
-      [| "/usr/bin/codesign"; "--force"; "--sign"; "-"; copy |]
-  in
-  Alcotest.(check bool)
-    "codesign signs ad-hoc" true
-    (match ad_hoc_only with Ok { code = 0; _ } -> true | _ -> false);
-  Alcotest.(check bool)
-    "an ad-hoc signature without the runtime is refused" true
-    (Result.is_error (Signing_job.hardened copy));
-  let r =
-    Proc.run ~timeout:60.
-      [|
-        "/usr/bin/codesign";
-        "--force";
-        "--sign";
-        "-";
-        "--options";
-        "runtime";
-        copy;
-      |]
-  in
-  Alcotest.(check bool)
-    "codesign signs with the runtime" true
-    (match r with Ok { code = 0; _ } -> true | _ -> false);
-  (match Signing_job.hardened copy with
-  | Ok () -> ()
-  | Error e -> Alcotest.fail e);
-  ignore (Proc.run [| "/bin/rm"; "-rf"; dir |])
-
-let test_signing_job_install_pieces () =
-  let p =
-    Signing_job.plist ~pinned:"/Users/m/.digestif/signer/digestif-update-0.4.1"
-      ~path:"/opt/homebrew/bin:/usr/bin&x"
-      ~log:"/Users/m/.digestif/signer/signer.log"
-  in
-  List.iter
-    (fun sub ->
-      Alcotest.(check bool) ("plist holds " ^ sub) true (contains ~sub p))
-    [
-      "<string>io.digestif.signer</string>";
-      "<string>/Users/m/.digestif/signer/digestif-update-0.4.1</string>";
-      "<string>signer</string>";
-      "<string>run</string>";
-      "/usr/bin&amp;x";
-      "<key>KeepAlive</key>";
-    ];
-  Alcotest.(check bool)
-    "a token" true
-    (Signing_job.check_token " dsg_Ab-9\n" = Ok "dsg_Ab-9");
-  Alcotest.(check bool)
-    "a token with a quote is refused" true
-    (Result.is_error (Signing_job.check_token "dsg_\"x"));
-  Alcotest.(check bool)
-    "an outsider's key is refused" true
-    (Result.is_error
-       (Signing_job.check_key ~signers:founders (Keys.encode_secret mallory)));
-  let h = { Signing_job.key = "k"; token = "" } in
-  Alcotest.(check bool)
-    "the handover reads back" true
-    (Signing_job.handover_of_string (Signing_job.handover_to_string h) = Ok h);
-  let dir = temp_dir () in
-  let write n text =
-    Out_channel.with_open_bin (Filename.concat dir n) (fun oc ->
-        Out_channel.output_string oc text)
-  in
-  write "com.roman.digestif-sign.plist"
-    "<string>digestif-update</string><string>sign</string><string>--next</string>";
-  write "io.digestif.signer.plist" "digestif-update signer run --next";
-  write "com.other.plist" "nothing";
-  Alcotest.(check (list string))
-    "the sign-on-assignment job is named"
-    [ "com.roman.digestif-sign" ]
-    (Signing_job.sign_on_assignment_jobs ~dir)
+        "one key item, under the signer's account" true
+        (contains ~sub:"\"mike\"" attrs)
+  | None -> Alcotest.fail "no key item"
 
 (* The launcher at its fixed path is written once per launcher source: a release rebuilt from the
    same source leaves the bytes macOS keyed a grant to, and a change to the source replaces them.
@@ -8587,33 +8211,16 @@ let () =
           t "an unreadable document" test_relay_fold_unreadable;
           t "relay-manifest, sign and verify" test_relay_manifest_cli;
         ] );
-      ( "the signing job",
+      ( "signer setup",
         [
-          t "reads the decisions answer" test_signing_job_parses;
-          t "the request's url" test_signing_job_url;
-          t "a request's outcome" test_signing_job_fetch;
-          t "the loop" test_signing_job_loop;
-          t "signs the approved manifest" test_signing_job_signs_approved;
-          t "wait and drop sign nothing" test_signing_job_signs_nothing_else;
-          t "another manifest is refused"
-            test_signing_job_refuses_other_manifest;
-          t "repeats the integrity check" test_signing_job_repeats_integrity;
-          t "a published version" test_signing_job_published;
-          t "an outsider's key" test_signing_job_outsider_key;
-          t "a relay publication failed is retried"
-            test_signing_job_relay_publication_retried;
-          t "a relay both signed at once is published"
-            test_signing_job_relay_publishes_after_race;
-          t "a published relay's announcement is retried"
-            test_signing_job_relay_announcement_retried;
-          t "install's pieces" test_signing_job_install_pieces;
-          t "the pinned copy's signature" test_signing_job_hardened_check;
-          t "the pinned copy's signature, read by codesign"
-            (on_a_mac test_signing_job_hardened_codesign);
-          t "adopt replaces another program's items"
-            (on_a_mac test_signing_job_adopts_foreign_items);
-          t "adopt's advice unblocks install"
-            (on_a_mac test_signing_job_adopt_advice);
+          t "its pieces" test_signer_setup_pieces;
+          t "moves the key and takes the job away"
+            test_signer_setup_moves_the_key;
+          t "refuses before it changes anything"
+            test_signer_setup_refuses_before_changing;
+          t "a failed add hides the key"
+            test_signer_setup_add_failure_hides_the_key;
+          t "a real Keychain" (on_a_mac test_signer_setup_real_keychain);
         ] );
       ( "sign --next",
         [

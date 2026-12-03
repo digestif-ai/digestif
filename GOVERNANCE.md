@@ -16,18 +16,17 @@ A node installs only a release both signers signed. The keys a build trusts are 
 there, a node installs no update. A signer's take-backs (a recall, a revocation, a signer-set
 change) are written by their own `digestif-update` to the channel's addresses, `release/` on
 main, which nodes read, and the `channel` branch while the repository holds one, which nodes older
-than that move read (the repository holds none, so a take-back is written to `release/` alone); so
-each signer runs `digestif-update signer install` again once their node runs the first version that
-reads `release/` on main, and their signing job's pinned copy writes both too. Each signer makes their key with `digestif-update keygen` and keeps
+than that move read (the repository holds none, so a take-back is written to `release/` alone). Each signer makes their key with `digestif-update keygen` and keeps
 the secret in their own password manager (1Password, or the macOS Keychain behind its password),
 never in a plain file on the disk of a machine that runs a node. A signer
 signs a version with `digestif-update sign --next`, which reads the key from the password manager,
 or from a hidden prompt the signer pastes it into, into memory only, shows every commit the version adds, and asks before it signs
 ([docs/releases.md](docs/releases.md), Signing a release). Either signer may instead drop a waiting
-version there, which deletes its draft and every signature on it. A signer's unattended signatures come only from
-the signing job, which signs exactly what a decision of idempotent's signing check, or Mike's answer
-to it, approved, after repeating the integrity check itself ([docs/releases.md](docs/releases.md),
-The signing job).
+version there, which deletes its draft and every signature on it. Nothing signs unattended: a
+signer is asked when a version waits (Mike in his Inbox, Roman on the sign issue) and signs it
+themselves with `digestif-update sign --next`. idempotent's signing check reads each waiting version
+for the signer, and its reading signs nothing ([docs/releases.md](docs/releases.md), Signing a
+release).
 
 A member may pin a version (`digestif update pin <version>`) and stay on it as long as they like.
 
