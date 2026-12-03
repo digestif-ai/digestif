@@ -726,6 +726,11 @@ let page (node : Node.t) id =
 let message (node : Node.t) =
   Option.map (fun base hash -> base ^ "/feed/" ^ hash) (Server.url node)
 
+(* Where the member answers an Inbox item on this machine, for an entry the digest carries without
+   its answer links; None until the UI has answered somewhere, as [message]. DIG-746 *)
+let item_page (node : Node.t) =
+  Option.map (fun base id -> base ^ "/inbox/" ^ id) (Server.url node)
+
 (* The digest's hook (Daily_digest.machine), run inside the digest's transaction: this machine's
    stage, its lines, the Inbox part and Your agent did. *)
 let machine (node : Node.t) ~now : Digestif_daily.Daily_digest.machine =
@@ -746,5 +751,6 @@ let machine (node : Node.t) ~now : Digestif_daily.Daily_digest.machine =
       |> List.map (fun (line, path) ->
           (line, Option.map (fun base -> base ^ path) (Server.url node)));
     message = message node;
+    page = item_page node;
     told = (fun () -> List.iter (fun l -> l.tell ()) ls);
   }

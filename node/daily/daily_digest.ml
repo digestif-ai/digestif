@@ -462,13 +462,16 @@ let paused_line = "Digestif is paused."
    replaces the asks list; [agent_did] is Your agent did, the review lines of what the member's
    agent did since the last digest, each with the page on this machine of what it reviewed when the
    node knows where its UI answers. [message] is the page of a message on this machine, by its
-   envelope hash (Came in, Went out). ISS-78222 *)
+   envelope hash (Came in, Went out). ISS-78222 [page] is an Inbox item's page on this machine, by
+   the entry's [item]: an entry the digest has no room to carry with its answer links links there
+   instead (fit); None until the UI has answered somewhere. DIG-746 *)
 type machine = {
   paused : bool;
   lines : string list;
   inbox : Digest.entry list;
   agent_did : (string * string option) list;
   message : (string -> string) option;
+  page : (string -> string) option;
   told : unit -> unit;
 }
 
@@ -569,36 +572,79 @@ let bounded ~lines ~entries ~sections ~(inbox : Digest.entry list) =
     in
     (sections, take entries inbox)
 
+(* An entry carried without its answer links: its page on the member's machine, where it is
+   answered. Its ask stays open, since no link of it went out (write's [asks]). DIG-746 *)
+let page_entry page (e : Digest.entry) =
+  match e.action with
+  | Page _ -> e
+  | Pick _ ->
+      {
+        e with
+        action = Page { label = "Pick on your machine"; url = page e.item };
+      }
+  | Acknowledge _ ->
+      {
+        e with
+        action = Page { label = "Open on your machine"; url = page e.item };
+      }
+
 (* The digest [write] signs from the first bounds whose encoding fits: the caps, then half of
    each until only the counts are left. Once a halving fits, the most Inbox entries that fit at those
    lines, up to the count before it, are found by bisection, since an answer link is a sealed pick
    whose size turns on how its recipients are named (Seal_naming): a halving alone would leave
-   whatever room a shorter name frees unused. Answers the digest and the Inbox entries it carries. *)
-let fit ~sections ~inbox write =
-  let attempt ~lines ~entries =
+   whatever room a shorter name frees unused.
+
+   With [page], an entry's answer links go before the entry does (DIG-746): the bounds are cut as if
+   every entry were carried as its page on the member's machine alone, a few hundred bytes against
+   kilobytes of links, and then the most entries, first in order, that keep their links within the
+   append are found by bisection. The rest link to their page, so the member sees every open item
+   up to the cap and answers those on their machine. Answers the digest and the Inbox entries it
+   carries. *)
+let fit ?page ~sections ~inbox write =
+  let attempt ~linked ~lines ~entries =
+    let inbox =
+      match page with
+      | Some page when linked < entries ->
+          List.mapi
+            (fun i e -> if i < linked then e else page_entry page e)
+            inbox
+      | _ -> inbox
+    in
     let sections, inbox = bounded ~lines ~entries ~sections ~inbox in
     let (w : Digest.written) = write ~sections ~inbox in
     if Digest.encoded_bytes w <= Digest.max_bytes then Ok (w, inbox)
     else Error w
   in
-  (* [fits] is the digest at [lo] entries; [hi] entries is the first count not yet known to fit. *)
-  let rec most ~lines ~fits ~lo ~hi =
-    if hi - lo <= 1 then fits
+  (* [fits] is the digest at [lo]; [hi] is the first count not yet known to fit. *)
+  let rec most f ~fits ~lo ~hi =
+    if hi - lo <= 1 then (fits, lo)
     else
       let mid = (lo + hi) / 2 in
-      match attempt ~lines ~entries:mid with
-      | Ok r -> most ~lines ~fits:r ~lo:mid ~hi
-      | Error _ -> most ~lines ~fits ~lo ~hi:mid
+      match f mid with
+      | Ok r -> most f ~fits:r ~lo:mid ~hi
+      | Error _ -> most f ~fits ~lo ~hi:mid
   in
+  let bare = if page = None then max_int else 0 in
+  let total = List.length inbox in
   let rec go ~lines ~entries ~before =
-    match attempt ~lines ~entries with
-    | Ok r -> (
-        match before with
-        | None -> Ok r
-        | Some b ->
-            Ok
-              (most ~lines ~fits:r ~lo:entries
-                 ~hi:(min b (List.length inbox) + 1)))
+    match attempt ~linked:bare ~lines ~entries with
+    | Ok r ->
+        let r, entries =
+          match before with
+          | None -> (r, min entries total)
+          | Some b ->
+              most
+                (fun n -> attempt ~linked:bare ~lines ~entries:n)
+                ~fits:r ~lo:entries
+                ~hi:(min b total + 1)
+        in
+        if page = None then Ok r
+        else
+          Ok
+            (fst
+               (most
+                  (fun k -> attempt ~linked:k ~lines ~entries)
+                  ~fits:r ~lo:0 ~hi:(entries + 1)))
     | Error w ->
         if lines = 0 && entries = 0 then
           Error
@@ -721,7 +767,10 @@ let write ?machine (node : Node.t) ~now =
           let created_at = Time_fmt.of_unix now in
           let naming = Seal_naming.of_log node.log in
           let* w, inbox =
-            fit ~sections ~inbox (fun ~sections ~inbox ->
+            fit
+              ?page:(Option.bind machine (fun (m : machine) -> m.page))
+              ~sections ~inbox
+              (fun ~sections ~inbox ->
                 Digest.write ~naming ~device_key ~seq ?prev ~epoch:fold.epoch
                   ~created_at ~date:(local_date now) ~to_
                   ~subject:(subject ~now) ~sections ~inbox ~mail_key

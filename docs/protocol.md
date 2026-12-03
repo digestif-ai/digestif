@@ -1142,6 +1142,14 @@ the count before the halving. An entry's answer links are sealed picks, each abo
 per recipient named by digest (Naming a recipient by its digest), so a digest naming by digest
 carries more of them: of fifty open asks, eight entries against five by key. DIG-202 DIG-697
 
+**An entry's answer links go before the entry does.** Once the node's UI has answered at an
+address, a digest is cut as if every Inbox entry were carried as its page alone, and then the first
+entries in order keep their answer links while the append still fits; every entry past them is
+carried with `page`, its page on the member's machine (`Pick on your machine` for a choice, `Open
+on your machine` for a notice), where it is answered. Its ask stays open, since no link of it went
+out. Of fifty open asks named by key, a digest lists twenty entries, four of them with answer
+links. DIG-746
+
 **The Inbox part**, `"inbox"`, lists every Draft and New item of the
 member's, the count the Inbox tab shows, Draft first and then the newest. An item they have opened
 is Read and stays on the Inbox page only.
@@ -1168,6 +1176,8 @@ is Read and stays on the Inbox page only.
 - A choice carries `options`, each with an answer link that picks it (Answer links), and `default`
   and `deadline` as the choice has them. A `suggestion` choice is picked blind on the note's
   approval page, so it carries `page` instead.
+- A choice or a notice the digest has no room to carry with its links carries `page` instead
+  (A digest fits one append).
 - A notice carries `acknowledge`, one answer link that writes its Acknowledge (Items, Picks).
 - A local item never leaves the machine as an envelope, so nothing can answer it from the mail: the
   digest carries its title, which says only a count (`1 new repository waits for you on your

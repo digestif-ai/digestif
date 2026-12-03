@@ -1234,6 +1234,7 @@ let on_your_machine () =
       inbox = [];
       agent_did = [];
       message = None;
+      page = None;
       told = (fun () -> incr told);
     }
   in
@@ -1901,6 +1902,93 @@ let digest_naming_carries_more_answer_links () =
        by_digest by_key)
     true (by_digest > by_key)
 
+(* DIG-746: past the entries whose answer links fit, a digest carries each further open ask as its
+   page on the member's machine alone, up to the Inbox cap, and the asks behind those entries stay
+   open: no link of theirs went out. *)
+let digest_links_the_rest_to_their_page () =
+  let c = make_circle () in
+  ready c;
+  for i = 1 to 50 do
+    queue c (ask (Printf.sprintf "Introduce Phong to Andrey, number %d?" i))
+  done;
+  let base = "http://127.0.0.1:7070/inbox/" in
+  let member_key =
+    ok (Seal.published_of_key (ok (Node.encryption_key c.host.node)))
+  in
+  let machine ~now : Daily_digest.machine =
+    {
+      paused = false;
+      lines = [];
+      inbox = Daily_digest.asks_inbox c.host.node ~now ~member_key;
+      agent_did = [];
+      message = None;
+      page = Some (fun id -> base ^ id);
+      told = ignore;
+    }
+  in
+  let _, p = ok (Daily.run ~transport:c.net ~machine c.host.node) in
+  let w = Option.get (ok p.digest) in
+  let row =
+    List.find
+      (fun (r : Log.row) -> r.hash = w.digest)
+      (Log.of_kind c.host.node.log "digest")
+  in
+  Alcotest.(check bool)
+    "the digest fits one append" true
+    (Node.encoded_bytes row.signed <= Digest.max_bytes);
+  let entries =
+    match ok (Seal.member "inbox" (email_of c w.digest)) with
+    | `List l -> l
+    | _ -> Alcotest.fail "inbox"
+  in
+  let has k e = match e with `Assoc kv -> List.mem_assoc k kv | _ -> false in
+  let linked = List.filter (has "options") entries in
+  let paged = List.filter (has "page") entries in
+  Alcotest.(check int)
+    "the Inbox lists as many entries as its cap" Daily_digest.max_inbox_entries
+    (List.length entries);
+  Alcotest.(check bool)
+    (Printf.sprintf "more entries (%d) than carry links (%d)"
+       (List.length entries) (List.length linked))
+    true
+    (List.length linked > 0 && List.length linked < List.length entries);
+  Alcotest.(check int)
+    "every other entry is its page" (List.length entries)
+    (List.length linked + List.length paged);
+  List.iter
+    (fun e ->
+      let item = ok (Seal.string_member "item" e) in
+      let page = ok (Seal.member "page" e) in
+      Alcotest.(check string)
+        "a linkless entry points at its page" (base ^ item)
+        (ok (Seal.string_member "url" page)))
+    paged;
+  Alcotest.(check int)
+    "the digest carries the linked asks alone" (List.length linked)
+    (List.length w.asks);
+  let paged_items =
+    List.map (fun e -> ok (Seal.string_member "item" e)) paged
+  in
+  List.iter
+    (fun (a : Asks.t) ->
+      match a.envelope with
+      | Some h when List.mem h paged_items ->
+          Alcotest.(check (option string))
+            "the ask behind a linkless entry stays open" None a.answer;
+          Alcotest.(check bool)
+            "nor is it recorded as carried" false (List.mem h w.asks)
+      | _ -> ())
+    (Asks.list c.host.node.log);
+  Alcotest.(check int)
+    "every linkless entry is an open ask" (List.length paged)
+    (List.length
+       (List.filter
+          (fun (a : Asks.t) ->
+            match a.envelope with
+            | Some h -> List.mem h paged_items && a.answer = None
+            | None -> false)
+          (Asks.list c.host.node.log)))
+
 (* DIG-697: the node names each X-Wing recipient by its key's digest once every relay it syncs with
    reports a relay release whose Worker and phone app find one (Seal_naming.first_relay), and by the
    key until then: the digest, its mail request and the node's choice for an ask alike. The mailing
@@ -2144,6 +2232,8 @@ let () =
           Alcotest.test_case "fits one append" `Quick digest_fits_one_append;
           Alcotest.test_case "naming by digest carries more answer links" `Quick
             digest_naming_carries_more_answer_links;
+          Alcotest.test_case "the rest link to their page" `Quick
+            digest_links_the_rest_to_their_page;
           Alcotest.test_case "a refused digest is written again" `Quick
             refused_digest_is_written_again;
           Alcotest.test_case "mail waits for the relay" `Quick
