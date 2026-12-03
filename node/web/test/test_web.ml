@@ -4536,10 +4536,18 @@ let session_cwd_protected_unopened () =
   let read folders =
     asked := [];
     let j = judging () in
+    (* The fixture is home, so the walk for enclosing books stops at it and never lists the
+       machine's temp folder the fixture sits in, whose size is not this case's. *)
+    let saved = Sys.getenv_opt "HOME" in
     let titles =
-      Sources.session_titles ~root:"/" ~history:(at "absent.jsonl") ~judging:j
-        ~keeps_out:(Sources.outside_chosen_protected ~home ~folders)
-        ~since:0. projects
+      Fun.protect
+        ~finally:(fun () -> Option.iter (Unix.putenv "HOME") saved)
+        (fun () ->
+          Unix.putenv "HOME" home;
+          Sources.session_titles ~root:"/" ~history:(at "absent.jsonl")
+            ~judging:j
+            ~keeps_out:(Sources.outside_chosen_protected ~home ~folders)
+            ~since:0. projects)
     in
     (titles, !(j.unjudged))
   in
