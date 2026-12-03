@@ -10,6 +10,10 @@
    day whatever it holds, so a reader can tell a node that stopped reading from one with nothing new
    to say. That is a few envelopes a day against the relay's 500.
 
+   Each reading's TCC requests are only those since the previous reading (Service_health keeps the
+   window's end), so a reading that is not written hands its requests on: they are kept in the
+   log's config ([k_pending]) and folded into every later reading until one is written.
+
    A relay that predates the kind answers it 422 malformed, which the node reads as a refusal for
    good and records as an open dropped_own fault. So nothing is written until every relay this node
    syncs with has reported a relay_version at or past [first_relay] (Relay_deploy.Lag, read at most
@@ -91,8 +95,87 @@ let due ~now ~(public : Yojson.Safe.t) (last : (string * Yojson.Safe.t) option)
             && Yojson.Safe.to_string (comparable body)
                <> Yojson.Safe.to_string (comparable public))
 
+(* The TCC requests read but not yet written: the [tcc] object of the readings no envelope carried,
+   their requests oldest first. *)
+let k_pending = "service_share_pending_tcc"
+
+(* The most requests carried from one written reading to the next; the oldest go first. *)
+let max_pending = 200
+
+let pending (log : Log.t) =
+  match Log.get_config log k_pending with
+  | None -> None
+  | Some s -> (
+      match Yojson.Safe.from_string s with
+      | `Assoc _ as j -> Some j
+      | _ | (exception Yojson.Json_error _) -> None)
+
+(* [j]'s [tcc] object, when the TCC was read. *)
+let read_tcc (j : Yojson.Safe.t) =
+  match j with
+  | `Assoc f -> (
+      match List.assoc_opt "tcc" f with
+      | Some (`Assoc t as tcc) when List.assoc_opt "read" t = Some (`Bool true)
+        ->
+          Some tcc
+      | _ -> None)
+  | _ -> None
+
+let requests_of (tcc : Yojson.Safe.t) =
+  match tcc with
+  | `Assoc t -> (
+      match List.assoc_opt "requests" t with Some (`List l) -> l | _ -> [])
+  | _ -> []
+
+let rec drop n l =
+  if n <= 0 then l else match l with [] -> [] | _ :: r -> drop (n - 1) r
+
+(* [public] with [carried]'s requests ahead of its own and its window starting where [carried]'s
+   did; [None] when [public]'s TCC was not read, which leaves nothing to fold them into. *)
+let with_carried ~(carried : Yojson.Safe.t) (public : Yojson.Safe.t) =
+  match (public, read_tcc public) with
+  | `Assoc f, Some (`Assoc t as tcc) ->
+      let all = requests_of carried @ requests_of tcc in
+      let all = drop (List.length all - max_pending) all in
+      let since =
+        match carried with `Assoc c -> List.assoc_opt "since" c | _ -> None
+      in
+      let tcc =
+        `Assoc
+          (List.map
+             (fun (k, v) ->
+               match (k, since) with
+               | "since", Some s -> (k, s)
+               | "requests", _ -> (k, `List all)
+               | _ -> (k, v))
+             t)
+      in
+      Some
+        (`Assoc
+           (List.map (fun (k, v) -> if k = "tcc" then (k, tcc) else (k, v)) f))
+  | _ -> None
+
+(* [public] with the requests earlier readings left unwritten folded in, and whether it carries
+   them (true too when none were left). *)
+let carry (log : Log.t) (public : Yojson.Safe.t) =
+  match pending log with
+  | None -> (public, true)
+  | Some carried -> (
+      match with_carried ~carried public with
+      | Some p -> (p, true)
+      | None -> (public, false))
+
+(* Keep [body]'s TCC requests for the next reading, when it was read and holds any; a reading whose
+   TCC was not read leaves what is kept as it is. *)
+let hold (log : Log.t) (body : Yojson.Safe.t) =
+  match read_tcc body with
+  | Some tcc when requests_of tcc <> [] ->
+      Log.set_config log k_pending (Yojson.Safe.to_string tcc)
+  | _ -> ()
+
 (* Write [public] when it is due and every relay accepts the kind; [Ok None] otherwise, and for a
-   node that is not an admitted member yet. *)
+   node that is not an admitted member yet. A reading that is not written keeps its TCC requests
+   for the next one. *)
 let publish ?(now = Unix.gettimeofday ()) (node : Node.t)
     (public : Yojson.Safe.t) =
   let fold = Node.fold node in
@@ -100,18 +183,38 @@ let publish ?(now = Unix.gettimeofday ()) (node : Node.t)
     ( Log.get_config node.log Node.k_identity,
       Log.get_config node.log Node.k_device )
   with
-  | Some me, Some device when Fold.identity_of fold device = Some me ->
-      if not (relays_accept node.log) then Ok None
-      else if not (due ~now ~public (newest_of node.log ~author:device)) then
-        Ok None
-      else Result.map (fun (h, _) -> Some h) (Node.write node ~kind public)
+  | Some me, Some device when Fold.identity_of fold device = Some me -> (
+      let public, carried = carry node.log public in
+      if not (relays_accept node.log) then (
+        hold node.log public;
+        Ok None)
+      else if not (due ~now ~public (newest_of node.log ~author:device)) then (
+        hold node.log public;
+        Ok None)
+      else
+        match
+          Node.write node ~created_at:(Time_fmt.of_unix now) ~kind public
+        with
+        | Ok (h, _) ->
+            if carried then Log.unset_config node.log k_pending;
+            Ok (Some h)
+        | Error e ->
+            hold node.log public;
+            Error e)
   | _ -> Ok None
 
 (* Every admitted device's newest reading, newest first: the member's card name, the device key,
-   when it was written, and the reading. A device the fold does not admit is left out. *)
+   when it was written, and the reading. A device the fold does not admit is left out, and only a
+   reading the feed believes counts (View.believed: its author in force when it wrote, so nothing
+   past a revoke's cutoff, and on no side of a fork), so one it does not believe never stands in for
+   the device's newest believed reading. *)
 let members (node : Node.t) : Yojson.Safe.t =
   let fold = Node.fold node in
-  let rows = List.sort newest_first (Log.of_kind node.log kind) in
+  let rows =
+    Log.of_kind node.log kind
+    |> List.filter (View.believed node.log fold)
+    |> List.sort newest_first
+  in
   let seen = Hashtbl.create 16 in
   `List
     (List.filter_map

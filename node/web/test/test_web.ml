@@ -482,7 +482,9 @@ let service_share () =
   Alcotest.(check bool)
     "a day on, the same reading is written again" true
     (ok
-       (Service_share.publish ~now:(now +. 90000.) n
+       (Service_share.publish
+          ~now:(now +. 7200. +. 86460.)
+          n
           (reading ~reason:"OS_REASON_CODESIGNING" ()))
     <> None)
 
@@ -10874,6 +10876,121 @@ let second_device n p =
           ~role:Bodies.Device));
   { p with p_device = key; p_seq = 1; p_prev = None }
 
+(* A TCC request read in a reading the hourly limit holds back is written with the next reading
+   that is due, though that reading's own window holds none. DIG-729 *)
+let service_share_carries_held_requests () =
+  let n = demo () in
+  let module L = Digestif_relay_deploy.Lag in
+  if Log.relays n.log = [] then Log.add_relay n.log "https://relay-1.example";
+  List.iter
+    (fun (r : Log.relay_row) -> L.store n.log ~url:r.url (Some "0.2.5"))
+    (Log.relays n.log);
+  let reading ~since requests =
+    `Assoc
+      [
+        ("read_at", `String "2027-01-15T00:00:00.000Z");
+        ("release", `String "0.3.26");
+        ( "tcc",
+          `Assoc
+            [
+              ("read", `Bool true);
+              ("since", `String since);
+              ("requests", `List requests);
+            ] );
+      ]
+  in
+  let request =
+    `Assoc
+      [
+        ("at", `String "2027-01-15T00:05:00.000Z");
+        ("kind", `String "request");
+        ("identifier", `String "ai.digestif.node");
+      ]
+  in
+  let newest_requests () =
+    let rows =
+      List.sort Service_share.newest_first
+        (Log.of_kind n.log Service_share.kind)
+    in
+    Yojson.Safe.Util.(
+      to_list
+        (member "requests"
+           (member "tcc" (Option.get (List.hd rows).signed.body))))
+  in
+  let now = Unix.gettimeofday () in
+  Alcotest.(check bool)
+    "the first reading, with no request, is written" true
+    (ok
+       (Service_share.publish ~now n
+          (reading ~since:"2027-01-14T23:00:00.000Z" []))
+    <> None);
+  Alcotest.(check bool)
+    "a request within the hour waits" true
+    (ok
+       (Service_share.publish ~now:(now +. 300.) n
+          (reading ~since:"2027-01-15T00:00:00.000Z" [ request ]))
+    = None);
+  Alcotest.(check bool)
+    "the next window, empty, waits too" true
+    (ok
+       (Service_share.publish ~now:(now +. 600.) n
+          (reading ~since:"2027-01-15T00:05:00.000Z" []))
+    = None);
+  Alcotest.(check bool)
+    "after the hour, an empty window still carries the held request" true
+    (ok
+       (Service_share.publish ~now:(now +. 3700.) n
+          (reading ~since:"2027-01-15T00:10:00.000Z" []))
+    <> None);
+  Alcotest.(check int) "the held request" 1 (List.length (newest_requests ()));
+  Alcotest.(check bool)
+    "written once, it is not carried again" true
+    (ok
+       (Service_share.publish ~now:(now +. 7500.) n
+          (reading ~since:"2027-01-15T01:00:00.000Z" []))
+    <> None);
+  Alcotest.(check int) "no request" 0 (List.length (newest_requests ()))
+
+(* A device's reading past its revoke's cutoff is not its newest reading; the one inside it is.
+   DIG-729 *)
+let service_share_members_skip_past_cutoff () =
+  let n = demo () in
+  let quinn = join_peer n "Quinn Ross" in
+  let quinn2 = second_device n quinn in
+  let reading reason =
+    `Assoc
+      [
+        ("release", `String "0.3.26");
+        ( "last_exit",
+          `Assoc [ ("read", `Bool true); ("reason", `String reason) ] );
+      ]
+  in
+  ignore
+    (peer_write n quinn2 ~created_at:(hours_ago 2.) Service_share.kind
+       (reading "inside"));
+  ignore
+    (peer_write n quinn "revoke"
+       (Bodies.make_revoke ~by:quinn.p_identity
+          ~target:(Keys.public quinn2.p_device)
+          ~after_seq:[ (Keys.public quinn2.p_device, 1) ]
+          ~mail_read:[]));
+  ignore
+    (peer_write n quinn2 ~created_at:(hours_ago 1.) Service_share.kind
+       (reading "past"));
+  let device = Keys.public quinn2.p_device in
+  let of_device =
+    List.filter
+      (fun m -> Yojson.Safe.Util.(to_string (member "device" m)) = device)
+      (Yojson.Safe.Util.to_list (Service_share.members n))
+  in
+  Alcotest.(check (list string))
+    "the reading inside the cutoff" [ "inside" ]
+    (List.map
+       (fun m ->
+         Yojson.Safe.Util.(
+           to_string (member "reason" (member "last_exit" (member "service" m)))))
+       of_device)
+
 (* DIG-810: the ideas a credit names, as (title, quote) pairs. *)
 let credit_ideas ?quote title detail =
   List.map
@@ -19786,6 +19903,10 @@ let () =
           Alcotest.test_case "deny list for the phone" `Quick deny_share;
           Alcotest.test_case "service reading for the circle" `Quick
             service_share;
+          Alcotest.test_case "service reading: held requests are carried" `Quick
+            service_share_carries_held_requests;
+          Alcotest.test_case "service reading: nothing past a revoke's cutoff"
+            `Quick service_share_members_skip_past_cutoff;
           Alcotest.test_case "api" `Quick api;
           Alcotest.test_case "the Inbox: drafts and sending" `Quick
             inbox_drafts_and_sending;
