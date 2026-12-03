@@ -1456,6 +1456,19 @@ let signer_run ~once =
       (Printf.sprintf
          "The signing job reads %s's decisions as %s, signing on %s." api pub
          config.repo);
+    (* A copy pinned before releases carried the hardened runtime still runs, and says so: only
+       signer install from a release that carries it moves the Keychain's trust off this copy. *)
+    (match
+       Signing_job.hardened
+         (try Unix.realpath Sys.executable_name
+          with Unix.Unix_error _ -> Sys.executable_name)
+     with
+    | Ok () -> ()
+    | Error e ->
+        say_stamped
+          ("WARNING: " ^ e
+         ^ ". Run ~/.local/bin/digestif-update signer install once your node \
+            holds such a release."));
     let env () =
       {
         Signing_job.gh;
@@ -1527,6 +1540,7 @@ let signer_install () =
     let pinned = Signing_job.pinned_path ~version in
     Fs.mkdir_p ~perm:0o755 (Signing_job.signer_dir ());
     if not (Sys.file_exists pinned) then copy_file ~src:self ~dst:pinned;
+    let* () = Signing_job.hardened pinned in
     let signers = signers_now () in
     let* key =
       if Keychain.holds Keychain.release_key_service then Ok ""

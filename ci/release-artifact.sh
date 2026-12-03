@@ -119,11 +119,25 @@ fi
 
 out="$root/dist/$version/digestif-$platform.tar.gz"
 mkdir -p "$(dirname "$out")"
-"$bin/digestif-update" bundle --binary "$bin/digestif" --update-binary "$bin/digestif-update" \
+# The digestif-update the archive and the release carry. On macOS it is signed with the hardened
+# runtime (ci/hardened-runtime.sh): the signing job's Keychain items trust the copy a signer pins,
+# and dyld must not load into it what the environment that starts it names. Signed here, before
+# the archive is packed and before the release's manifest hashes it; dune's own output is
+# read-only, so the copy is signed.
+update="$bin/digestif-update"
+if [ "$os" = darwin ]; then
+  update="$root/dist/$version/digestif-update-$platform"
+  rm -f "$update"
+  cp "$bin/digestif-update" "$update"
+  "$root/ci/hardened-runtime.sh" sign "$update"
+fi
+"$update" bundle --binary "$bin/digestif" --update-binary "$update" \
   --behaviors "$root/behaviors" --runtime "$runtime" --out "$out"
 # The signer's tool from the same build, also beside the archive: ci/release-check.sh stages the
 # archive with it, and the draft release carries it as digestif-update-<platform> for
 # `ci/release.sh signatures`. The archive's own bin/digestif-update is the one a signer signs the
 # NEXT version with.
-cp "$bin/digestif-update" "$root/dist/$version/digestif-update-$platform"
+if [ "$update" != "$root/dist/$version/digestif-update-$platform" ]; then
+  cp "$update" "$root/dist/$version/digestif-update-$platform"
+fi
 echo "$out"

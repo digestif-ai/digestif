@@ -627,7 +627,9 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    `runtime/` through `ci/node-runtime.sh`: the official build pinned, with each platform's
    sha256, in `ci/node-runtime.json`, so moving to another Node.js is an edit of that file. It then
    stages each archive on a fresh machine with `ci/release-check.sh`, which runs `digestif-update
-   stage-test`: the checks a node runs on a release it stages (below). On Linux that machine is a
+   stage-test`: the checks a node runs on a release it stages (below). On macOS the build signs
+   `digestif-update` with the hardened runtime (`ci/hardened-runtime.sh`, The signing job) and the
+   check refuses a binary without it. On Linux that machine is a
    container holding no Node.js, so a release that leans on a `node` found on `PATH` fails there.
 3. Only when every platform passed does it leave a **draft** GitHub release `v<version>` holding
    every archive, every platform's `digestif-update` as `digestif-update-<platform>`, `install.sh`
@@ -1072,6 +1074,21 @@ the pinned copy chooses its PATH and environment, and neither chooses the progra
 handed to, its certificate store, a proxy or a `.curlrc`. What the copy signs is bounded by its own code: only a manifest a
 decision fetched with the signer token approved, whose files the release workflow attested at the
 tag, and whose sha256 matches.
+
+The macOS `digestif-update` is signed with the hardened runtime, ad-hoc: the arm64 linker's own
+signature carries none, and dyld loads into such a binary every library `DYLD_INSERT_LIBRARIES`
+names, so a process running as the signer could start the pinned copy with its own code inside and
+read both items with no prompt. `ci/release-artifact.sh` re-signs the binary with
+`ci/hardened-runtime.sh` before the archive is packed and the manifest hashes it, and
+`ci/release-check.sh` refuses a release whose `digestif-update`, beside the archive or in it,
+lacks the runtime. `signer install` reads the copy it pins with `/usr/bin/codesign` and pins none
+signed without the runtime, nor one carrying an entitlement that hands back what it takes away
+(`com.apple.security.cs.allow-dyld-environment-variables`,
+`com.apple.security.cs.disable-library-validation`, `com.apple.security.get-task-allow`); `signer
+run` from a copy pinned before that says so in the log, and only `signer install` from a release
+that carries the runtime moves the items off it. `gh` and `git` are the ones on the job's PATH:
+they receive neither the key nor the token, and a planted `gh` could only misreport an upload of
+a signature that is public anyway.
 
 `signer install` sets it up, once, from the `digestif-update` the node holds:
 

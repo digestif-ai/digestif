@@ -580,6 +580,95 @@ let check_key ~signers printed =
     Ok (Keys.encode_secret secret, pub)
   else Error (Printf.sprintf "the key %s is not a release signer" pub)
 
+(* THE PINNED COPY'S SIGNATURE. The Keychain items trust the pinned copy by its code identity, and
+   whoever starts it chooses its environment. A binary signed without the hardened runtime has
+   dyld honour DYLD_INSERT_LIBRARIES, so a process running as the signer could load its own code
+   inside the trusted copy and read the items with no prompt; the release signs digestif-update
+   with the runtime (ci/release-artifact.sh), and `signer install` pins no copy without it, nor one
+   carrying an entitlement that gives that back. DIG-740 *)
+
+(* CS_RUNTIME, the code directory flag codesign prints as "runtime". *)
+let cs_runtime = 0x10000
+
+(* Each hardened runtime exception that would let a process running as the signer reach inside
+   the pinned copy: dyld's environment, any library loaded, a debugger attached. *)
+let refused_entitlements =
+  [
+    "com.apple.security.cs.allow-dyld-environment-variables";
+    "com.apple.security.cs.disable-library-validation";
+    "com.apple.security.get-task-allow";
+  ]
+
+(* The code directory flags `codesign -dv` printed: "flags=0x10002(adhoc,runtime)". *)
+let signature_flags display =
+  let marker = "flags=0x" in
+  let n = String.length marker and m = String.length display in
+  let rec find i =
+    if i + n > m then None
+    else if String.sub display i n = marker then Some (i + n)
+    else find (i + 1)
+  in
+  Option.bind (find 0) (fun start ->
+      let stop = ref start in
+      while
+        !stop < m
+        &&
+        match display.[!stop] with
+        | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
+        | _ -> false
+      do
+        incr stop
+      done;
+      if !stop = start then None
+      else int_of_string_opt ("0x" ^ String.sub display start (!stop - start)))
+
+(* Whether a signature, as `codesign -dv` ([display]) and `codesign -d --entitlements -`
+   ([entitlements]) print it, keeps a process running as the signer out of [path]. *)
+let check_hardened ~path ~display ~entitlements =
+  match signature_flags display with
+  | None ->
+      Error
+        (Printf.sprintf "codesign printed no signature flags for %s: %s" path
+           (String.trim display))
+  | Some flags when flags land cs_runtime = 0 ->
+      Error
+        (Printf.sprintf
+           "%s is signed without the hardened runtime, so dyld would load \
+            libraries its environment names into the copy the Keychain trusts; \
+            install a release signed with it"
+           path)
+  | Some _ -> (
+      match
+        List.filter
+          (fun sub -> Layout.contains ~sub entitlements)
+          refused_entitlements
+      with
+      | [] -> Ok ()
+      | named ->
+          Error
+            (Printf.sprintf
+               "%s carries %s, which lets another process reach inside the \
+                copy the Keychain trusts"
+               path
+               (String.concat " and " named)))
+
+(* [path]'s signature read with the system's codesign (never one the PATH names) and checked. *)
+let hardened ?(run = Proc.run ~timeout:60.) path =
+  let codesign args =
+    match run (Array.of_list (("/usr/bin/codesign" :: args) @ [ path ])) with
+    | Ok { Proc.code = 0; stdout; stderr } -> Ok (stdout ^ stderr)
+    | Ok { code; stderr; _ } ->
+        Error
+          (Printf.sprintf
+             "codesign could not read the signature of %s (exit %d): %s" path
+             code (String.trim stderr))
+    | Error e -> Error ("codesign: " ^ e)
+  in
+  (* codesign -d writes what it displays to stderr. *)
+  let* display = codesign [ "-dv" ] in
+  let* entitlements = codesign [ "-d"; "--entitlements"; "-"; "--xml" ] in
+  check_hardened ~path ~display ~entitlements
+
 (* What `signer install` hands the pinned copy on stdin: each value given at install, or empty
    for one the pinned copy reads from the item already in the Keychain. *)
 type handover = { key : string; token : string }

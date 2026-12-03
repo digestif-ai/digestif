@@ -7767,6 +7767,86 @@ let test_signing_job_adopt_advice () =
   let adopted = keychain_adopt ~env handover in
   Alcotest.(check int) ("adopted: " ^ adopted.stderr) 0 adopted.code
 
+(* The pinned copy's signature (DIG-740): read from what codesign prints, refused without the
+   hardened runtime or with an entitlement that hands back what it takes away. *)
+let test_signing_job_hardened_check () =
+  let display flags =
+    "Executable=/x\n\
+     Identifier=main.exe\n\
+     CodeDirectory v=20500 size=12811 flags=" ^ flags
+    ^ " hashes=394+2 location=embedded\nSignature=adhoc\n"
+  in
+  Alcotest.(check (option int))
+    "the flags" (Some 0x10002)
+    (Signing_job.signature_flags (display "0x10002(adhoc,runtime)"));
+  Alcotest.(check (option int))
+    "no flags" None
+    (Signing_job.signature_flags "code object is not signed at all");
+  let check ?(entitlements = "") flags =
+    Signing_job.check_hardened ~path:"/x" ~display:(display flags) ~entitlements
+  in
+  Alcotest.(check bool)
+    "the runtime passes" true
+    (check "0x10002(adhoc,runtime)" = Ok ());
+  Alcotest.(check bool)
+    "the linker's ad-hoc signature is refused" true
+    (Result.is_error (check "0x20002(adhoc,linker-signed)"));
+  Alcotest.(check bool)
+    "an unsigned binary is refused" true
+    (Result.is_error
+       (Signing_job.check_hardened ~path:"/x"
+          ~display:"/x: code object is not signed at all" ~entitlements:""));
+  List.iter
+    (fun e ->
+      Alcotest.(check bool)
+        (e ^ " is refused") true
+        (Result.is_error
+           (check
+              ~entitlements:
+                ("<plist><dict><key>" ^ e ^ "</key><true/></dict></plist>")
+              "0x10002(adhoc,runtime)")))
+    Signing_job.refused_entitlements
+
+(* What signer install pins, read with the system's codesign: a copy of this test binary as the
+   linker signed it is refused, and the same copy signed with the hardened runtime is pinned. *)
+let test_signing_job_hardened_codesign () =
+  let dir = Filename.temp_dir "digestif-hardened" "" in
+  let copy = Filename.concat dir "digestif-update" in
+  Out_channel.with_open_bin copy (fun oc ->
+      Out_channel.output_string oc
+        (In_channel.with_open_bin Sys.executable_name In_channel.input_all));
+  Unix.chmod copy 0o755;
+  let ad_hoc_only =
+    (* A linker-signed binary carries no runtime; one signed some other way is signed here first. *)
+    Proc.run ~timeout:60.
+      [| "/usr/bin/codesign"; "--force"; "--sign"; "-"; copy |]
+  in
+  Alcotest.(check bool)
+    "codesign signs ad-hoc" true
+    (match ad_hoc_only with Ok { code = 0; _ } -> true | _ -> false);
+  Alcotest.(check bool)
+    "an ad-hoc signature without the runtime is refused" true
+    (Result.is_error (Signing_job.hardened copy));
+  let r =
+    Proc.run ~timeout:60.
+      [|
+        "/usr/bin/codesign";
+        "--force";
+        "--sign";
+        "-";
+        "--options";
+        "runtime";
+        copy;
+      |]
+  in
+  Alcotest.(check bool)
+    "codesign signs with the runtime" true
+    (match r with Ok { code = 0; _ } -> true | _ -> false);
+  (match Signing_job.hardened copy with
+  | Ok () -> ()
+  | Error e -> Alcotest.fail e);
+  ignore (Proc.run [| "/bin/rm"; "-rf"; dir |])
+
 let test_signing_job_install_pieces () =
   let p =
     Signing_job.plist ~pinned:"/Users/m/.digestif/signer/digestif-update-0.4.1"
@@ -8527,6 +8607,9 @@ let () =
           t "a published relay's announcement is retried"
             test_signing_job_relay_announcement_retried;
           t "install's pieces" test_signing_job_install_pieces;
+          t "the pinned copy's signature" test_signing_job_hardened_check;
+          t "the pinned copy's signature, read by codesign"
+            (on_a_mac test_signing_job_hardened_codesign);
           t "adopt replaces another program's items"
             (on_a_mac test_signing_job_adopts_foreign_items);
           t "adopt's advice unblocks install"
