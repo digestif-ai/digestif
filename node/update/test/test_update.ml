@@ -8059,6 +8059,58 @@ let test_service_health_says_what_it_could_not_read () =
       ^ " could not run: codesign: not found"))
     [ "cdhash"; "why" ] r
 
+(* A window holding more requests than one reading keeps: the cap drops other apps' requests, never
+   Digestif's own, since the next window starts where this one ended and a dropped request is
+   never read again. DIG-723 *)
+let test_service_health_cap_keeps_own_requests () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let line i message =
+    Yojson.Safe.to_string
+      (`Assoc
+         [
+           ( "timestamp",
+             `String (Printf.sprintf "2026-12-02 17:%02d:00.000000-0500" i) );
+           ("eventMessage", `String message);
+         ])
+  in
+  let other i =
+    line (i mod 60)
+      (Printf.sprintf
+         "Request: { kTCCCodeIdentityIdentifier = \"com.other%d\"; \
+          kTCCCodeIdentityPath = \"/Applications/Other%d.app\"; }"
+         i i)
+  in
+  let own =
+    line 59
+      (Printf.sprintf
+         "Request: { kTCCCodeIdentityIdentifier = \"digestif_launcher.exe\"; \
+          kTCCCodeIdentityPath = \"%s\"; }"
+         (Launcher.path dir))
+  in
+  let log = String.concat "\n" (List.init 60 other @ [ own ]) in
+  let ops = service_machine ~log:(Ok log) () in
+  let r = Service_health.read ~ops ~release:"0.3.11" dir in
+  let local = Service_health.to_json r in
+  let requests =
+    Yojson.Safe.Util.to_list (member [ "tcc"; "requests" ] local)
+  in
+  Alcotest.(check int)
+    "the reading keeps its cap" Service_health.max_requests
+    (List.length requests);
+  check_json "and counts what it dropped" (`Int 11) [ "tcc"; "more" ] local;
+  check_json "the oldest other requests are kept, in order"
+    (`String "/Applications/Other0.app") [ "path" ] (List.hd requests);
+  check_json "Digestif's own request, after the cap's worth of others, is kept"
+    (`String (Launcher.path dir))
+    [ "path" ]
+    (List.nth requests (List.length requests - 1));
+  let public = Service_health.public_json ~home:None ~dir r in
+  let shared = Yojson.Safe.Util.to_list (member [ "tcc"; "requests" ] public) in
+  Alcotest.(check int) "and reaches the circle" 1 (List.length shared);
+  check_json "named relative to the data directory"
+    (`String "launcher/Digestif") [ "path" ] (List.hd shared)
+
 (* The public form the node sends to its circle: Digestif's own facts, every path relative to the
    data directory, and no other app's TCC request. DIG-678 *)
 let test_service_health_public_form () =
@@ -8351,6 +8403,8 @@ let () =
             test_service_health_says_what_it_could_not_read;
           t "the service health's public form keeps the machine home"
             test_service_health_public_form;
+          t "the TCC cap drops other apps' requests, never Digestif's own"
+            test_service_health_cap_keeps_own_requests;
           t "health.json carries the service reading"
             test_health_carries_the_service_reading;
           t "health.json says whether the node holds the hybrid key"

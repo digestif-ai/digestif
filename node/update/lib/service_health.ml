@@ -75,7 +75,9 @@ let default_ops () =
 
 let codesigning = "OS_REASON_CODESIGNING"
 
-(* The most requests one reading keeps; the rest are counted. *)
+(* The most requests one reading keeps; the rest are counted. Digestif's own requests are kept
+   before any other app's (keep_requests), so the cap never drops the request a reading exists to
+   report. *)
 let max_requests = 50
 
 (* How far back a TCC window reaches: the first reading looks back a day, and a node that was off
@@ -269,7 +271,41 @@ let tcc_since ~now last =
   | Some t when t <= now -> Float.max t (now -. longest_window)
   | _ -> now -. first_window
 
-let read_tcc ops ~since =
+let inside ~dir p =
+  let under d =
+    let d = if String.ends_with ~suffix:"/" d then d else d ^ "/" in
+    String.starts_with ~prefix:d p
+  in
+  let real = try Unix.realpath dir with Unix.Unix_error _ -> dir in
+  under dir || under real
+
+(* Whether a request is Digestif's own: its code identity, or the binary that made it, lies inside
+   the data directory. *)
+let own_request ~dir r =
+  let is p = Option.fold ~none:false ~some:(inside ~dir) p in
+  is r.path || is r.accessing
+
+(* At most max_requests of [all], oldest first: Digestif's own requests take the room first (the
+   newest of them when even they do not fit), and other apps' requests fill what is left, oldest
+   first. A window is read once (read saves its end as the next window's start), so a request
+   dropped here is never reported; dropping another app's keeps Digestif's own. *)
+let keep_requests ~own all =
+  let owned = List.length (List.filter own all) in
+  let skip_owned = max 0 (owned - max_requests) in
+  let room = max 0 (max_requests - owned) in
+  let rec go ~owned_seen ~others acc = function
+    | [] -> List.rev acc
+    | r :: rest when own r ->
+        let acc = if owned_seen >= skip_owned then r :: acc else acc in
+        go ~owned_seen:(owned_seen + 1) ~others acc rest
+    | r :: rest ->
+        if others < room then
+          go ~owned_seen ~others:(others + 1) (r :: acc) rest
+        else go ~owned_seen ~others acc rest
+  in
+  go ~owned_seen:0 ~others:0 [] all
+
+let read_tcc ops ~dir ~since =
   match
     output ops
       [|
@@ -288,7 +324,7 @@ let read_tcc ops ~since =
   | Ok (stdout, _) ->
       let all = requests_of_ndjson stdout in
       let n = List.length all in
-      let requests = List.filteri (fun i _ -> i < max_requests) all in
+      let requests = keep_requests ~own:(own_request ~dir) all in
       Read { since; requests; more = n - List.length requests }
 
 (* health-service.json: what the next reading compares with. *)
@@ -405,7 +441,7 @@ let read ?(ops = default_ops ()) ~release dir =
           )
   in
   let since = tcc_since ~now memory.tcc_until in
-  let tcc = read_tcc ops ~since in
+  let tcc = read_tcc ops ~dir ~since in
   let memory =
     match tcc with
     | Read _ -> { memory with tcc_until = Some now }
@@ -511,14 +547,6 @@ let to_json t =
    - the cdhash and the last exit are carried as they are: they name Digestif's own launcher and
      job. *)
 
-let inside ~dir p =
-  let under d =
-    let d = if String.ends_with ~suffix:"/" d then d else d ^ "/" in
-    String.starts_with ~prefix:d p
-  in
-  let real = try Unix.realpath dir with Unix.Unix_error _ -> dir in
-  under dir || under real
-
 let relative ~dir p =
   let cut d =
     let d = if String.ends_with ~suffix:"/" d then d else d ^ "/" in
@@ -561,12 +589,6 @@ let scrub ~dir ~home why =
   match home with
   | Some h when String.length h > 1 -> replace_all ~sub:h ~by:"~" why
   | _ -> why
-
-(* Whether a request is Digestif's own: its code identity, or the binary that made it, lies inside
-   the data directory. *)
-let own_request ~dir r =
-  let is p = Option.fold ~none:false ~some:(inside ~dir) p in
-  is r.path || is r.accessing
 
 let public_json ?(home = Sys.getenv_opt "HOME") ~dir t =
   let reading f = function
