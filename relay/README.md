@@ -125,7 +125,7 @@ sets `keep_vars`, so a `wrangler deploy` keeps the `HOME_ROOT` the deployment ho
 
 ## Building and testing
 
-Node.js 23.6 or later (the conformance suite runs `.ts` files directly) and npm.
+Node.js 24.7 or later (the conformance suite runs `.ts` files directly and uses ML-KEM from `node:crypto`) and npm.
 
     npm ci
     npm run check        # wrangler types, tsc, eslint

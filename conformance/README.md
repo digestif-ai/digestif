@@ -2,7 +2,7 @@
 
 Executable versions of every line under "Conformance cases" in [docs/protocol.md](../docs/protocol.md),
 run against any relay over HTTP and against any node through a small adapter command. It is
-TypeScript with no runtime dependencies: Node 23.6 or later runs the `.ts` files directly.
+TypeScript with no runtime dependencies: Node 24.7 or later runs the `.ts` files directly (24.7 is the first with `crypto.encapsulate` and `crypto.decapsulate`, which `src/sealing.ts` uses for X-Wing).
 
 | Piece | What it is |
 |---|---|

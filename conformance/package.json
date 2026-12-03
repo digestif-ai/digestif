@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=23.6"
+    "node": ">=24.7"
   },
   "bin": {
     "digestif-conformance": "bin/digestif-conformance.ts"
