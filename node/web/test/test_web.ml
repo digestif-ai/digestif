@@ -14293,6 +14293,54 @@ let inbox_seals_per_card () =
     "too many readers" "too_many_readers"
     (s "code" (match list e with e :: _ -> e | [] -> `Null))
 
+(* DIG-732: a named item within Seal.max_recipients whose sealed body still passes the relay's
+   append limit (fifteen readers and a long detail) is refused before it is signed, and its draft
+   stays a draft; it is never stored as sent for the sync to drop as too_large. *)
+let inbox_refuses_an_item_over_the_append_limit () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let readers =
+    List.init (Digestif_mail.Seal.max_recipients - 1) (fun i ->
+        Keys.public (join_peer n (Printf.sprintf "Guest %d" i)).p_identity)
+  in
+  let draft detail =
+    let st, d =
+      call ~meth:"POST"
+        ~body:
+          (`Assoc
+             [
+               ("kind", `String "notice");
+               ("circle", `Bool false);
+               ("members", `List (List.map (fun i -> `String i) readers));
+               ("title", `String "To many");
+               ("detail", `String detail);
+             ])
+        "items"
+    in
+    Alcotest.(check int) "drafted" 201 st;
+    s "id" d
+  in
+  let items () = List.length (Log.of_kind n.log "item") in
+  let before = items () in
+  let id = draft (String.make 12_000 'x') in
+  let st, e = call ~meth:"POST" ("items/" ^ id ^ "/send") in
+  Alcotest.(check int) "refused" 422 st;
+  Alcotest.(check bool)
+    "says it is over the limit" true
+    (contains
+       (s "message" (match list e with e :: _ -> e | [] -> `Null))
+       "bytes a relay takes");
+  Alcotest.(check int) "nothing signed" before (items ());
+  let st, d = call ("items/" ^ id) in
+  Alcotest.(check int) "kept" 200 st;
+  Alcotest.(check string) "still a draft" "draft" (s "status" d);
+  (* Positive control: the same readers with a short detail are sealed and signed. *)
+  let id = draft "Thanks." in
+  let st, _ = call ~meth:"POST" ("items/" ^ id ^ "/send") in
+  Alcotest.(check int) "a short one is sent" 201 st;
+  Alcotest.(check int) "and signed" (before + 1) (items ())
+
 (* ISS-52613: a prompt suggestion is a choice to its judges. Written on New item it is a draft until
    sent, addressed to the judges it names with its author taken out, and sealed to them; it is never
    picked on the item. One that reaches a judge waits in their Inbox, links to the note waiting in
@@ -17284,14 +17332,15 @@ let adoption_refusals () =
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
   adoption_on n;
-  (* A title past the envelope cap: the credit signs, its record would not fit. *)
+  (* A title past the envelope cap: the credit itself would not fit a relay's append, so it is
+     refused before it is signed (DIG-732), and no record is written for it. *)
   let big = String.make 70_000 'x' in
   let id =
     adoption_draft n pia ~about:note
       ("Ada is adopting your idea: " ^ big)
       "Taken in."
   in
-  Alcotest.(check int) "credit sent past the cap" 201 (adoption_send n id);
+  Alcotest.(check int) "credit refused past the cap" 422 (adoption_send n id);
   Alcotest.(check int) "no record past the cap" 0 (List.length (adoption_own n));
   (* Positive control: a plain credit in the same node writes its record. *)
   let id =
@@ -20022,6 +20071,8 @@ let () =
             inbox_reply_about;
           Alcotest.test_case "the Inbox seals to each reader's card" `Quick
             inbox_seals_per_card;
+          Alcotest.test_case "an item over the append limit stays a draft"
+            `Quick inbox_refuses_an_item_over_the_append_limit;
           Alcotest.test_case "the Inbox agent" `Quick inbox_agent;
           Alcotest.test_case "the Inbox agent's source paragraph" `Quick
             inbox_agent_source;

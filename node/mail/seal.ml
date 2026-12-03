@@ -128,7 +128,9 @@ let published_of_key (k : Crypto.encryption_key) =
 (* The most X-Wing recipients a body names. Each X-Wing entry is about 3.2 KB of JSON (a
    1622-character key and a 1494-character encapsulation) and a relay takes 64 KiB of envelope and
    body (Relay limits), so sixteen entries leave the envelope and the body's own fields about 14 KB;
-   a body to more readers would be refused too_large for good, so its writer refuses it first. *)
+   a body to more readers would be refused too_large for good, so its writer refuses it first. A
+   body within the count can still pass the limit on a long plaintext: Node.write refuses the
+   envelope before it is stored, so the writer keeps its draft. *)
 let max_recipients = 16
 let draw_xwing () = Mail_crypto.random 64
 

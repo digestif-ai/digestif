@@ -1011,7 +1011,10 @@ operator, a machine that holds none yet takes it from the phrase (`digestif hybr
 pages and its `health.json` say so), and a phone
 paired with a `p1` code pairs again. A body names at most 16 recipients: each X-Wing entry is about
 3.2 KB of JSON and a relay takes 64 KiB of envelope and body (Relay limits), so a writer refuses a
-named item, approval or Keep to more readers than that before it signs.
+named item, approval or Keep to more readers than that before it signs. A body within that count can
+still pass the limit on long words, so a writer measures the signed envelope too and refuses one over
+`max_envelope_bytes` before it stores or appends it: what it was writing stays unsent (a draft stays a
+draft), never written and then dropped as `too_large`.
 
 A reader finds its own key in `recipients`, an `xwing:` key's entry by the key or by its digest,
 preferring its `xwing:` key's entry when the body names both of its keys, recomputes `W`, unwraps `K`

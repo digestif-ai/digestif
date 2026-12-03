@@ -4191,7 +4191,7 @@ module Inbox = struct
 
   (* DIG-808: an adoption record's envelope may not pass the relay's 65,536 bytes; the envelope
      around the body is well under [envelope_overhead]. *)
-  let envelope_cap = 65_536
+  let envelope_cap = Node.max_envelope_bytes
   let envelope_overhead = 2_048
 
   (* Who may read the source [about] and is still admitted now, apart from this node's member: a

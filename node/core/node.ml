@@ -272,6 +272,28 @@ let store t (sg : Envelope.signed) =
 let writing = Mutex.create ()
 let signing t f = Mutex.protect writing (fun () -> Log.transaction t.log f)
 
+(* The largest append a relay takes by default, envelope and body (spec/digestif-relay.json,
+   max_envelope_bytes; relay/src/env.ts). *)
+let max_envelope_bytes = 65_536
+
+(* The bytes a relay measures of [sg]: the append's body, as Relay_client.append sends it. *)
+let encoded_bytes (sg : Envelope.signed) =
+  String.length (Yojson.Safe.to_string (Envelope.signed_to_json sg))
+
+(* An envelope over [max_envelope_bytes] is refused too_large by every relay, for good, and the sync
+   then drops it (drop_refused): what it carried would be lost after its writer was told it went out.
+   It is refused here instead, before it is stored, so the writer keeps what it was writing (a
+   draft stays a draft) and says why. *)
+let fits_append sg =
+  let n = encoded_bytes sg in
+  if n <= max_envelope_bytes then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "Signed, this would be %d bytes, over the %d bytes a relay takes: \
+          shorten it or address fewer members."
+         n max_envelope_bytes)
+
 (* Write the next envelope of [key]'s chain into the log. It reaches the relays on the next sync,
    which pushes every envelope of ours a relay does not hold. [created_at] is the envelope's signed
    time, now by default: a caller that judged something against a time (an answer against its
@@ -284,6 +306,7 @@ let write t ?(key_name = "device") ?created_at ~kind body =
       let sg =
         Envelope.create ~key ~seq ?prev ?created_at ~epoch:f.epoch ~kind body
       in
+      let* () = fits_append sg in
       Ok (store t sg, sg))
 
 (* A member who runs a relay adds it here and publishes a relay message naming it, which every other

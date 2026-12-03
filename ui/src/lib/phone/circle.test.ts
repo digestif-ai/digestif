@@ -17,7 +17,7 @@ import {
 import { denyLayer, findEnrollment, items, itemClosed, itemDone, pausedSince, view, type PhoneItem } from './circle.ts';
 import { extend } from './log.ts';
 import type { Enrollment } from './keystore.ts';
-import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody, REPAIR_WORDS } from './phone.ts';
+import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody, MAX_ENVELOPE_BYTES, overAppendLimit, REPAIR_WORDS } from './phone.ts';
 import type { Stored } from './relay.ts';
 
 // The phone's Inbox read straight off envelopes (docs/protocol.md, Items, Picks): the member's
@@ -568,6 +568,19 @@ describe('the phone reads circle items and questions, and answers a question', (
     expect(again.answers).toHaveLength(1);
     expect(again.answers[0]).toMatchObject({ author: me.identity, text: 'Sure', voice: 'person' });
     expect(itemDone(again)).toBe(true);
+  });
+
+  it('refuses to append a signed answer a relay would refuse as too_large, and passes one within the limit (DIG-732)', async () => {
+    const { me, ada, log, e } = await circle();
+    await log.write(ada, 'item', {
+      to: [me.identity],
+      sealed: await sealed([me.enc.publicRaw, ada.enc.publicRaw], { kind: 'question', title: 'Long?', detail: '' })
+    });
+    const read = find(await items(e, log.all), 'Long?');
+    const short = await itemAnswerBody(e, read, 'Sure');
+    expect(overAppendLimit({ envelope: {}, body: short })).toBeUndefined();
+    const long = await itemAnswerBody(e, read, 'x'.repeat(MAX_ENVELOPE_BYTES));
+    expect(overAppendLimit({ envelope: {}, body: long })).toMatch(/over the 65536 bytes a relay takes/);
   });
 
   it('refuses an empty answer, an answer to anything but a question, and a reader with no card', async () => {

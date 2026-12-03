@@ -128,10 +128,31 @@ async function write(p: Extract<Phone, { stage: 'paired' }>, kind: string, body:
   const now = await sync(p.keys);
   const { seq, prev } = chainEnd(p.keys, now.ok ? now.data.map((h) => h.stored) : p.envelopes);
   const { signed, hash } = await signEnvelope(p.keys.signing, p.keys.ed25519, { seq, prev, epoch: c.data.epoch, kind }, body);
+  const tooLarge = overAppendLimit(signed);
+  if (tooLarge !== undefined) return tooLarge;
   const r = await append(p.keys, signed);
   if (r.ok) return undefined;
   const after = await sync(p.keys);
   return after.ok && after.data.some((h) => h.stored.hash === hash) ? undefined : r.message;
+}
+
+/** The largest append a relay takes by default, envelope and body (spec/digestif-relay.json, max_envelope_bytes). */
+export const MAX_ENVELOPE_BYTES = 65_536;
+
+/**
+ * Why [signed] is not appended: a relay refuses an append over [MAX_ENVELOPE_BYTES] as too_large,
+ * which a named answer to many readers with long words reaches, since each reader's hybrid entry is
+ * about 3.2 KB. The node refuses the same before it signs (Node.write).
+ */
+export function overAppendLimit(signed: unknown): string | undefined {
+  const bytes = new TextEncoder().encode(JSON.stringify(signed)).length;
+  return bytes <= MAX_ENVELOPE_BYTES
+    ? undefined
+    : 'Signed, this answer would be ' +
+        String(bytes) +
+        ' bytes, over the ' +
+        String(MAX_ENVELOPE_BYTES) +
+        ' bytes a relay takes: shorten it.';
 }
 
 /** Write the member's pick on one choice, or their Acknowledge on one notice, from this phone. */
