@@ -68,6 +68,26 @@ let reported (log : Log.t) url : string option option =
   | [ [| v |] ] -> Some (Log.text_opt v)
   | _ -> None
 
+(* Whether every relay this node syncs with last reported [min] or a newer release: false with no
+   relay, and for a relay never read, reporting none, or reporting what is not a version. A writer
+   whose readers include every relay (and every phone, whose app its mailing relay serves) waits on
+   this before it writes what only a newer relay reads (Service_share, Seal_naming). *)
+let every_relay_at_least (log : Log.t) min =
+  let at_least v =
+    match (U.Version.of_string v, U.Version.of_string min) with
+    | Ok v, Ok min -> U.Version.compare v min >= 0
+    | _ -> false
+  in
+  match Log.relays log with
+  | [] -> false
+  | relays ->
+      List.for_all
+        (fun (r : Log.relay_row) ->
+          match reported log r.url with
+          | Some (Some v) -> at_least v
+          | _ -> false)
+        relays
+
 (* Whether [url]'s version was read within [reread] of [now]. A read time in the future (a clock
    moved back) is stale, so a wrong clock never stops the reads. *)
 let fresh (log : Log.t) ~now url =

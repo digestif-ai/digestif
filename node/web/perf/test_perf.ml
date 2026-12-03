@@ -250,10 +250,11 @@ let add_items (n : Node.t) =
       for i = 1 to inbox_items do
         let kind = if i mod 2 = 0 then "question" else "notice" in
         let to_, keys =
-          if kind = "question" then (Item.Circle, [])
+          if kind = "question" then (Item.Circle, Item.no_keys)
           else
             ( Item.Members [ me ],
-              [ Result.get_ok (Digestif_mail.Seal.published_of_key enc) ] )
+              Item.sealing ~naming:Digestif_mail.Seal.By_key
+                [ Result.get_ok (Digestif_mail.Seal.published_of_key enc) ] )
         in
         let item : Digestif_web.Item.t =
           {
@@ -282,7 +283,7 @@ let add_items (n : Node.t) =
             (Result.get_ok
                (Node.write n ~kind:"item_answer"
                   (Digestif_web.Item.answer_body ~item:hash ~to_:Item.Circle
-                     ~keys:[] ~text:"An answer." ~voice:"person")))
+                     ~keys:Item.no_keys ~text:"An answer." ~voice:"person")))
       done)
 
 (* [ended_approvals] ended approvals this member started and declined, the newest first, as the
@@ -441,9 +442,11 @@ let add_approvals (n : Node.t) =
                  ( "sealed",
                    Item.seal
                      ~keys:
-                       [
-                         Result.get_ok (Digestif_mail.Seal.published_of_key enc);
-                       ]
+                       (Item.sealing ~naming:Digestif_mail.Seal.By_key
+                          [
+                            Result.get_ok
+                              (Digestif_mail.Seal.published_of_key enc);
+                          ])
                      (Approval.request_to_json
                         {
                           kind = Invite;

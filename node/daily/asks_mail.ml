@@ -77,7 +77,7 @@ let item_json (a : Asks.t) : Yojson.Safe.t =
       ]
     @ opt "deadline" a.lapses_at)
 
-let item_body ~identity ~member_key (a : Asks.t) =
+let item_body ~naming ~identity ~member_key (a : Asks.t) =
   if List.length a.options < 2 then
     Error ("ask " ^ a.key ^ " has one option; a choice needs two")
   else
@@ -86,5 +86,6 @@ let item_body ~identity ~member_key (a : Asks.t) =
          [
            ("to", `List [ `String identity ]);
            ( "sealed",
-             Seal.seal_published ~recipients:[ member_key ] (item_json a) );
+             Seal.seal_published ~naming ~recipients:[ member_key ]
+               (item_json a) );
          ])

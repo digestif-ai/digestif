@@ -461,7 +461,7 @@ export const nodeCases: Case<NodeContext>[] = [
     id: "node.seal.hybrid-only",
     covers: LINES.sealing,
     title:
-      "A node seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key rather than sealing to its X25519 key",
+      "A node seals a new body to each recipient's X-Wing key alone, under the hybrid alg, naming each entry by its key's digest, and refuses a recipient that publishes no hybrid key rather than sealing to its X25519 key",
     async run(context) {
       const readers = [0, 1].map(() => ({ encryption: EncryptionKey.random(), hybrid: HybridKey.random() }));
       const plaintext: Json = { option: "yes", tag: context.world.tag };
@@ -472,8 +472,8 @@ export const nodeCases: Case<NodeContext>[] = [
       equal(body.alg, HYBRID_ALG, "the sealed value's alg");
       equal(
         (body.recipients ?? []).map((r) => String(r.key)).sort(),
-        readers.map((r) => r.hybrid.key).sort(),
-        "its recipient entries: each reader's X-Wing key, and no X25519 key",
+        readers.map((r) => r.hybrid.digest).sort(),
+        "its recipient entries: each reader's X-Wing key's digest, and no X25519 key",
       );
       for (const r of readers) {
         equal(openSealed(out.sealed, r.encryption, r.hybrid), plaintext, "a reader opens it with its X-Wing key");

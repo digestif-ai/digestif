@@ -243,6 +243,14 @@ test("seals hybrid to the X-Wing key each recipient publishes, and takes no hold
   assert.deepEqual(await openSealed(a.sealing.privateKey, a.x25519, both, a.hybrid), { q: 1 });
   assert.deepEqual(await openSealed(b.sealing.privateKey, b.x25519, both, b.hybrid), { q: 1 });
   await assert.rejects(openSealed(a.sealing.privateKey, a.x25519, both), /not sealed to this key/);
+  // DIG-697: named by each key's digest, it opens the same.
+  const byDigest = await sealPublished([pub(a), pub(b)], { q: 2 }, { byDigest: true });
+  assert.deepEqual(
+    byDigest.recipients.map((r) => r.key),
+    [await xwingDigest(a.hybrid.public), await xwingDigest(b.hybrid.public)],
+  );
+  assert.deepEqual(await openSealed(a.sealing.privateKey, a.x25519, byDigest, a.hybrid), { q: 2 });
+  assert.deepEqual(await openSealed(b.sealing.privateKey, b.x25519, byDigest, b.hybrid), { q: 2 });
   assert.equal(published(undefined), undefined);
   assert.equal(published("xwing:nope"), undefined);
   assert.equal(published(keyTextX25519(a.x25519)), undefined);

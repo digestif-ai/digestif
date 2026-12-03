@@ -28,26 +28,10 @@ let first_relay = "0.2.5"
 let hour = 3600.
 let day = 86400.
 
-let version_at_least v =
-  match
-    ( Digestif_update.Version.of_string v,
-      Digestif_update.Version.of_string first_relay )
-  with
-  | Ok v, Ok min -> Digestif_update.Version.compare v min >= 0
-  | _ -> false
-
 (* Whether every relay this node syncs with reports a version that accepts the kind; false with no
    relay, and for a relay never read or reporting none. *)
 let relays_accept (log : Log.t) =
-  match Log.relays log with
-  | [] -> false
-  | relays ->
-      List.for_all
-        (fun (r : Log.relay_row) ->
-          match Digestif_relay_deploy.Lag.reported log r.url with
-          | Some (Some v) -> version_at_least v
-          | _ -> false)
-        relays
+  Digestif_relay_deploy.Lag.every_relay_at_least log first_relay
 
 let newest_first (a : Log.row) (b : Log.row) =
   match compare b.signed.envelope.created_at a.signed.envelope.created_at with

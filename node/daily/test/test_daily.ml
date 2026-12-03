@@ -602,7 +602,7 @@ let digest_end_to_end () =
   ignore
     (ok
        (Node.write c.host.node ~kind:"decision"
-          (Ask.pick_body
+          (Ask.pick_body ~naming:Seal.By_digest
              ~keys:[ ok (Seal.published_of_key enc) ]
              ~item:ask_hash ~option:"no")));
   let _, p = run c c.host in
@@ -1072,7 +1072,8 @@ let lapse () =
   ignore
     (ok
        (Node.write c.roman.node ~kind:"decision"
-          (Ask.pick_body ~keys:[ host_key ] ~item:ask_hash ~option:"yes")));
+          (Ask.pick_body ~naming:Seal.By_key ~keys:[ host_key ] ~item:ask_hash
+             ~option:"yes")));
   ignore (ok (Sync.sync ~transport:c.net c.roman.node));
   let _, p = run c c.host in
   Alcotest.(check int) "open until it lapses" 0 (List.length p.settled);
@@ -1867,6 +1868,127 @@ let relay_versions_are_recorded () =
     "past it the relay is asked again" (Some (Some "0.3.0"))
     (Lag.reported c.host.node.log "https://b.test")
 
+(* DIG-697: an answer link is a sealed pick, about 1.6 KB shorter per recipient named by digest, so
+   a digest of fifty open asks carries more Inbox entries once every relay finds a digest; the cut
+   (Daily_digest.fit) finds the most that fit rather than halving past them. *)
+let digest_naming_carries_more_answer_links () =
+  let carried version =
+    let c = make_circle () in
+    ready c;
+    List.iter (fun (r : Fake_relay.t) -> r.relay_version <- version) c.relays;
+    sync_and_record ~now:(Unix.gettimeofday () +. (2. *. Lag.reread)) c c.host;
+    for i = 1 to 50 do
+      queue c (ask (Printf.sprintf "Introduce Phong to Andrey, number %d?" i))
+    done;
+    let w =
+      Option.get
+        (ok (Daily_digest.write c.host.node ~now:(Unix.gettimeofday ())))
+    in
+    let row =
+      List.find
+        (fun (r : Log.row) -> r.hash = w.digest)
+        (Log.of_kind c.host.node.log "digest")
+    in
+    Alcotest.(check bool)
+      "the digest fits one append" true
+      (Node.encoded_bytes row.signed <= Digest.max_bytes);
+    List.length w.asks
+  in
+  let by_key = carried None in
+  let by_digest = carried (Some Seal_naming.first_relay) in
+  Alcotest.(check bool)
+    (Printf.sprintf "by digest (%d entries) carries more than by key (%d)"
+       by_digest by_key)
+    true (by_digest > by_key)
+
+(* DIG-697: the node names each X-Wing recipient by its key's digest once every relay it syncs with
+   reports a relay release whose Worker and phone app find one (Seal_naming.first_relay), and by the
+   key until then: the digest, its mail request and the node's choice for an ask alike. The mailing
+   relay opens either and mails the digest. *)
+let recipient_names (sealed : Yojson.Safe.t) =
+  match ok (Seal.member "recipients" sealed) with
+  | `List l -> List.map (fun e -> ok (Seal.string_member "key" e)) l
+  | _ -> Alcotest.fail "recipients is not a list"
+
+let named_by prefix sealed =
+  List.for_all (String.starts_with ~prefix) (recipient_names sealed)
+
+let writers_name_by_digest_once_every_relay_finds_it () =
+  let check_naming what named = Alcotest.(check bool) what true named in
+  let written c =
+    let w =
+      Option.get
+        (ok (Daily_digest.write c.host.node ~now:(Unix.gettimeofday ())))
+    in
+    let digest =
+      match
+        List.find_opt
+          (fun (r : Log.row) -> r.hash = w.digest)
+          (Log.of_kind c.host.node.log "digest")
+      with
+      | Some { signed = { body = Some b; _ }; _ } -> ok (Seal.member "sealed" b)
+      | _ -> Alcotest.fail "the digest is stored"
+    in
+    let request =
+      match
+        List.find_opt
+          (fun (r : Store.mail_request) -> r.digest = w.digest)
+          (Store.mail_requests c.host.node.log)
+      with
+      | Some r -> ok (Seal.member "sealed" r.request)
+      | None -> Alcotest.fail "the mail request is kept"
+    in
+    let item =
+      match Log.of_kind c.host.node.log "item" with
+      | { signed = { body = Some b; _ }; _ } :: _ -> ok (Seal.member "sealed" b)
+      | _ -> Alcotest.fail "the ask is appended as a choice"
+    in
+    (digest, request, item)
+  in
+  let set c v =
+    List.iter (fun (r : Fake_relay.t) -> r.relay_version <- v) c.relays;
+    sync_and_record ~now:(Unix.gettimeofday () +. (2. *. Lag.reread)) c c.host
+  in
+  (* A relay before the release that finds a digest: every entry is named by its key. *)
+  let c = make_circle () in
+  ready c;
+  set c (Some "0.2.7");
+  Alcotest.(check bool)
+    "named by key while a relay is older" true
+    (Seal_naming.of_log c.host.node.log = Seal.By_key);
+  queue c (ask "Lunch?");
+  let digest, request, item = written c in
+  check_naming "the digest names its recipients by key"
+    (named_by "xwing:" digest);
+  check_naming "the mail request names the relay by key"
+    (named_by "xwing:" request);
+  check_naming "the choice names the member by key" (named_by "xwing:" item);
+  (* Every relay at the release that finds a digest: every entry is named by its digest. *)
+  let c = make_circle () in
+  ready c;
+  set c (Some Seal_naming.first_relay);
+  Alcotest.(check bool)
+    "named by digest once every relay finds it" true
+    (Seal_naming.of_log c.host.node.log = Seal.By_digest);
+  queue c (ask "Lunch?");
+  let digest, request, item = written c in
+  check_naming "the digest names its recipients by digest"
+    (named_by "xwing-sha256:" digest);
+  check_naming "the mail request names the relay by digest"
+    (named_by "xwing-sha256:" request);
+  check_naming "the choice names the member by digest"
+    (named_by "xwing-sha256:" item);
+  let _, p = run c c.host in
+  Alcotest.(check bool)
+    "the mailing relay opens it and mails the digest" true
+    (List.exists (fun (s : Daily_digest.sent) -> s.result = Ok Sent) p.sent);
+  (* One relay reporting none holds every writer at the key. *)
+  (relay c "https://b.test").relay_version <- None;
+  sync_and_record ~now:(Unix.gettimeofday () +. (4. *. Lag.reread)) c c.host;
+  Alcotest.(check bool)
+    "a relay that reports no version holds the key" true
+    (Seal_naming.of_log c.host.node.log = Seal.By_key)
+
 (* The host posted a.test's relay message, so the host operates it: 2 days behind names it in the
    host's digest, once per release; b.test, whose operator the circle does not name, reaches only a
    release signer's digest, after 7 days. *)
@@ -1995,6 +2117,8 @@ let () =
           Alcotest.test_case "the 2-day and 7-day lines" `Quick lag_lines;
           Alcotest.test_case "a relay ahead is a fault" `Quick
             relay_ahead_is_a_fault;
+          Alcotest.test_case "writers name by digest once every relay finds it"
+            `Quick writers_name_by_digest_once_every_relay_finds_it;
         ] );
       ( "mail key",
         [
@@ -2018,6 +2142,8 @@ let () =
           Alcotest.test_case "a line is cut by characters" `Quick
             digest_line_clip;
           Alcotest.test_case "fits one append" `Quick digest_fits_one_append;
+          Alcotest.test_case "naming by digest carries more answer links" `Quick
+            digest_naming_carries_more_answer_links;
           Alcotest.test_case "a refused digest is written again" `Quick
             refused_digest_is_written_again;
           Alcotest.test_case "mail waits for the relay" `Quick

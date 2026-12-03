@@ -1009,9 +1009,10 @@ sealed to by no other key: a member whose newest card names no `hybrid_key` upda
 writes the card again), a mailing relay whose newest `relay` message names none is upgraded by its
 operator, a machine that holds none yet takes it from the phrase (`digestif hybrid-key`; until it does, its
 pages and its `health.json` say so), and a phone
-paired with a `p1` code pairs again. A body names at most 16 recipients: each X-Wing entry is about
-3.2 KB of JSON and a relay takes 64 KiB of envelope and body (Relay limits), so a writer refuses a
-named item, approval or Keep to more readers than that before it signs. A body within that count can
+paired with a `p1` code pairs again. A body names at most 16 recipients by key and 32 by digest
+(Naming a recipient by its digest): an X-Wing entry is about 3.2 KB of JSON naming its recipient by
+key and about 1.6 KB by digest, and a relay takes 64 KiB of envelope and body (Relay limits), so a
+writer refuses a named item, approval or Keep to more readers than that before it signs. A body within that count can
 still pass the limit on long words, so a writer measures the signed envelope too and refuses one over
 `max_envelope_bytes` before it stores or appends it: what it was writing stays unsent (a draft stays a
 draft), never written and then dropped as `too_large`.
@@ -1081,8 +1082,12 @@ like the construction did, readers first:
    entry by the key or by its digest. Writers still name every recipient by its key, so a reader on
    the release before opens every new body.
 2. **Writers name by digest** once readers that find a digest have reached deployed nodes, relays
-   and phones, and the most recipients a body names rises to what the relay's limit holds at the
-   shorter entry.
+   and phones, and the most recipients a body names rises from 16 to 32, what the relay's limit
+   holds at the shorter entry. A node's readers include every relay it syncs with and every phone,
+   whose app its mailing relay serves, so the node names by digest once every relay it syncs with
+   reports `relay_version` 0.2.8 or later, the first relay release that finds a digest, and by key
+   until then; nodes take every release as it is signed. The phone's own writers still name by key
+   (DIG-745).
 
 ## The mail key
 
@@ -1132,7 +1137,10 @@ know the field ignores it. ISS-78222
 lines and then `And N more on your machine.`; the Inbox part shows at most 20 entries, and `On your
 machine` says `N more items wait in your Inbox on your machine.` for the rest, which stay open for a
 later digest. A digest that still encodes past the limit is written again with half of each, down
-to the counts alone. DIG-202
+to the counts alone; once one fits, it carries the most Inbox entries that fit at those lines, up to
+the count before the halving. An entry's answer links are sealed picks, each about 1.6 KB shorter
+per recipient named by digest (Naming a recipient by its digest), so a digest naming by digest
+carries more of them: of fifty open asks, eight entries against five by key. DIG-202 DIG-697
 
 **The Inbox part**, `"inbox"`, lists every Draft and New item of the
 member's, the count the Inbox tab shows, Draft first and then the newest. An item they have opened
@@ -1513,7 +1521,7 @@ The repo's conformance suite runs these against any relay and any node:
   bound to an identity, and authored by a device of the identity its key is bound to, revokes a
   member whose identity holds no key of the set; one of an identity a key of the set is bound to, by
   a key outside the set, or authored by another member's device is refused.
-- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, its entry named by the key or by the key's digest, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
+- Sealing: a node opens a body sealed to its X-Wing key under the hybrid alg, its entry named by the key or by the key's digest, and one sealed to its X25519 key beside another recipient's X-Wing key; it seals a new body to each recipient's X-Wing key alone, under the hybrid alg, naming each entry by the key's digest, and refuses a recipient that publishes no hybrid key; every X-Wing implementation matches the draft's vectors in `conformance/fixtures/xwing-vectors.json`.
 - Keep: a relay accepts a `keep` from an admitted author as content, checking only the envelope, and
   serves it, its sealed body intact, to a reader admitted before it; a node honours a Keep only from
   a device of an identity bound to a key of the signer set at its `created_at`, and ignores any

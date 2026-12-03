@@ -79,14 +79,15 @@ let seal_decision ~mail_key ~next_mail_seq ~created_at ~epoch ~hash ~expires_at
 (* ISS-52614: a link that picks an option of an item choice, or acknowledges a notice
    ([option] Ask.acknowledge), sealed to [keys] under the hybrid alg like every other pick
    (Ask.pick_body). It expires at the choice's deadline, or 30 days after the digest. Each link
-   carries an X-Wing entry of about 3.2 KB per recipient, so a digest fits fewer Inbox entries
+   carries an X-Wing entry per recipient, about 3.2 KB named by key and 1.6 KB by digest
+   ([naming]), so a digest fits fewer Inbox entries the more keys a pick is sealed to
    (Daily_digest.fit). *)
-let presign_pick ~mail_key ~next_mail_seq ~keys ~created_at ~epoch ~item
-    ?deadline ?note ~title ~label option =
+let presign_pick ?(naming = Seal.By_key) ~mail_key ~next_mail_seq ~keys
+    ~created_at ~epoch ~item ?deadline ?note ~title ~label option =
   seal_decision ~mail_key ~next_mail_seq ~created_at ~epoch ~hash:item
     ~expires_at:(expires_after ~created_at deadline)
     ?note ~title ~label
-    (Ask.pick_body ~keys ~item ~option)
+    (Ask.pick_body ~naming ~keys ~item ~option)
 
 (* What the digest body carries for the link: everything but the secret. *)
 let record l =

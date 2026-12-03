@@ -5,6 +5,7 @@
   digestif-node.core
   digestif-node.mail
   digestif-node.update
+  digestif-node.relay_deploy
   digestif-node.invite
   yojson
   unix))

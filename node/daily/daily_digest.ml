@@ -120,7 +120,11 @@ let append (node : Node.t) ~member_key (a : Asks.t) =
     Option.to_result ~none:"no identity; run digestif init"
       (Log.get_config node.log Node.k_identity)
   in
-  let* body = Asks_mail.item_body ~identity ~member_key a in
+  let* body =
+    Asks_mail.item_body
+      ~naming:(Seal_naming.of_log node.log)
+      ~identity ~member_key a
+  in
   let* hash, _ = Node.write node ~kind:"item" body in
   let* () = Asks.appended node.log ~key:a.key ~envelope:hash in
   Ok hash
@@ -566,19 +570,43 @@ let bounded ~lines ~entries ~sections ~(inbox : Digest.entry list) =
     (sections, take entries inbox)
 
 (* The digest [write] signs from the first bounds whose encoding fits: the caps, then half of
-   each until only the counts are left. Answers the digest and the Inbox entries it carries. *)
+   each until only the counts are left. Once a halving fits, the most Inbox entries that fit at those
+   lines, up to the count before it, are found by bisection, since an answer link is a sealed pick
+   whose size turns on how its recipients are named (Seal_naming): a halving alone would leave
+   whatever room a shorter name frees unused. Answers the digest and the Inbox entries it carries. *)
 let fit ~sections ~inbox write =
-  let rec go ~lines ~entries =
+  let attempt ~lines ~entries =
     let sections, inbox = bounded ~lines ~entries ~sections ~inbox in
     let (w : Digest.written) = write ~sections ~inbox in
     if Digest.encoded_bytes w <= Digest.max_bytes then Ok (w, inbox)
-    else if lines = 0 && entries = 0 then
-      Error
-        (Printf.sprintf "the digest is %d bytes with nothing left to cut"
-           (Digest.encoded_bytes w))
-    else go ~lines:(lines / 2) ~entries:(entries / 2)
+    else Error w
   in
-  go ~lines:max_section_lines ~entries:max_inbox_entries
+  (* [fits] is the digest at [lo] entries; [hi] entries is the first count not yet known to fit. *)
+  let rec most ~lines ~fits ~lo ~hi =
+    if hi - lo <= 1 then fits
+    else
+      let mid = (lo + hi) / 2 in
+      match attempt ~lines ~entries:mid with
+      | Ok r -> most ~lines ~fits:r ~lo:mid ~hi
+      | Error _ -> most ~lines ~fits ~lo ~hi:mid
+  in
+  let rec go ~lines ~entries ~before =
+    match attempt ~lines ~entries with
+    | Ok r -> (
+        match before with
+        | None -> Ok r
+        | Some b ->
+            Ok
+              (most ~lines ~fits:r ~lo:entries
+                 ~hi:(min b (List.length inbox) + 1)))
+    | Error w ->
+        if lines = 0 && entries = 0 then
+          Error
+            (Printf.sprintf "the digest is %d bytes with nothing left to cut"
+               (Digest.encoded_bytes w))
+        else go ~lines:(lines / 2) ~entries:(entries / 2) ~before:(Some entries)
+  in
+  go ~lines:max_section_lines ~entries:max_inbox_entries ~before:None
 
 (* Write today's digest into the log and keep its mail request. One transaction: the node's open
    choices are appended, the mail key's counter moves and the digest lands together or not at all.
@@ -691,9 +719,10 @@ let write ?machine (node : Node.t) ~now =
           in
           let seq, prev = Node.next_position node device_key in
           let created_at = Time_fmt.of_unix now in
+          let naming = Seal_naming.of_log node.log in
           let* w, inbox =
             fit ~sections ~inbox (fun ~sections ~inbox ->
-                Digest.write ~device_key ~seq ?prev ~epoch:fold.epoch
+                Digest.write ~naming ~device_key ~seq ?prev ~epoch:fold.epoch
                   ~created_at ~date:(local_date now) ~to_
                   ~subject:(subject ~now) ~sections ~inbox ~mail_key
                   ~next_mail_seq:(Mail_key.next_seq node) ~member_key
@@ -701,7 +730,7 @@ let write ?machine (node : Node.t) ~now =
           in
           let digest = Node.store node w.signed in
           Store.add_mail_request node.log ~digest ~relay
-            (Digest.mail_request ~mailer_key w);
+            (Digest.mail_request ~naming ~mailer_key w);
           Log.set_config node.log k_last_date (local_date now);
           Log.set_config node.log k_last_at created_at;
           set_carried node [];

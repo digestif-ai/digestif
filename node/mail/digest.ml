@@ -75,9 +75,10 @@ let pick_note ~subject (c : Ask.choice) =
 
 (* Each entry with the links its options carry, presigned. An entry whose action needs an
    envelope and has none falls back to nothing to click. *)
-let presign_entry ~mail_key ~next_mail_seq ~created_at ~epoch (e : entry) =
+let presign_entry ?naming ~mail_key ~next_mail_seq ~created_at ~epoch
+    (e : entry) =
   let pick ~keys ?deadline ?note ~label option hash =
-    Link.presign_pick ~mail_key ~next_mail_seq ~keys ~created_at ~epoch
+    Link.presign_pick ?naming ~mail_key ~next_mail_seq ~keys ~created_at ~epoch
       ~item:hash ?deadline ?note ~title:e.title ~label option
   in
   match (e.action, e.hash) with
@@ -144,14 +145,15 @@ let entry_json (e : entry) (links : (string * Link.t) list) =
 
 (* Write the digest. [device_key], [seq], [prev] and [epoch] place it on the member's chain;
    [inbox] is its Inbox part; [member_key] and [mailer_key] are the member and the mailing relay as
-   the email is sealed to them, each by the keys it publishes (Seal.seal_published). *)
-let write ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
+   the email is sealed to them, each by the keys it publishes (Seal.seal_published), every sealed
+   value naming its recipients by [naming]. *)
+let write ?naming ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
     ~sections ?(inbox = []) ~mail_key ~next_mail_seq ~mailer_key ~member_key ()
     =
   let per_entry =
     List.map
       (fun e ->
-        (e, presign_entry ~mail_key ~next_mail_seq ~created_at ~epoch e))
+        (e, presign_entry ?naming ~mail_key ~next_mail_seq ~created_at ~epoch e))
       inbox
   in
   let email =
@@ -174,7 +176,8 @@ let write ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
       [
         ("date", `String date);
         ( "sealed",
-          Seal.seal_published ~recipients:[ member_key; mailer_key ] email );
+          Seal.seal_published ?naming ~recipients:[ member_key; mailer_key ]
+            email );
         ("links", `List (List.map Link.record links));
       ]
   in
@@ -192,7 +195,7 @@ let max_bytes = Node.max_envelope_bytes
    it. *)
 let encoded_bytes w = Node.encoded_bytes w.signed
 
-let mail_request ~mailer_key w =
+let mail_request ?naming ~mailer_key w =
   let links =
     List.map
       (fun (l : Link.t) ->
@@ -207,7 +210,7 @@ let mail_request ~mailer_key w =
     [
       ("digest", `String w.hash);
       ( "sealed",
-        Seal.seal_published ~recipients:[ mailer_key ]
+        Seal.seal_published ?naming ~recipients:[ mailer_key ]
           (`Assoc [ ("links", `List links) ]) );
     ]
 

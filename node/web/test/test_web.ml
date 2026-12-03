@@ -27,6 +27,10 @@ let pubs =
       | Some h -> { Digestif_mail.Seal.xwing_public = h }
       | None -> Alcotest.fail "a recipient with no hybrid key registered")
 
+(* [x25519] keys as a named body is sealed to them, each entry named by its key. *)
+let sealed_to x25519 =
+  Item.sealing ~naming:Digestif_mail.Seal.By_key (pubs x25519)
+
 let contains hay needle =
   let n = String.length needle and h = String.length hay in
   let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
@@ -9126,10 +9130,10 @@ let raw_key k = Result.get_ok (Keys.decode_x25519 k)
    X25519 keys [keys]) and to [p]. *)
 let peer_item_body p ~to_ item =
   match to_ with
-  | `Circle -> Item.item_body ~to_:Circle ~keys:[] item
+  | `Circle -> Item.item_body ~to_:Circle ~keys:Item.no_keys item
   | `Members (ids, keys) ->
       Item.item_body ~to_:(Members ids)
-        ~keys:(pubs (p.p_enc.public :: keys))
+        ~keys:(sealed_to (p.p_enc.public :: keys))
         item
 
 let peer_item n p ?created_at ?(to_ = `Circle) (item : Item.t) =
@@ -10472,7 +10476,7 @@ let inbox_no_reply_to_self () =
     own_item
       (notice "A practice notice")
       ~named:[ me ]
-      ~keys:(pubs [ raw_key my_key ])
+      ~keys:(sealed_to [ raw_key my_key ])
   in
   let st, r = reply h1 in
   Alcotest.(check int) "1: refused" 422 st;
@@ -10480,7 +10484,8 @@ let inbox_no_reply_to_self () =
   Alcotest.(check int) "1: nothing signed" before (envelopes_of n "item_answer");
   (* 2. An own choice to the member alone. *)
   let h2 =
-    own_item (yes_no "Which one?") ~named:[ me ] ~keys:(pubs [ raw_key my_key ])
+    own_item (yes_no "Which one?") ~named:[ me ]
+      ~keys:(sealed_to [ raw_key my_key ])
   in
   let st, r = reply h2 in
   Alcotest.(check int) "2: refused" 422 st;
@@ -10497,7 +10502,7 @@ let inbox_no_reply_to_self () =
   (* 4. An own notice to Pia. *)
   let h4 =
     own_item (notice "For Pia") ~named:[ pia_id ]
-      ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+      ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
   in
   let st, _ = reply h4 in
   Alcotest.(check int) "4: taken" 201 st;
@@ -10509,7 +10514,7 @@ let inbox_no_reply_to_self () =
     own_item
       { (notice "Work for me") with subject = Some "work" }
       ~named:[ me ]
-      ~keys:(pubs [ raw_key my_key ])
+      ~keys:(sealed_to [ raw_key my_key ])
   in
   let st, r = reply h5 in
   Alcotest.(check int) "5: refused" 422 st;
@@ -10519,7 +10524,8 @@ let inbox_no_reply_to_self () =
     let h, _ =
       ok
         (Node.write n ~kind:"item"
-           (Item.item_body ~to_:Circle ~keys:[] (notice "For everyone")))
+           (Item.item_body ~to_:Circle ~keys:Item.no_keys
+              (notice "For everyone")))
     in
     h
   in
@@ -10528,7 +10534,7 @@ let inbox_no_reply_to_self () =
   (* 7. An own notice to the member and Pia takes a reply. *)
   let h7 =
     own_item (notice "For us two") ~named:[ me; pia_id ]
-      ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+      ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
   in
   let st, _ = reply h7 in
   Alcotest.(check int) "7: taken" 201 st;
@@ -10540,7 +10546,7 @@ let inbox_no_reply_to_self () =
     (ok
        (Node.write n ~kind:"item_answer"
           (Item.answer_body ~item:h1 ~to_:(Members [ me ])
-             ~keys:(pubs [ raw_key my_key ])
+             ~keys:(sealed_to [ raw_key my_key ])
              ~text:"An old note." ~voice:"person")));
   let _, r = call ("items/" ^ h1) in
   Alcotest.(check int)
@@ -10571,7 +10577,7 @@ let inbox_closed_question_takes_no_answer () =
       ok
         (Node.write n ~kind:"item"
            (Item.item_body ~to_:(Members [ pia_id ])
-              ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+              ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
               item))
     in
     h
@@ -10604,7 +10610,7 @@ let inbox_closed_question_takes_no_answer () =
   ignore
     (peer_write n pia "item_close"
        (Item.close_body ~item:hb ~to_:(Members [ me ])
-          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+          ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
           ~closed:true ~voice:"person" ()));
   Alcotest.(check bool) "1b: it is closed" true (is_closed hb);
   let st, r = reply hb in
@@ -10622,7 +10628,9 @@ let inbox_closed_question_takes_no_answer () =
   let h3 = to_pia (yes_no "Red or blue?") in
   ignore
     (peer_write n pia "decision"
-       (Item.pick_body ~item:h3 ~keys:(pubs [ raw_key my_key ]) ~option:"yes"));
+       (Item.pick_body ~item:h3
+          ~keys:(sealed_to [ raw_key my_key ])
+          ~option:"yes"));
   Alcotest.(check bool) "3: the pick closed it" true (is_closed h3);
   let st, _ = reply h3 in
   Alcotest.(check int) "3: taken" 201 st;
@@ -10633,7 +10641,7 @@ let inbox_closed_question_takes_no_answer () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:h1 ~to_:(Members [ pia_id ])
-          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+          ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
           ~text:"Thursday works." ~voice:"person"));
   let _, r = call ("items/" ^ h1) in
   Alcotest.(check int)
@@ -10680,8 +10688,8 @@ let inbox_late_answer_reopens_nothing () =
   let answer h ~hours =
     ignore
       (peer_write n quinn ~created_at:(hours_ago hours) "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   let item h = snd (call ("items/" ^ h)) in
   let is_closed h = member "closed" (item h) = `Bool true in
@@ -10695,7 +10703,7 @@ let inbox_late_answer_reopens_nothing () =
   (* 2. The asker's own reopen opens it. *)
   ignore
     (peer_write n pia "item_close"
-       (Item.close_body ~item:h1 ~to_:Circle ~keys:[] ~closed:false
+       (Item.close_body ~item:h1 ~to_:Circle ~keys:Item.no_keys ~closed:false
           ~voice:"person" ()));
   Alcotest.(check bool) "2: the asker reopened it" false (is_closed h1);
   (* 3. Asked 250 hours ago, answered on day 6 (106 hours ago): it arrives on day 10 and counts. *)
@@ -10708,8 +10716,8 @@ let inbox_late_answer_reopens_nothing () =
   let answer_at h at =
     ignore
       (peer_write n quinn ~created_at:at "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   let in_week = Time_fmt.of_unix (Unix.gettimeofday () -. (106. *. 3600.)) in
   let offset = String.sub in_week 0 19 ^ "+00:00" in
@@ -10743,7 +10751,7 @@ let inbox_late_answer_boundary_and_order () =
   let is_closed h = member "closed" (item h) = `Bool true in
   let listed h = List.length (list (member "answers" (item h))) in
   let answer_body h =
-    Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+    Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text:"Thursday."
       ~voice:"person"
   in
   (* 1. The boundary. *)
@@ -10770,7 +10778,7 @@ let inbox_late_answer_boundary_and_order () =
       Envelope.create ~key:pia.p_device ~seq:pia.p_seq ?prev:pia.p_prev
         ~created_at:(Time_fmt.of_unix asked) ~epoch:(Node.fold n).epoch
         ~kind:"item"
-        (Item.item_body ~to_:Circle ~keys:[] (question title))
+        (Item.item_body ~to_:Circle ~keys:Item.no_keys (question title))
     in
     let h = Envelope.hash sg.envelope in
     pia.p_seq <- pia.p_seq + 1;
@@ -11371,7 +11379,7 @@ let ideas_fixture () =
   ignore
     (ok
        (Node.write n ~kind:"item"
-          (Item.item_body ~to_:Circle ~keys:[]
+          (Item.item_body ~to_:Circle ~keys:Item.no_keys
              (adoption ~about:(Some src2) ~quote:"Idea B" "Idea B"))));
   adopt quinn src3 "Idea C";
   (n, c, me, pia, quinn, rory)
@@ -11565,7 +11573,8 @@ let idea_scene role =
   let own item =
     fst
       (ok
-         (Node.write n ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] item)))
+         (Node.write n ~kind:"item"
+            (Item.item_body ~to_:Circle ~keys:Item.no_keys item)))
   in
   let src =
     match role with
@@ -11791,7 +11800,7 @@ let idea_detail_credit_not_openable () =
     fst
       (ok
          (Node.write n ~kind:"item"
-            (Item.item_body ~to_:Circle ~keys:[]
+            (Item.item_body ~to_:Circle ~keys:Item.no_keys
                (adoption ~about:(Some src) ~credit:(Some "sha256:none")
                   ~quote:"Sealed" "Sealed"))))
   in
@@ -11889,7 +11898,7 @@ let inbox_follow_up_membership_is_the_cutoff () =
   let ask title = peer_item n pia (question title) in
   let answer who h =
     peer_write n who "item_answer"
-      (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+      (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text:"Thursday."
          ~voice:"person")
   in
   let listed h =
@@ -11923,7 +11932,8 @@ let inbox_follow_up_membership_is_the_cutoff () =
   let mine, _ =
     ok
       (Node.write n ~kind:"item"
-         (Item.item_body ~to_:Circle ~keys:[] (question "Mine, to the circle")))
+         (Item.item_body ~to_:Circle ~keys:Item.no_keys
+            (question "Mine, to the circle")))
   in
   ignore me;
   let stranger =
@@ -12002,7 +12012,7 @@ let inbox_follow_up_revoke_after_decision () =
   (* Distinct signed times, so the stored order is the order written. *)
   let answer ago =
     peer_write n quinn2 ~created_at:(hours_ago ago) "item_answer"
-      (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
+      (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text:"Thursday."
          ~voice:"person")
   in
   ignore (answer 2.);
@@ -12044,8 +12054,8 @@ let inbox_fold_change_is_narrowed () =
   let answer p =
     ignore
       (peer_write n p "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   answer quinn;
   answer quinn2;
@@ -12119,12 +12129,12 @@ let inbox_follow_up_before_its_admission () =
   let quinn2 = { quinn with p_device = key; p_seq = 1; p_prev = None } in
   ignore
     (peer_write n quinn2 "item_answer"
-       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-          ~voice:"person"));
+       (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+          ~text:"Thursday." ~voice:"person"));
   ignore
     (peer_write n quinn2 "decision"
        (Item.pick_body ~item:h
-          ~keys:(pubs [ (enc_of n).public; pia.p_enc.public ])
+          ~keys:(sealed_to [ (enc_of n).public; pia.p_enc.public ])
           ~option:"yes"));
   ignore (call "items");
   Alcotest.(check (list (option bool)))
@@ -12158,7 +12168,7 @@ let item_and_approval_before_their_admission () =
            ("to", `List [ `String me; `String pia_id ]);
            ( "sealed",
              Item.seal
-               ~keys:(pubs [ my_raw; pia.p_enc.public ])
+               ~keys:(sealed_to [ my_raw; pia.p_enc.public ])
                (Approval.request_to_json
                   {
                     kind = Invite;
@@ -12177,7 +12187,7 @@ let item_and_approval_before_their_admission () =
            ("approval", `String id);
            ( "sealed",
              Item.seal
-               ~keys:(pubs [ my_raw; pia.p_enc.public ])
+               ~keys:(sealed_to [ my_raw; pia.p_enc.public ])
                (Approval.reply_to_json Decline) );
          ])
   in
@@ -12254,7 +12264,7 @@ let inbox_follow_up_own_key_revoked () =
   let answer_hash, sg =
     ok
       (Node.write n ~kind:"item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Mine."
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text:"Mine."
             ~voice:"person"))
   in
   ignore answer_hash;
@@ -12288,8 +12298,8 @@ let inbox_follow_up_bare_upgrade () =
     (fun h ->
       ignore
         (peer_write n quinn "item_answer"
-           (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-              ~voice:"person")))
+           (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+              ~text:"Thursday." ~voice:"person")))
     [ h1; h2 ];
   ignore (call "items");
   let l = n.Node.log in
@@ -12315,15 +12325,15 @@ let inbox_follow_up_decided_when_the_item_arrives () =
   let sg =
     Envelope.create ~key:pia.p_device ~seq:pia.p_seq ?prev:pia.p_prev
       ~created_at:(Time_fmt.now ()) ~epoch:(Node.fold n).epoch ~kind:"item"
-      (Item.item_body ~to_:Circle ~keys:[] (question "Late item"))
+      (Item.item_body ~to_:Circle ~keys:Item.no_keys (question "Late item"))
   in
   let h = Envelope.hash sg.envelope in
   pia.p_seq <- pia.p_seq + 1;
   pia.p_prev <- Some h;
   ignore
     (peer_write n quinn "item_answer"
-       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-          ~voice:"person"));
+       (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+          ~text:"Thursday." ~voice:"person"));
   ignore (call "items");
   Alcotest.(check (list (option bool)))
     "1: undecided while the item is missing" [ None ] (stored_answers n h);
@@ -12351,7 +12361,9 @@ let inbox_follow_up_rule_version_recomputes () =
   let pick o =
     ignore
       (peer_write n quinn "decision"
-         (Item.pick_body ~item:h ~keys:(pubs [ (enc_of n).public ]) ~option:o))
+         (Item.pick_body ~item:h
+            ~keys:(sealed_to [ (enc_of n).public ])
+            ~option:o))
   in
   pick "a";
   pick "zzz";
@@ -12403,13 +12415,15 @@ let inbox_follow_up_decided_again () =
       else question title
     in
     fst
-      (ok (Node.write n ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] it)))
+      (ok
+         (Node.write n ~kind:"item"
+            (Item.item_body ~to_:Circle ~keys:Item.no_keys it)))
   in
   let answer p h =
     ignore
       (peer_write n p "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   let listed ?state id =
     List.exists
@@ -12441,12 +12455,12 @@ let inbox_follow_up_decided_again () =
   ignore
     (peer_write n lee2 "decision"
        (Item.pick_body ~item:choice
-          ~keys:(pubs [ (enc_of n).public ])
+          ~keys:(sealed_to [ (enc_of n).public ])
           ~option:"yes"));
   answer lee2 asked;
   ignore
     (peer_write n pia3 "item_close"
-       (Item.close_body ~item:pias ~to_:Circle ~keys:[] ~closed:true
+       (Item.close_body ~item:pias ~to_:Circle ~keys:Item.no_keys ~closed:true
           ~voice:"person" ()));
   (* Ben's late device answers before its admission is here. *)
   answer late waited;
@@ -13532,7 +13546,7 @@ let follow_up_agreement () =
     let keys = if cs.circle then [] else named_keys in
     Hashtbl.replace close_hashes (cs.name, i)
       (peer_write n p ~created_at:x.cl_at "item_close"
-         (Item.close_body ~item ~to_ ~keys:(pubs keys) ~closed:x.cl_closed
+         (Item.close_body ~item ~to_ ~keys:(sealed_to keys) ~closed:x.cl_closed
             ~voice:x.cl_voice ()))
   in
   (* Of two picks by one reader at one signed time, the one listed later is written with the
@@ -13558,12 +13572,12 @@ let follow_up_agreement () =
     let body () =
       if f.fu_kind = "answer" then
         ( "item_answer",
-          Item.answer_body ~item ~to_ ~keys:(pubs keys) ~text:"Thursday."
+          Item.answer_body ~item ~to_ ~keys:(sealed_to keys) ~text:"Thursday."
             ~voice:"person" )
       else
         ( "decision",
           Item.pick_body ~item
-            ~keys:(pubs [ (enc_of n).public; pia.p_enc.public ])
+            ~keys:(sealed_to [ (enc_of n).public; pia.p_enc.public ])
             ~option:f.option )
     in
     let wanted = tie_wanted cs i f in
@@ -13980,7 +13994,7 @@ let inbox_late_answer_is_not_new_activity () =
     ignore
       (peer_write n pia ~created_at:(hours_ago hours) "item_answer"
          (Item.answer_body ~item:h ~to_:(Members [ me ])
-            ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+            ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
             ~text:"Still curious." ~voice:"person"));
     h
   in
@@ -14012,8 +14026,8 @@ let inbox_late_answer_is_not_new_activity () =
   let quinn_answers hash =
     ignore
       (peer_write n quinn "item_answer"
-         (Item.answer_body ~item:hash ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:hash ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   let close id =
     let st, _ =
@@ -14284,7 +14298,8 @@ let inbox_seals_per_card () =
        "digestif hybrid-key");
   (* More readers than a body fits. *)
   let crowd =
-    List.init Digestif_mail.Seal.max_recipients (fun i ->
+    List.init (Digestif_mail.Seal.max_recipients Digestif_mail.Seal.By_key)
+      (fun i ->
         Keys.public (join_peer n (Printf.sprintf "Guest %d" i)).p_identity)
   in
   let st, e = post crowd "To a crowd" in
@@ -14292,6 +14307,82 @@ let inbox_seals_per_card () =
   Alcotest.(check string)
     "too many readers" "too_many_readers"
     (s "code" (match list e with e :: _ -> e | [] -> `Null))
+
+(* DIG-697: once every relay this node syncs with finds a recipient by its key's digest, a named item
+   names each reader by it, so it reaches more readers than one naming them by key: seventeen
+   (sixteen guests and the author), past the key's sixteen, are sealed, and each opens it. Past the
+   digest's count it is refused, saying that count. *)
+let inbox_seals_by_digest_once_every_relay_finds_it () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  ignore (enc_of n);
+  if Log.relays n.log = [] then Log.add_relay n.log "https://relay-1.example";
+  List.iter
+    (fun (r : Log.relay_row) ->
+      Digestif_relay_deploy.Lag.store n.log ~url:r.url
+        (Some Digestif_daily.Seal_naming.first_relay))
+    (Log.relays n.log);
+  let post ids title =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("kind", `String "notice");
+             ("circle", `Bool false);
+             ("members", `List (List.map (fun i -> `String i) ids));
+             ("title", `String title);
+             ("detail", `String "Thanks.");
+             ("send", `Bool true);
+           ])
+      "items"
+  in
+  let by_key = Digestif_mail.Seal.max_recipients Digestif_mail.Seal.By_key in
+  let guests =
+    List.init by_key (fun i -> join_peer n (Printf.sprintf "Guest %d" i))
+  in
+  let st, d =
+    post
+      (List.map (fun g -> Keys.public g.p_identity) guests)
+      "To more than sixteen"
+  in
+  Alcotest.(check int) "sent" 201 st;
+  let sealed = member "sealed" (body_of n (s "hash" d)) in
+  let names =
+    List.map (fun e -> s "key" e) (list (member "recipients" sealed))
+  in
+  Alcotest.(check int)
+    "every reader and the author" (by_key + 1) (List.length names);
+  Alcotest.(check bool)
+    "each named by its key's digest" true
+    (List.for_all (String.starts_with ~prefix:"xwing-sha256:") names);
+  List.iter
+    (fun g ->
+      Alcotest.(check bool)
+        "a guest opens it" true
+        (Result.is_ok
+           (Digestif_mail.Seal.open_with
+              (Digestif_mail.Seal.opener_of g.p_enc)
+              sealed)))
+    guests;
+  let by_digest =
+    Digestif_mail.Seal.max_recipients Digestif_mail.Seal.By_digest
+  in
+  let more =
+    List.init (by_digest - by_key) (fun i ->
+        Keys.public (join_peer n (Printf.sprintf "Visitor %d" i)).p_identity)
+  in
+  let st, e =
+    post
+      (List.map (fun g -> Keys.public g.p_identity) guests @ more)
+      "To a crowd"
+  in
+  Alcotest.(check int) "a crowd past the digest's count is refused" 422 st;
+  let first = match list e with e :: _ -> e | [] -> `Null in
+  Alcotest.(check string) "too many readers" "too_many_readers" (s "code" first);
+  Alcotest.(check bool)
+    "says the digest's count" true
+    (contains (s "message" first) (Printf.sprintf "at most %d" by_digest))
 
 (* DIG-732: a named item within Seal.max_recipients whose sealed body still passes the relay's
    append limit (fifteen readers and a long detail) is refused before it is signed, and its draft
@@ -14301,7 +14392,9 @@ let inbox_refuses_an_item_over_the_append_limit () =
   let c = session n in
   let call = call n c in
   let readers =
-    List.init (Digestif_mail.Seal.max_recipients - 1) (fun i ->
+    List.init
+      (Digestif_mail.Seal.max_recipients Digestif_mail.Seal.By_key - 1)
+      (fun i ->
         Keys.public (join_peer n (Printf.sprintf "Guest %d" i)).p_identity)
   in
   let draft detail =
@@ -14700,7 +14793,7 @@ let member_review () =
                 ] );
             ( "sealed",
               Item.seal
-                ~keys:(pubs [ ada_raw; pia.p_enc.public ])
+                ~keys:(sealed_to [ ada_raw; pia.p_enc.public ])
                 (Member_review.to_json forged) );
           ]));
   Alcotest.(check bool)
@@ -15070,7 +15163,7 @@ let approvals () =
               ("approval", `String id);
               ( "sealed",
                 Item.seal
-                  ~keys:(pubs ([ my_raw; pia.p_enc.public ] @ also))
+                  ~keys:(sealed_to ([ my_raw; pia.p_enc.public ] @ also))
                   (Approval.reply_to_json reply) );
             ]))
   in
@@ -15248,7 +15341,7 @@ let approvals () =
            ("to", `List [ `String me; `String pia_id ]);
            ( "sealed",
              Item.seal
-               ~keys:(pubs [ my_raw; pia.p_enc.public ])
+               ~keys:(sealed_to [ my_raw; pia.p_enc.public ])
                (Approval.request_to_json
                   {
                     kind = Invite;
@@ -15315,7 +15408,7 @@ let approvals () =
             ("approval", `String pid);
             ( "sealed",
               Item.seal
-                ~keys:(pubs [ my_raw; pia.p_enc.public; bo.p_enc.public ])
+                ~keys:(sealed_to [ my_raw; pia.p_enc.public; bo.p_enc.public ])
                 (Approval.reply_to_json
                    (Signature
                       {
@@ -15486,7 +15579,7 @@ let item_read_leaves_approval_effects () =
                 ("approval", `String id);
                 ( "sealed",
                   Item.seal
-                    ~keys:(pubs [ my_raw; pia.p_enc.public ])
+                    ~keys:(sealed_to [ my_raw; pia.p_enc.public ])
                     (Approval.reply_to_json
                        (Signature
                           {
@@ -15577,7 +15670,7 @@ let inbox_replies_waiting_and_the_clock () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:notice ~to_:(Members [ me ])
-          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+          ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
           ~text:"Ping me if it breaks." ~voice:"person"));
   let _, r = call ("items/" ^ notice) in
   Alcotest.(check (pair string bool))
@@ -15612,7 +15705,8 @@ let inbox_replies_waiting_and_the_clock () =
       (peer_write n p "item_answer"
          (Item.answer_body ~item:q_hash
             ~to_:(Members [ pia_id; ben_id ])
-            ~keys:(pubs [ raw_key my_key; pia.p_enc.public; ben.p_enc.public ])
+            ~keys:
+              (sealed_to [ raw_key my_key; pia.p_enc.public; ben.p_enc.public ])
             ~text ~voice:"person"))
   in
   answer pia "Mine has room.";
@@ -15709,7 +15803,7 @@ let inbox_reply_is_not_a_pick () =
     incr ids;
     let body =
       Item.item_body ~to_:(Members named)
-        ~keys:(pubs (raw_key my_key :: keys))
+        ~keys:(sealed_to (raw_key my_key :: keys))
         (yes_no ?deadline (Printf.sprintf "Dinner %d?" !ids))
     in
     let h, _ =
@@ -15723,13 +15817,15 @@ let inbox_reply_is_not_a_pick () =
     ignore
       (peer_write n p "item_answer"
          (Item.answer_body ~item:h ~to_:(Members named)
-            ~keys:(pubs (raw_key my_key :: keys))
+            ~keys:(sealed_to (raw_key my_key :: keys))
             ~text:"Maybe." ~voice:"person"))
   in
   let pick p h option =
     ignore
       (peer_write n p "decision"
-         (Item.pick_body ~item:h ~keys:(pubs [ (enc_of n).public ]) ~option))
+         (Item.pick_body ~item:h
+            ~keys:(sealed_to [ (enc_of n).public ])
+            ~option))
   in
   let both = [ pia_id; ben_id ]
   and both_keys = [ pia.p_enc.public; ben.p_enc.public ] in
@@ -15918,7 +16014,7 @@ let inbox_reply_is_not_a_pick () =
     (ok
        (Node.write n ~kind:"decision"
           (Item.pick_body ~item:h
-             ~keys:(pubs [ (enc_of n).public ])
+             ~keys:(sealed_to [ (enc_of n).public ])
              ~option:"yes")));
   Alcotest.(check (pair string bool))
     "own: no New, no Inbox" ("read", true)
@@ -15932,11 +16028,12 @@ let inbox_reply_is_not_a_pick () =
   let ch, _ =
     ok
       (Node.write n ~kind:"item"
-         (Item.item_body ~to_:Circle ~keys:[] (yes_no "Circle dinner?")))
+         (Item.item_body ~to_:Circle ~keys:Item.no_keys
+            (yes_no "Circle dinner?")))
   in
   ignore
     (peer_write n pia "item_answer"
-       (Item.answer_body ~item:ch ~to_:Circle ~keys:[] ~text:"Hm."
+       (Item.answer_body ~item:ch ~to_:Circle ~keys:Item.no_keys ~text:"Hm."
           ~voice:"person"));
   Alcotest.(check bool) "11: stays in state=others" true (others ch);
   Alcotest.(check bool)
@@ -16146,7 +16243,7 @@ let inbox_delivery_and_statuses () =
   let own_choice, _ =
     ok
       (Node.write n ~kind:"item"
-         (Item.item_body ~to_:Circle ~keys:[]
+         (Item.item_body ~to_:Circle ~keys:Item.no_keys
             (question ~kind:"choice"
                ~options:
                  [
@@ -16163,7 +16260,7 @@ let inbox_delivery_and_statuses () =
   ignore
     (peer_write n pia "decision"
        (Item.pick_body ~item:own_choice
-          ~keys:(pubs [ (enc_of n).public ])
+          ~keys:(sealed_to [ (enc_of n).public ])
           ~option:"yes"));
   Alcotest.(check bool) "Pia's pick brings it in" true (listed choice_id);
   (* What her agent wrote to her alone is a message to her: it is in her Inbox. *)
@@ -16171,7 +16268,7 @@ let inbox_delivery_and_statuses () =
     ok
       (Node.write n ~kind:"item"
          (Item.item_body ~to_:(Members [ me ])
-            ~keys:(pubs [ (enc_of n).public ])
+            ~keys:(sealed_to [ (enc_of n).public ])
             { (question "Filed the relay fork as #312") with kind = "notice" }))
   in
   Alcotest.(check bool) "her agent's notice to her is in" true (listed to_her);
@@ -16200,8 +16297,8 @@ let inbox_delivery_and_statuses () =
   ignore
     (ok
        (Node.write n ~kind:"item_close"
-          (Item.close_body ~item:mine_hash ~to_:Circle ~keys:[] ~closed:true
-             ~answer:ans ~voice:"agent" ())));
+          (Item.close_body ~item:mine_hash ~to_:Circle ~keys:Item.no_keys
+             ~closed:true ~answer:ans ~voice:"agent" ())));
   let _, r = call ("items/" ^ mine_id) in
   Alcotest.(check (pair bool string))
     "the agent closed it, naming the answer" (true, ans)
@@ -18871,8 +18968,9 @@ let inbox_node_items_and_digest () =
   ignore
     (ok
        (Node.write n ~kind:"decision"
-          (Digestif_mail.Ask.pick_body ~keys:(pubs [ enc_key.public ])
-             ~item:ready_id ~option:Digestif_mail.Ask.acknowledge)));
+          (Digestif_mail.Ask.pick_body ~naming:Digestif_mail.Seal.By_key
+             ~keys:(pubs [ enc_key.public ]) ~item:ready_id
+             ~option:Digestif_mail.Ask.acknowledge)));
   let _, f = call ("items/" ^ enc ready_id) in
   Alcotest.(check (pair string bool))
     "acknowledged from the email: read and archived" ("read", true)
@@ -19080,12 +19178,13 @@ let questions_lists_the_readable_set () =
   ignore
     (ok
        (Node.write n ~kind:"item"
-          (Item.item_body ~to_:Circle ~keys:[] (question "Q own circle"))));
+          (Item.item_body ~to_:Circle ~keys:Item.no_keys
+             (question "Q own circle"))));
   ignore
     (ok
        (Node.write n ~kind:"item"
           (Item.item_body ~to_:(Members [ pia_id ])
-             ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+             ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
              (question "Q own to Pia"))));
   let titles = questions_titles call in
   List.iter
@@ -19193,12 +19292,12 @@ let questions_counts_match_item_answers () =
   ignore
     (peer_write n pia "item_answer"
        (Item.answer_body ~item:h ~to_:(Members [ me ])
-          ~keys:(pubs [ raw_key my_key; pia.p_enc.public ])
+          ~keys:(sealed_to [ raw_key my_key; pia.p_enc.public ])
           ~text:"Mine." ~voice:"person"));
   ignore
     (peer_write n quinn "item_answer"
        (Item.answer_body ~item:h ~to_:(Members [ me ])
-          ~keys:(pubs [ raw_key my_key; quinn.p_enc.public ])
+          ~keys:(sealed_to [ raw_key my_key; quinn.p_enc.public ])
           ~text:"Not for me." ~voice:"person"));
   let row = questions_row call "Q named to me" in
   Alcotest.(check int)
@@ -19225,8 +19324,8 @@ let questions_late_answer_counts () =
   let h = peer_item n pia ~created_at:(hours_ago 250.) (question "Q late") in
   ignore
     (peer_write n quinn ~created_at:(hours_ago 50.) "item_answer"
-       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-          ~voice:"person"));
+       (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+          ~text:"Thursday." ~voice:"person"));
   let row = questions_row call "Q late" in
   Alcotest.(check bool) "it is closed" true (member "closed" row = `Bool true);
   Alcotest.(check bool)
@@ -19247,8 +19346,8 @@ let questions_non_z_answer_counts () =
   let h = peer_item n pia ~created_at:(hours_ago 250.) (question "Q non-Z") in
   ignore
     (peer_write n quinn ~created_at:offset "item_answer"
-       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-          ~voice:"person"));
+       (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+          ~text:"Thursday." ~voice:"person"));
   let row = questions_row call "Q non-Z" in
   Alcotest.(check int) "the item lists it" 1 (List.length (item_answers call h));
   Alcotest.(check bool)
@@ -19264,14 +19363,14 @@ let questions_summary_fields () =
   let h =
     ok
       (Node.write n ~kind:"item"
-         (Item.item_body ~to_:Circle ~keys:[] (question "Q mine")))
+         (Item.item_body ~to_:Circle ~keys:Item.no_keys (question "Q mine")))
     |> fst
   in
   let answer who at =
     ignore
       (peer_write n who ~created_at:at "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Thursday." ~voice:"person"))
   in
   let ravi = join_peer n "Ravi Shah" in
   let newest = hours_ago 1. in
@@ -19331,14 +19430,15 @@ let questions_summary_newest_offset () =
   let h =
     ok
       (Node.write n ~kind:"item"
-         (Item.item_body ~to_:Circle ~keys:[] (question "Q offset last")))
+         (Item.item_body ~to_:Circle ~keys:Item.no_keys
+            (question "Q offset last")))
     |> fst
   in
   let answer who at =
     ignore
       (peer_write n who ~created_at:at "item_answer"
-         (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Friday."
-            ~voice:"person"))
+         (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+            ~text:"Friday." ~voice:"person"))
   in
   let newest = String.sub (hours_ago 1.) 0 19 ^ "+00:00" in
   answer pia (hours_ago 3.);
@@ -19521,7 +19621,7 @@ let questions_reach_property () =
   ignore
     (ok
        (Node.write n ~kind:"item"
-          (Item.item_body ~to_:Circle ~keys:[] (question "R own"))));
+          (Item.item_body ~to_:Circle ~keys:Item.no_keys (question "R own"))));
   Store.Items.add n.log ~id:"r-node" ~hash:"sha256:r-node" ~author:me
     ~item:{ (question "R node") with voice = "node" }
     ~to_:Circle ~created_at:at ~sent_at:at ();
@@ -19531,7 +19631,7 @@ let questions_reach_property () =
   let answer who h to_ keys =
     ignore
       (peer_write n who "item_answer"
-         (Item.answer_body ~item:h ~to_ ~keys:(pubs keys) ~text:"Thursday."
+         (Item.answer_body ~item:h ~to_ ~keys:(sealed_to keys) ~text:"Thursday."
             ~voice:"person"))
   in
   (* Readers, a non-reader of a named question, and a departed member whose last answer is past
@@ -19628,8 +19728,8 @@ let qf_with_voice voice title = { (question title) with voice }
 let qf_answer n p ?(at = hours_ago 1.) h =
   ignore
     (peer_write n p ~created_at:at "item_answer"
-       (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text:"Thursday."
-          ~voice:"person"))
+       (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys
+          ~text:"Thursday." ~voice:"person"))
 
 let qf_id p = enc (Keys.public p.p_identity)
 
@@ -19698,7 +19798,8 @@ let questions_asker_includes_agent () =
       ignore
         (ok
            (Node.write n ~kind:"item"
-              (Item.item_body ~to_:Circle ~keys:[] (qf_with_voice voice title)))))
+              (Item.item_body ~to_:Circle ~keys:Item.no_keys
+                 (qf_with_voice voice title)))))
     [ ("person", "F-MP"); ("agent", "F-MA") ];
   let titles q = List.sort compare (qf call q) in
   Alcotest.(check (list string))
@@ -20073,6 +20174,9 @@ let () =
             inbox_seals_per_card;
           Alcotest.test_case "an item over the append limit stays a draft"
             `Quick inbox_refuses_an_item_over_the_append_limit;
+          Alcotest.test_case
+            "the Inbox seals by digest once every relay finds it" `Quick
+            inbox_seals_by_digest_once_every_relay_finds_it;
           Alcotest.test_case "the Inbox agent" `Quick inbox_agent;
           Alcotest.test_case "the Inbox agent's source paragraph" `Quick
             inbox_agent_source;

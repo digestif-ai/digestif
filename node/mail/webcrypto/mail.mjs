@@ -130,7 +130,7 @@ async function sealEntry(recipient, contentKey, byDigest) {
 // the hybrid key was required sealed one: the alg is the hybrid one only when every recipient is an
 // X-Wing key. The tests and the UI's mock write such bodies, which every reader still opens; a
 // writer seals through `seal`, which takes X-Wing keys alone. `byDigest` names each X-Wing entry by
-// its key's digest, which every reader finds; no writer names one so yet.
+// its key's digest, which every reader finds.
 export async function sealAnyKeyType(recipients, plaintext, { byDigest = false } = {}) {
   const contentKey = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -142,11 +142,13 @@ export async function sealAnyKeyType(recipients, plaintext, { byDigest = false }
 }
 
 // Seal a JSON value to raw 1216-byte X-Wing keys under the hybrid alg (docs/protocol.md, Sealing):
-// a new body is sealed to X-Wing keys alone, so an X25519 recipient is refused.
-export async function seal(recipients, plaintext) {
+// a new body is sealed to X-Wing keys alone, so an X25519 recipient is refused. `byDigest` names each
+// entry by its key's digest (Naming a recipient by its digest), which a writer passes once every
+// reader of the body finds one; by the key otherwise.
+export async function seal(recipients, plaintext, { byDigest = false } = {}) {
   if (!recipients.every((r) => r.length === xwing.PUBLIC_SIZE))
     throw new Error("a new body is sealed to X-Wing keys alone");
-  return sealAnyKeyType(recipients, plaintext);
+  return sealAnyKeyType(recipients, plaintext, { byDigest });
 }
 
 // A recipient as its holder publishes it: { xwing }, the raw X-Wing key (a member's card hybrid_key,
@@ -162,11 +164,13 @@ export function published(xwingText) {
   return xwingRaw !== undefined && xwingRaw.length === xwing.PUBLIC_SIZE ? { xwing: xwingRaw } : undefined;
 }
 
-// Seal to each recipient by the X-Wing key it publishes, under the hybrid alg.
-export async function sealPublished(recipients, plaintext) {
+// Seal to each recipient by the X-Wing key it publishes, under the hybrid alg, each entry named as
+// `byDigest` says (seal).
+export async function sealPublished(recipients, plaintext, { byDigest = false } = {}) {
   return seal(
     recipients.map((r) => r.xwing),
     plaintext,
+    { byDigest },
   );
 }
 

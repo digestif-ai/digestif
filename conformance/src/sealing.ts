@@ -200,8 +200,9 @@ export interface PublishedRecipient {
 
 /**
  * `plaintext` sealed as a node seals a new body (docs/protocol.md, Sealing): to each recipient's
- * X-Wing key under the hybrid alg. A recipient that publishes no X-Wing key, or one that does not
- * decode, is refused by name: nothing is sealed to its X25519 key.
+ * X-Wing key under the hybrid alg, each entry naming its recipient by the key's digest (Naming a
+ * recipient by its digest). A recipient that publishes no X-Wing key, or one that does not decode,
+ * is refused by name: nothing is sealed to its X25519 key.
  */
 export function sealNew(plaintext: Json, recipients: PublishedRecipient[]): Json {
   return seal(
@@ -211,6 +212,7 @@ export function sealNew(plaintext: Json, recipients: PublishedRecipient[]): Json
       if (raw?.length !== XWING_PUBLIC_SIZE) throw new Error(`${r.encryption_key} publishes no hybrid key`);
       return raw;
     }),
+    { byDigest: true },
   );
 }
 

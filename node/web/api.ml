@@ -985,7 +985,8 @@ let send_note_questions c ~note_hash text =
             I.add (log c) ~id ~author:me ~item ~to_:Circle
               ~created_at:(Time_fmt.now ()) ();
             match
-              sign c ~kind:"item" (Item.item_body ~to_:Circle ~keys:[] item)
+              sign c ~kind:"item"
+                (Item.item_body ~to_:Circle ~keys:Item.no_keys item)
             with
             | Error _ -> I.discard (log c) id
             | Ok hash ->
@@ -2854,8 +2855,9 @@ module Pause = struct
             | Some ask, Ok own -> (
                 match
                   sign c ~kind:"decision"
-                    (Digestif_mail.Ask.pick_body ~keys:[ own ] ~item:ask
-                       ~option:unpause)
+                    (Digestif_mail.Ask.pick_body
+                       ~naming:(Digestif_daily.Seal_naming.of_log (log c))
+                       ~keys:[ own ] ~item:ask ~option:unpause)
                 with
                 | Ok d -> Some (Asks.Decision d)
                 | Error e ->
@@ -3134,25 +3136,34 @@ module Inbox = struct
   (* Why a named body cannot be sealed to its readers: one has no published card, one's newest card
      names no hybrid key (they upgrade, and their node writes the card again), or there are more
      readers than a body fits (Seal.max_recipients). *)
-  type unsealable = No_card of string | No_hybrid of string | Too_many of int
+  type unsealable =
+    | No_card of string
+    | No_hybrid of string
+    | Too_many of { readers : int; most : int }
+
+  (* How this node names the recipients of what it seals (Seal_naming). *)
+  let naming c = Digestif_daily.Seal_naming.of_log (log c)
 
   (* The recipients a named body is sealed to: [readers], deduplicated, each by the X-Wing key its
-     newest card publishes (Seal.seal_published). *)
+     newest card publishes (Seal.seal_published), named as this node names them. *)
   let keys_for c readers =
     let readers = List.sort_uniq compare readers in
     let n = List.length readers in
-    if n > Digestif_mail.Seal.max_recipients then Error (Too_many n)
+    let naming = naming c in
+    let most = Digestif_mail.Seal.max_recipients naming in
+    if n > most then Error (Too_many { readers = n; most })
     else
-      List.fold_right
-        (fun id acc ->
-          let* acc = acc in
-          match card c id with
-          | None -> Error (No_card id)
-          | Some (k : Bodies.card) -> (
-              match Digestif_mail.Seal.published k.card_hybrid_key with
-              | Some p -> Ok (p :: acc)
-              | None -> Error (No_hybrid id)))
-        readers (Ok [])
+      Result.map (Item.sealing ~naming)
+      @@ List.fold_right
+           (fun id acc ->
+             let* acc = acc in
+             match card c id with
+             | None -> Error (No_card id)
+             | Some (k : Bodies.card) -> (
+                 match Digestif_mail.Seal.published k.card_hybrid_key with
+                 | Some p -> Ok (p :: acc)
+                 | None -> Error (No_hybrid id)))
+           readers (Ok [])
 
   let readers (r : I.row) = r.author :: Item.to_list r.to_
 
@@ -3173,11 +3184,11 @@ module Inbox = struct
           fst (names c id)
           ^ "'s card names no hybrid key yet, so nothing can be sealed to them \
              until they update Digestif." )
-    | Too_many n ->
+    | Too_many { readers; most } ->
         ( "too_many_readers",
           Printf.sprintf
-            "A sealed item reaches at most %d members; this one names %d."
-            Digestif_mail.Seal.max_recipients n )
+            "A sealed item reaches at most %d members; this one names %d." most
+            readers )
 
   let no_card c e =
     let code, words = unsealable_words c e in
@@ -4379,7 +4390,7 @@ module Inbox = struct
     | None, None -> (
         let body =
           match r.to_ with
-          | Circle -> Ok (Item.item_body ~to_:Circle ~keys:[] r.item)
+          | Circle -> Ok (Item.item_body ~to_:Circle ~keys:Item.no_keys r.item)
           | Members _ ->
               Result.map
                 (fun keys -> Item.item_body ~to_:r.to_ ~keys r.item)
@@ -4548,7 +4559,9 @@ module Inbox = struct
         let body =
           match r.to_ with
           | Circle ->
-              Ok (Item.answer_body ~item:h ~to_:Circle ~keys:[] ~text ~voice)
+              Ok
+                (Item.answer_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text
+                   ~voice)
           | Members _ ->
               Result.map
                 (fun keys ->
@@ -4683,7 +4696,7 @@ module Inbox = struct
                 let fields = Item.close_body ~item:h ~closed ?answer ~voice in
                 let body =
                   match r.to_ with
-                  | Circle -> Ok (fields ~to_:Circle ~keys:[] ())
+                  | Circle -> Ok (fields ~to_:Circle ~keys:Item.no_keys ())
                   | Members _ ->
                       Result.map
                         (fun keys -> fields ~to_:r.to_ ~keys ())
@@ -4762,7 +4775,10 @@ module Inbox = struct
         else
           match
             Result.bind (Digestif_mail.Seal.published_of_key enc) (fun own ->
-                sign c ~kind:"item" (Item.item_body ~to_ ~keys:[ own ] item))
+                sign c ~kind:"item"
+                  (Item.item_body ~to_
+                     ~keys:(Item.sealing ~naming:(naming c) [ own ])
+                     item))
           with
           | Error e -> Error e
           | Ok hash ->
@@ -4869,7 +4885,7 @@ module Inbox = struct
           | Some _ -> (
               (* A pick an answer link pre-signs is sealed as every pick is (Link.presign_pick). *)
               match keys_for c [ me; r.author ] with
-              | Ok k -> Some k
+              | Ok k -> Some k.keys
               | Error _ -> (
                   (* An own item, the node's included: the member's own key alone. *)
                   match encryption c with

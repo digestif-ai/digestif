@@ -4690,7 +4690,8 @@ let conformance_sync =
 
 (* The conformance suite's seal adapter (conformance/README.md, The node adapter contract): the JSON
    plaintext in one file sealed to the recipients another lists, each as a card or a relay message
-   names it, the way every writer seals a new body (Seal.seal_published), printed as the sealed
+   names it, the way every writer seals a new body once every relay finds a recipient by its key's
+   digest (Seal.seal_published, Seal_naming): each named by that digest. Printed as the sealed
    value. A recipient that publishes no hybrid key is refused, naming it, and nothing is printed. *)
 let conformance_seal =
   let file name =
@@ -4727,7 +4728,8 @@ let conformance_seal =
           in
           print_endline
             (Yojson.Safe.to_string
-               (Digestif_mail.Seal.seal_published ~recipients
+               (Digestif_mail.Seal.seal_published
+                  ~naming:Digestif_mail.Seal.By_digest ~recipients
                   (read plaintext_file))))
       $ file "plaintext-file" $ file "recipients-file")
 

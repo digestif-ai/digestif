@@ -20,9 +20,9 @@ let ( let* ) = Result.bind
 type recipient = X25519 of string | Xwing of string
 
 (* How an X-Wing entry names its recipient: by its `xwing:` key, or by its `xwing-sha256:` digest,
-   about 1.6 KB shorter. A writer names by the key until every reader finds its entry by the
-   digest (docs/protocol.md, Sealing, Naming a recipient by its digest); an X25519 entry is named
-   by its key either way. *)
+   about 1.6 KB shorter. A writer names by the digest once every reader finds its entry by it
+   (docs/protocol.md, Sealing, Naming a recipient by its digest), and by the key until then; an
+   X25519 entry is named by its key either way. *)
 type naming = By_key | By_digest
 
 (* The keys a reader opens with: its X25519 private key and, when it holds one, its X-Wing key. *)
@@ -125,19 +125,21 @@ let published_of_key (k : Crypto.encryption_key) =
   | Some h -> Ok { xwing_public = h.hybrid_public }
   | None -> Error no_hybrid_here
 
-(* The most X-Wing recipients a body names. Each X-Wing entry is about 3.2 KB of JSON (a
-   1622-character key and a 1494-character encapsulation) and a relay takes 64 KiB of envelope and
-   body (Relay limits), so sixteen entries leave the envelope and the body's own fields about 14 KB;
-   a body to more readers would be refused too_large for good, so its writer refuses it first. A
-   body within the count can still pass the limit on a long plaintext: Node.write refuses the
-   envelope before it is stored, so the writer keeps its draft. *)
-let max_recipients = 16
+(* The most X-Wing recipients a body names under [naming]. A relay takes 64 KiB of envelope and body
+   (Relay limits). An entry naming its recipient by key is about 3.2 KB of JSON (a 1622-character
+   key and a 1494-character encapsulation), so sixteen leave the envelope and the body's own fields
+   about 14 KB; one naming it by digest is about 1.6 KB (a 56-character name), so thirty-two leave
+   about 12 KB. A body to more readers would be refused too_large for good, so its writer refuses it
+   first. A body within the count can still pass the limit on a long plaintext: Node.write refuses
+   the envelope before it is stored, so the writer keeps its draft. *)
+let max_recipients = function By_key -> 16 | By_digest -> 32
 let draw_xwing () = Mail_crypto.random 64
 
-(* Seal [plaintext] to [recipients] under the hybrid alg: one X-Wing entry each. *)
-let seal_published ~recipients plaintext =
+(* Seal [plaintext] to [recipients] under the hybrid alg: one X-Wing entry each, named by [naming]
+   (the writer's choice, Seal_naming in the node). *)
+let seal_published ?(naming = By_key) ~recipients plaintext =
   let rs = List.map (fun p -> Xwing p.xwing_public) recipients in
-  seal_to_with ~content_key:(Mail_crypto.random 32)
+  seal_to_with ~naming ~content_key:(Mail_crypto.random 32)
     ~nonce:(Mail_crypto.random 12)
     ~ephemerals:(List.map (fun _ -> draw_xwing ()) rs)
     ~recipients:rs plaintext

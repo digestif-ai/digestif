@@ -526,15 +526,20 @@ let test_seal_published () =
   is_error "this machine before its hybrid key"
     (Seal.published_of_key
        (ok (Crypto.encryption_key_of_secret (Mail_crypto.X25519.generate ()))));
-  Alcotest.(check bool)
-    "the most recipients a body names fit a relay's limit" true
-    (String.length
-       (Yojson.Safe.to_string
-          (Seal.seal_published
-             ~recipients:
-               (List.init Seal.max_recipients (fun _ -> snd (h_reader ())))
-             plaintext))
-    <= 57_344)
+  List.iter
+    (fun (naming, name) ->
+      Alcotest.(check bool)
+        ("the most recipients a body names " ^ name ^ " fit a relay's limit")
+        true
+        (String.length
+           (Yojson.Safe.to_string
+              (Seal.seal_published ~naming
+                 ~recipients:
+                   (List.init (Seal.max_recipients naming) (fun _ ->
+                        snd (h_reader ())))
+                 plaintext))
+        <= 57_344))
+    [ (Seal.By_key, "by key"); (Seal.By_digest, "by digest") ]
 
 let test_seal_hybrid () =
   let h1 = hybrid_pair () and h2 = hybrid_pair () in

@@ -79,10 +79,11 @@ export function importEd25519Private(
 export function importEncryptionKey(
   privateRaw: Uint8Array<ArrayBuffer>,
 ): Promise<{ privateKey: CryptoKey; publicRaw: Uint8Array<ArrayBuffer> }>;
-/** Seals to 1216-byte X-Wing keys under the hybrid alg; an X25519 recipient is refused. */
+/** Seals to 1216-byte X-Wing keys under the hybrid alg; an X25519 recipient is refused. `byDigest` names each entry by its key's digest. */
 export function seal(
   recipients: Uint8Array<ArrayBuffer>[],
   plaintext: unknown,
+  options?: { byDigest?: boolean },
 ): Promise<Sealed>;
 /** A body as a release before the hybrid key was required sealed it: the tests' and the mock's. */
 export function sealAnyKeyType(
@@ -99,6 +100,7 @@ export function published(xwingText?: string): Published | undefined;
 export function sealPublished(
   recipients: Published[],
   plaintext: unknown,
+  options?: { byDigest?: boolean },
 ): Promise<Sealed>;
 export function openSealed(
   privateKey: CryptoKey,
