@@ -52,12 +52,22 @@ let config ~meth ~url ~headers payload =
                ("form", p.name ^ "=@" ^ p.file ^ ";type=" ^ p.content_type))
              parts))
 
+(* THE SYSTEM'S CURL: the program at a fixed path no user can replace (/usr/bin, sealed on macOS and
+   root's on Linux), started with an environment of PATH alone, so nothing the caller set reaches the
+   request: no curl found first on its PATH, no CURL_CA_BUNDLE or SSL_CERT_FILE naming another
+   certificate store, no proxy, no HOME holding a .curlrc (and -q, first, reads none anyway). For a
+   request whose credential or answer the caller of this process must not be able to take or forge:
+   the signing job's. *)
+let system_program = "/usr/bin/curl"
+let system_env = [ "PATH=/usr/bin:/bin" ]
+
 (* The fixed options. [proto] is the schemes the url may have (a relay under development may be
    http, Cloudflare never is); a redirect never leaves https. A host that does not answer the
    connection costs [connect_timeout] seconds, not the whole [max_time] an answering one may take. *)
-let argv ~proto ~connect_timeout ~max_time =
+let argv ?(program = "curl") ~proto ~connect_timeout ~max_time () =
   [|
-    "curl";
+    program;
+    "-q";
     "-sS";
     "--proto";
     proto;
@@ -86,14 +96,19 @@ let split_status stdout =
       | None -> Error "curl: no status")
 
 (* Run one request. curl's own --max-time bounds it; the process is also killed a little after that,
-   should curl itself hang. Every error names curl. *)
-let request ?(proto = "=https") ?(connect_timeout = 10) ?(max_time = 60)
-    ?(headers = []) ?(payload = No_body) ~meth url =
+   should curl itself hang. Every error names curl. [system] runs the system's curl (above) in
+   place of the one on PATH. *)
+let request ?(system = false) ?(proto = "=https") ?(connect_timeout = 10)
+    ?(max_time = 60) ?(headers = []) ?(payload = No_body) ~meth url =
   match
     Proc.run
       ~stdin:(config ~meth ~url ~headers payload)
       ~timeout:(float_of_int (max_time + 10))
-      (argv ~proto ~connect_timeout ~max_time)
+      ?env:(if system then Some system_env else None)
+      ~inherit_env:(not system)
+      (argv
+         ?program:(if system then Some system_program else None)
+         ~proto ~connect_timeout ~max_time ())
   with
   | Error e -> Error e
   | Ok { code = 0; stdout; _ } -> split_status stdout

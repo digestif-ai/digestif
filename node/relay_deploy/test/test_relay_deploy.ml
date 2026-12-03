@@ -425,7 +425,7 @@ let the_token_is_never_an_argument () =
   let config =
     Cf.curl_config ~meth:"GET" ~path:"/user/tokens/verify" ~token:"a\"b\\c"
       ~body:None
-  and argv = Curl.argv ~proto:"=https" ~connect_timeout:10 ~max_time:60 in
+  and argv = Curl.argv ~proto:"=https" ~connect_timeout:10 ~max_time:60 () in
   Alcotest.(check bool)
     "the config carries it, quoted" true
     (contains config {|header = "Authorization: Bearer a\"b\\c"|});

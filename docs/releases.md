@@ -1055,7 +1055,9 @@ why, and the next answer that carries the decision checks it again. A relay draf
 is read from a fresh listing of the releases after the upload, and again on every answer while the
 draft carries every signer's signature and is still unpublished: once every signature is there the
 job publishes it, as `sign --next` does, and a publication that fails leaves the decision open, so
-the next answer tries again. Each answer's signatures
+the next answer tries again. A relay release already published is published again on the first
+answer that carries its decision, which skips GitHub's release edit and writes the announcement
+(and drops the older drafts) a run that failed after the edit left undone. Each answer's signatures
 are made with the signer's own `gh` login, and every line the job says goes, stamped, to
 `~/.digestif/signer/signer.log`.
 
@@ -1064,7 +1066,10 @@ created itself (`digestif-release-key` and `digestif-signer-token`): an item's a
 the application that added it, so that copy reads both without a prompt, and every other reader,
 `security` included, is asked. `signer run` takes no address: it reads decisions from
 `https://api.idempotent.io` alone, over https, so the token reaches idempotent and nothing else, and
-no other server's answer is signed. What the copy signs is bounded by its own code: only a manifest a
+no other server's answer is signed. That request runs `/usr/bin/curl` with `-q` and an environment of
+`PATH=/usr/bin:/bin` alone, never the `curl` on the PATH the job was started with: whoever starts
+the pinned copy chooses its PATH and environment, and neither chooses the program the token is
+handed to, its certificate store, a proxy or a `.curlrc`. What the copy signs is bounded by its own code: only a manifest a
 decision fetched with the signer token approved, whose files the release workflow attested at the
 tag, and whose sha256 matches.
 

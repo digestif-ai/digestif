@@ -7582,6 +7582,66 @@ let test_signing_job_relay_publication_retried () =
   Alcotest.(check int) "then settled" 0 (List.length (answer ()));
   Alcotest.(check int) "not published a third time" 2 (List.length !published)
 
+(* DIG-736: a publication that failed after GitHub's release edit (the circle announcement) leaves
+   the release published; the next answer completes the publication rather than settling the
+   decision on the published listing. *)
+let test_signing_job_relay_announcement_retried () =
+  let f, _ = relay_gh ~signed_by:[] () in
+  let published_on_github = ref false in
+  let gh args =
+    with_attest
+      (relay_answer f ~draft:(not !published_on_github)
+         ~signed_by:[ (53, mike); (54, roman) ])
+      args
+  in
+  let env, published, said =
+    relay_job_env ~gh ~git:(relay_git f)
+      ~publishes:[ Error "node write failed" ]
+  in
+  let env =
+    {
+      env with
+      relay =
+        {
+          env.relay with
+          publish =
+            (fun ~manifest v ->
+              (* The edit succeeds, then the announcement fails. *)
+              published_on_github := true;
+              env.relay.publish ~manifest v);
+        };
+    }
+  in
+  let settled = ref [] in
+  let answer () =
+    let outcomes =
+      Signing_job.act env ~settled:!settled (decisions_of [ relay_decision () ])
+    in
+    List.iter
+      (fun ((d : Signing_job.decision), o) ->
+        if Signing_job.settles o then
+          settled := (d.id, d.manifest_sha256) :: !settled)
+      outcomes;
+    List.map snd outcomes
+  in
+  (match answer () with
+  | [ Signing_job.Refused (_, why) ] ->
+      Alcotest.(check bool)
+        ("names the failed announcement: " ^ why)
+        true
+        (contains ~sub:"node write failed" why)
+  | _ -> Alcotest.fail "a failed announcement settled the decision");
+  (match answer () with
+  | [ Signing_job.Published "relay-v0.3.0" ] -> ()
+  | [ o ] ->
+      Alcotest.fail (Signing_job.outcome_line o ^ "\n" ^ Buffer.contents said)
+  | _ -> Alcotest.fail "one outcome");
+  Alcotest.(check (list string))
+    "the published release's publication is completed on the next answer"
+    [ "0.3.0"; "0.3.0" ] !published;
+  Alcotest.(check int) "then settled" 0 (List.length (answer ()));
+  Alcotest.(check int) "not published a third time" 2 (List.length !published)
+
 (* DIG-690: two signers' jobs that listed the draft before either uploaded: the one whose fresh
    listing after its upload shows both signatures publishes it. *)
 let test_signing_job_relay_publishes_after_race () =
@@ -8464,6 +8524,8 @@ let () =
             test_signing_job_relay_publication_retried;
           t "a relay both signed at once is published"
             test_signing_job_relay_publishes_after_race;
+          t "a published relay's announcement is retried"
+            test_signing_job_relay_announcement_retried;
           t "install's pieces" test_signing_job_install_pieces;
           t "adopt replaces another program's items"
             (on_a_mac test_signing_job_adopts_foreign_items);

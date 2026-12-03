@@ -132,12 +132,14 @@ type http = token:string -> string -> (int * string, string) result
 
 (* curl, the token among the headers Curl hands over on stdin, never in an argument list another
    process can read, and over https only. platform holds the request [wait] seconds; curl gives it
-   20 more. *)
+   20 more. The token is the Keychain's and the answer decides what is signed, so the curl is the
+   system's own ({!Curl.system}): whoever starts the job chooses its PATH and environment, and
+   neither may choose the program that receives the token or how it reaches idempotent. *)
 let curl : http =
  fun ~token url ->
   Result.map
     (fun (r : Curl.response) -> (r.status, r.body))
-    (Curl.request ~proto:"=https" ~max_time:(wait + 20)
+    (Curl.request ~system:true ~proto:"=https" ~max_time:(wait + 20)
        ~headers:[ ("Authorization", "Bearer " ^ token) ]
        ~meth:"GET" url)
 
@@ -251,52 +253,70 @@ let sign_node (env : env) ~attest ~releases (d : decision) (r : Sign_next.draft)
    `sign --next`. A publication that fails is an error, so the decision is refused and the next
    answer that carries it reconciles it again: this signer's signature on the draft settles
    nothing while every signature is there and the draft is unpublished. A draft some signer has
-   not signed waits for them, and their signature, read the same way, publishes it. [settled] is
-   the outcome once nothing is left to publish. *)
+   not signed waits for them, and their signature, read the same way, publishes it. A release
+   already published is published again, which skips GitHub's release edit and completes what
+   follows it (the circle announcement, the older drafts dropped): a run that failed after the
+   edit leaves a published release whose announcement only this retry writes. [settled] is the
+   outcome once nothing is left to publish. *)
 let reconcile_relay (env : env) (d : decision) ~settled =
   let* listed = env.gh [ "api"; Sign_next.releases_path env.config.repo ] in
   let* releases = Sign_next.relay_releases_of_string listed in
   match List.find_opt (fun (r : Sign_next.draft) -> r.tag = d.tag) releases with
   | None ->
       Error (Printf.sprintf "no relay release %s on %s" d.tag env.config.repo)
-  | Some r when not r.draft -> Ok settled
   | Some r -> (
-      match
-        Sign_next.missing ~signers:env.signers
-          ~signed_by:(Sign_next.signed_on ~required:env.signers r)
-      with
-      | _ :: _ as waiting ->
-          env.say
-            (Printf.sprintf "%s waits for %s." r.tag
-               (String.concat ", "
-                  (List.map (fun (x : Release.signer) -> x.name) waiting)));
-          Ok settled
-      | [] ->
-          env.say
+      let publish () =
+        let* manifest = approved_manifest env d r in
+        let* () =
+          Result.map_error
             (Printf.sprintf
-               "%s carries every signer's signature, so it is published now:"
-               r.tag);
-          let* manifest = approved_manifest env d r in
-          let* () =
-            Result.map_error
+               "%s is signed by every signer but was not published and \
+                announced: %s"
+               r.tag)
+            (env.relay.publish ~manifest r.version)
+        in
+        let* () =
+          Sign_next.each
+            (fun (o : Sign_next.draft) ->
+              env.say
+                (Printf.sprintf "%s is older than %s, just published." o.tag
+                   r.tag);
+              Sign_next.drop ~gh:env.gh ~repo:env.config.repo ~tag:o.tag
+                ~say:env.say)
+            (List.filter
+               (fun (o : Sign_next.draft) ->
+                 Version.compare o.version r.version < 0)
+               (Sign_next.waiting_all releases))
+        in
+        Ok settled
+      in
+      if not r.draft then (
+        (* Published, but the run that published it may have failed after GitHub's release edit,
+           at the announcement: publishing again skips the edit and announces, and an
+           announcement already on this node's log is not written twice. *)
+        env.say
+          (Printf.sprintf
+             "%s is published; its publication is completed (announcement \
+              included):"
+             r.tag);
+        publish ())
+      else
+        match
+          Sign_next.missing ~signers:env.signers
+            ~signed_by:(Sign_next.signed_on ~required:env.signers r)
+        with
+        | _ :: _ as waiting ->
+            env.say
+              (Printf.sprintf "%s waits for %s." r.tag
+                 (String.concat ", "
+                    (List.map (fun (x : Release.signer) -> x.name) waiting)));
+            Ok settled
+        | [] ->
+            env.say
               (Printf.sprintf
-                 "%s is signed by every signer but was not published: %s" r.tag)
-              (env.relay.publish ~manifest r.version)
-          in
-          let* () =
-            Sign_next.each
-              (fun (o : Sign_next.draft) ->
-                env.say
-                  (Printf.sprintf "%s is older than %s, just published." o.tag
-                     r.tag);
-                Sign_next.drop ~gh:env.gh ~repo:env.config.repo ~tag:o.tag
-                  ~say:env.say)
-              (List.filter
-                 (fun (o : Sign_next.draft) ->
-                   Version.compare o.version r.version < 0)
-                 (Sign_next.waiting_all releases))
-          in
-          Ok settled)
+                 "%s carries every signer's signature, so it is published now:"
+                 r.tag);
+            publish ())
 
 (* Sign one relay draft the same way, then reconcile its publication ({!reconcile_relay}): the
    signature that completes the signer set publishes it, whichever signer's job uploaded last. *)
@@ -383,7 +403,15 @@ let act (env : env) ~settled decisions =
                           ( d.tag,
                             Printf.sprintf "no %s release %s on %s"
                               (line_name d.line) d.tag env.config.repo )
-                    | Some r when not r.draft -> Published d.tag
+                    | Some r when not r.draft -> (
+                        match d.line with
+                        | Node -> Published d.tag
+                        | Relay -> (
+                            match
+                              reconcile_relay env d ~settled:(Published d.tag)
+                            with
+                            | Ok o -> o
+                            | Error e -> Refused (d.tag, e)))
                     | Some r when Sign_next.mine_of env.config r -> (
                         match d.line with
                         | Node -> Already d.tag

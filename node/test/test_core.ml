@@ -3133,7 +3133,9 @@ let curl_relay_request () =
   Alcotest.(check bool)
     "the body arrives as it stands" true
     (String.ends_with ~suffix:("\r\n\r\n" ^ body) raw);
-  let argv = Curl.argv ~proto:"=http,https" ~connect_timeout:10 ~max_time:60 in
+  let argv =
+    Curl.argv ~proto:"=http,https" ~connect_timeout:10 ~max_time:60 ()
+  in
   Alcotest.(check bool)
     "no argument carries a request value" false
     (Array.exists
@@ -3181,6 +3183,47 @@ let curl_refused_scheme () =
   match Curl.request ~proto:"=https" ~meth:"GET" "http://127.0.0.1:9/" with
   | Ok _ -> Alcotest.fail "http should be refused"
   | Error e -> Alcotest.(check bool) e true (contains ~sub:"curl exited 1:" e)
+
+(* The system's curl: a curl earlier on the caller's PATH reaches nothing; the request goes through /usr/bin/curl to the server. Without ~system the PATH's curl
+   is the one run, so the fake is the one a caller could plant. DIG-736 *)
+let curl_system_ignores_the_caller () =
+  let dir = Filename.temp_dir "fake-curl" "" in
+  let marker = Filename.concat dir "ran" in
+  let fake = Filename.concat dir "curl" in
+  Out_channel.with_open_bin fake (fun oc ->
+      Printf.fprintf oc "#!/bin/sh\ncat > %s\nprintf '{}\\n200'\n" marker);
+  Unix.chmod fake 0o755;
+  let path = Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin" in
+  Unix.putenv "PATH" (dir ^ ":" ^ path);
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv "PATH" path)
+    (fun () ->
+      let r =
+        ok
+          (Curl.request ~proto:"=https" ~meth:"GET"
+             ~headers:[ ("Authorization", "Bearer t0ken") ]
+             "https://127.0.0.1:9/")
+      in
+      Alcotest.(check int)
+        "without ~system the PATH's curl answers" 200 r.status;
+      Alcotest.(check bool)
+        "and it read the token" true
+        (contains ~sub:"t0ken"
+           (In_channel.with_open_bin marker In_channel.input_all));
+      Sys.remove marker;
+      let url, got = one_request_server ~status:200 ~reply:"real" in
+      let r =
+        ok
+          (Curl.request ~system:true ~proto:"=http" ~meth:"GET"
+             ~headers:[ ("Authorization", "Bearer t0ken") ]
+             url)
+      in
+      check_str "the server answered" "real" r.body;
+      Alcotest.(check bool)
+        "the server got the token" true
+        (contains ~sub:"Bearer t0ken" (got ()));
+      Alcotest.(check bool)
+        "the PATH's curl never ran" false (Sys.file_exists marker))
 
 let () =
   Ci_alcotest.run "digestif-core"
@@ -3310,6 +3353,8 @@ let () =
           Alcotest.test_case "a relay request" `Quick curl_relay_request;
           Alcotest.test_case "a form upload" `Quick curl_form_upload;
           Alcotest.test_case "a refused scheme" `Quick curl_refused_scheme;
+          Alcotest.test_case "the system's curl ignores the caller" `Quick
+            curl_system_ignores_the_caller;
         ] );
       ( "platform",
         [

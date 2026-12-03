@@ -56,12 +56,14 @@ let kill_pgid pgid =
     try Unix.kill (-pgid) Sys.sigkill with Unix.Unix_error _ -> ()
 
 (* [timeout] seconds after the start the program is killed and the run is an error. [env] is added
-   to the environment the program inherits, each "NAME=value" replacing an inherited NAME. With
+   to the environment the program inherits, each "NAME=value" replacing an inherited NAME; with
+   [~inherit_env:false] nothing is inherited and [env] is the whole environment. With
    [group] the program leads a process group of its own (setsid in the forked child before exec), and
    the deadline kills the group, so what the program spawned does not outlive it; a program that
    cannot be started then reads as exit 127, not as an error. [on_spawn] is told the pid once the
    program runs, so a caller can kill it (kill_group) before the deadline. *)
-let run ?(stdin = "") ?timeout ?(env = []) ?(group = false) ?on_spawn argv =
+let run ?(stdin = "") ?timeout ?(env = []) ?(inherit_env = true)
+    ?(group = false) ?on_spawn argv =
   let deadline = Option.map (fun t -> Unix.gettimeofday () +. t) timeout in
   let in_r, in_w = Unix.pipe ~cloexec:true () in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
@@ -74,9 +76,11 @@ let run ?(stdin = "") ?timeout ?(env = []) ?(group = false) ?on_spawn argv =
     in
     let names = List.map name env in
     let inherited =
-      List.filter
-        (fun kv -> not (List.mem (name kv) names))
-        (Array.to_list (Unix.environment ()))
+      if not inherit_env then []
+      else
+        List.filter
+          (fun kv -> not (List.mem (name kv) names))
+          (Array.to_list (Unix.environment ()))
     in
     Array.of_list (inherited @ env)
   in
@@ -94,7 +98,8 @@ let run ?(stdin = "") ?timeout ?(env = []) ?(group = false) ?on_spawn argv =
            with _ -> ());
           Unix._exit 127
       | pid -> pid
-    else if env = [] then Unix.create_process argv.(0) argv in_r out_w err_w
+    else if env = [] && inherit_env then
+      Unix.create_process argv.(0) argv in_r out_w err_w
     else Unix.create_process_env argv.(0) argv (environment ()) in_r out_w err_w
   in
   match spawn () with
