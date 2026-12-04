@@ -24,7 +24,7 @@
 | `ci/release-check.sh` | Stages a built archive on a clean machine the way a node stages a release. |
 | `ci/test-node.sh` | One test node: takes a signed version on a throwaway runner the way a member's node does. |
 | `ci/test-node-rehearsal.sh` | Runs a test node for real against two versions built with throwaway keys. |
-| `ci/platforms.json` | The platforms a release ships, and the runner each builds on. |
+| `ci/platforms.json` | The platforms a release ships, the runner each builds on, the runner a retried attempt asks for, and the oldest macOS a darwin release runs on. |
 | `.github/workflows/release.yml` | Builds and stages every platform from one commit; on a pushed `v*` tag leaves the draft release, otherwise a dry run (docs/releases.md, Cutting a release). |
 
 ## Building

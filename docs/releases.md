@@ -591,7 +591,10 @@ A version is a tag of `main`, `v<MAJOR.MINOR.PATCH>`, and nothing in the tree na
 is that one commit, built for every platform in one run of the Release workflow
 (`.github/workflows/release.yml`), and a signer only ever signs the manifest that run wrote. The
 platforms a release ships are named once, in `ci/platforms.json`, with the GitHub runner each
-builds on: `darwin-arm64`, `linux-x86_64` and `linux-arm64`.
+builds on: `darwin-arm64`, `linux-x86_64` and `linux-arm64`. `darwin-arm64` also names
+`retry_runner`, the image a retried attempt asks for (A job no runner took), and `macos_min`, the
+oldest macOS a release runs on. The build targets `macos_min` (`MACOSX_DEPLOYMENT_TARGET`) whichever
+image it ran on, and `ci/release-artifact.sh` refuses a binary whose `minos` is newer.
 
 Every build takes its version from the tag: `ci/version.sh` prints the release tag on `HEAD` without
 its `v`, and `ci/release-artifact.sh`, `ci/release-linux.sh` and `install.sh` stamp it into both
@@ -708,6 +711,10 @@ attempts`, and the run fails though nothing in the code is wrong. When a Release
 each failed or cancelled job's annotations, and re-runs the run's failed jobs when every one of them
 carries that annotation, while the attempt is below the third: two retries, then the run fails as it
 stands. A job that failed for any other reason is never retried, so a real red still fails.
+Each acquisition GitHub gives up on costs fifteen minutes, so the first attempt asks for `macos-26`,
+the image `macos-latest` names and the largest hosted macOS pool, and a retried attempt asks for the
+platform's `retry_runner`, `macos-15`, another image's pool (`runs-on` reads `github.run_attempt`).
+A runner label is matched by all of its labels, never by any, so one job cannot name both.
 GitHub Actions mail is off: a push, tag, dispatch or scheduled run still red five minutes after its
 last attempt, with no retry after it, reaches the owner as one Inbox notice linking that attempt,
 and a retry that comes later takes the notice back (platform's `RedWorkflowRunNotices`). A retried

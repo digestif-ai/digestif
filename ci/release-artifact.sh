@@ -59,6 +59,20 @@ case "$(uname -m)" in
 esac
 platform="$os-$arch"
 
+# The oldest macOS a darwin release runs on: ci/platforms.json's macos_min for this platform, which
+# the Release workflow also sets as MACOSX_DEPLOYMENT_TARGET for the whole job. Without it clang
+# targets the macOS of the machine that builds, so the image a build ran on would decide which
+# members can run the release.
+if [ "$os" = darwin ]; then
+  macos_min="$(jq -r --arg p "$platform" '.platforms[] | select(.platform == $p) | .macos_min // empty' \
+    "$root/ci/platforms.json")"
+  [ -n "$macos_min" ] || die "ci/platforms.json names no macos_min for $platform"
+  if [ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ] && [ "$MACOSX_DEPLOYMENT_TARGET" != "$macos_min" ]; then
+    die "MACOSX_DEPLOYMENT_TARGET is $MACOSX_DEPLOYMENT_TARGET; ci/platforms.json names $macos_min for $platform"
+  fi
+  export MACOSX_DEPLOYMENT_TARGET="$macos_min"
+fi
+
 if ! command -v dune >/dev/null 2>&1 && command -v opam >/dev/null 2>&1; then
   eval "$(opam env)"
 fi
@@ -83,6 +97,20 @@ esac
 
 bin="$root/node/${DUNE_BUILD_DIR:-_build}/install/default/bin"
 
+# Whether dotted version $1 is at most $2 (15.0 <= 15, 14.6 <= 15.0, 26.0 > 15.0).
+version_at_most() {
+  local a b i x y
+  IFS=. read -r -a a <<<"$1"
+  IFS=. read -r -a b <<<"$2"
+  for i in 0 1 2; do
+    x="${a[$i]:-0}"
+    y="${b[$i]:-0}"
+    [ "$x" -lt "$y" ] && return 0
+    [ "$x" -gt "$y" ] && return 1
+  done
+  return 0
+}
+
 # What each binary links, printed for the run's log, and refused when a member's machine may lack it.
 check_links() {
   local exe="$1"
@@ -97,9 +125,16 @@ check_links() {
       ;;
     darwin)
       otool -L "$exe"
-      local outside
+      local outside minos
       outside="$(otool -L "$exe" | tail -n +2 | awk '{ print $1 }' | grep -v -E '^(/usr/lib/|/System/)' || true)"
       [ -z "$outside" ] || die "$exe links libraries outside the system: $outside"
+      # The macOS the binary says it needs, which a member's machine must be at or above.
+      minos="$(otool -l "$exe" | awk '$1 == "minos" { print $2; exit }')"
+      echo "$exe: minos $minos, macos_min $macos_min"
+      [ -n "$minos" ] || die "$exe names no minimum macOS (no LC_BUILD_VERSION)"
+      if ! version_at_most "$minos" "$macos_min"; then
+        die "$exe needs macOS $minos; a darwin release runs on macOS $macos_min (ci/platforms.json)"
+      fi
       ;;
   esac
 }

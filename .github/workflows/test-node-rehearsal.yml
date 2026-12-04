@@ -39,8 +39,11 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.platforms) }}
     name: rehearse ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
     timeout-minutes: 90
+    # As the Release workflow's build: the oldest macOS a darwin release runs on.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

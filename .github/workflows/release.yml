@@ -109,16 +109,26 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.platforms) }}
     name: build ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    # A platform's runner from ci/platforms.json, and its retry_runner on an attempt
+    # ci/release-retry.sh started: a job no runner of one hosted macOS image took tries another
+    # image's pool (docs/releases.md, A job no runner took). The check and the test node pick theirs
+    # the same way.
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
     timeout-minutes: 45
     # The plan's version, and never the build's own reading of the tag: a tag pushed onto this
     # commit after the plan ran (a version cut from main seconds after the push) would otherwise
     # turn a 0.0.0 dry run into a build of that version halfway through, staging dist/<tag>/ where
     # every later step reads dist/0.0.0/ (ISS-47771). ci/release-artifact.sh and
     # ci/release-linux.sh take DIGESTIF_VERSION set as the version.
+    #
+    # MACOSX_DEPLOYMENT_TARGET is the oldest macOS a darwin release runs on (ci/platforms.json's
+    # macos_min), set for the whole job so the OCaml compiler setup-ocaml builds, the opam
+    # dependencies and the node all target it whichever image built them; ci/release-artifact.sh
+    # refuses a binary that targets a newer macOS. Empty on Linux.
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       DIGESTIF_VERSION: ${{ needs.plan.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,7 +186,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.platforms) }}
     name: check ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -309,7 +319,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.platforms) }}
     name: test node ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
