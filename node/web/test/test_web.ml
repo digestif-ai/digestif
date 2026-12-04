@@ -11017,6 +11017,94 @@ let service_share_carries_held_requests () =
     <> None);
   Alcotest.(check int) "no request" 0 (List.length (newest_requests ()))
 
+(* Held windows of requests with long paths, each small enough alone, add up past what a relay
+   takes: the reading that carries them leaves the oldest out so it is written, and nothing is left
+   to poison the readings after it. DIG-761 *)
+let service_share_bounds_carried_bytes () =
+  let n = demo () in
+  let module L = Digestif_relay_deploy.Lag in
+  if Log.relays n.log = [] then Log.add_relay n.log "https://relay-1.example";
+  List.iter
+    (fun (r : Log.relay_row) -> L.store n.log ~url:r.url (Some "0.2.5"))
+    (Log.relays n.log);
+  let reading ~since requests =
+    `Assoc
+      [
+        ("read_at", `String "2027-01-15T00:00:00.000Z");
+        ("release", `String "0.3.26");
+        ( "tcc",
+          `Assoc
+            [
+              ("read", `Bool true);
+              ("since", `String since);
+              ("requests", `List requests);
+            ] );
+      ]
+  in
+  let request w i =
+    `Assoc
+      [
+        ("at", `String "2027-01-15T00:05:00.000Z");
+        ("kind", `String "request");
+        ("identifier", `String "ai.digestif.node");
+        ( "path",
+          `String (Printf.sprintf "w%d-r%03d/%s" w i (String.make 400 'p')) );
+      ]
+  in
+  let window w = List.init 50 (request w) in
+  let newest () =
+    let rows =
+      List.sort Service_share.newest_first
+        (Log.of_kind n.log Service_share.kind)
+    in
+    Option.get (List.hd rows).signed.body
+  in
+  let requests body =
+    Yojson.Safe.Util.(to_list (member "requests" (member "tcc" body)))
+  in
+  let now = Unix.gettimeofday () in
+  Alcotest.(check bool)
+    "the first reading is written" true
+    (ok
+       (Service_share.publish ~now n
+          (reading ~since:"2027-01-14T23:00:00.000Z" []))
+    <> None);
+  List.iter
+    (fun w ->
+      Alcotest.(check bool)
+        "a window within the hour waits" true
+        (ok
+           (Service_share.publish
+              ~now:(now +. (60. *. float_of_int w))
+              n
+              (reading ~since:"2027-01-15T00:00:00.000Z" (window w)))
+        = None))
+    [ 1; 2; 3; 4 ];
+  Alcotest.(check bool)
+    "after the hour, the reading that carries them is written" true
+    (ok
+       (Service_share.publish ~now:(now +. 3700.) n
+          (reading ~since:"2027-01-15T00:10:00.000Z" []))
+    <> None);
+  let body = newest () in
+  let carried = requests body in
+  Alcotest.(check bool)
+    "within what a relay takes" true
+    (String.length (Yojson.Safe.to_string body) <= Service_share.max_body_bytes);
+  Alcotest.(check bool)
+    "fewer than were held, the oldest left out" true
+    (List.length carried < 200 && List.length carried > 0);
+  Alcotest.(check bool)
+    "the newest kept" true
+    (List.nth carried (List.length carried - 1) = request 4 49);
+  Alcotest.(check bool)
+    "written, nothing is carried again" true
+    (ok
+       (Service_share.publish ~now:(now +. 7400.) n
+          (reading ~since:"2027-01-15T01:00:00.000Z" []))
+    <> None);
+  Alcotest.(check int) "no request" 0 (List.length (requests (newest ())))
+
 (* A device's reading past its revoke's cutoff is not its newest reading; the one inside it is.
    DIG-729 *)
 let service_share_members_skip_past_cutoff () =
@@ -20113,6 +20201,8 @@ let () =
             service_share;
           Alcotest.test_case "service reading: held requests are carried" `Quick
             service_share_carries_held_requests;
+          Alcotest.test_case "service reading: carried requests fit a relay"
+            `Quick service_share_bounds_carried_bytes;
           Alcotest.test_case "service reading: nothing past a revoke's cutoff"
             `Quick service_share_members_skip_past_cutoff;
           Alcotest.test_case "api" `Quick api;

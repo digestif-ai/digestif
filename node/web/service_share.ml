@@ -139,14 +139,63 @@ let with_carried ~(carried : Yojson.Safe.t) (public : Yojson.Safe.t) =
            (List.map (fun (k, v) -> if k = "tcc" then (k, tcc) else (k, v)) f))
   | _ -> None
 
-(* [public] with the requests earlier readings left unwritten folded in, and whether it carries
-   them (true too when none were left). *)
+(* The most bytes a reading's body takes: what a relay takes of an append (Node.max_envelope_bytes)
+   less room for the envelope around it, whose fields (an ed25519 key and signature, the hashes and
+   times) take well under a kilobyte. *)
+let max_body_bytes = Node.max_envelope_bytes - 4096
+
+(* [public] with the oldest of its TCC requests left out until it is at most [max_body_bytes]
+   encoded. Requests carry identifiers and paths of any length, so a count alone does not bound a
+   reading: one that is too large is refused by Node.write, kept for the next, and carried into every
+   later reading, so it would never be written and nothing after it would be either. *)
+let fit (public : Yojson.Safe.t) =
+  let size j = String.length (Yojson.Safe.to_string j) in
+  let with_requests l =
+    match public with
+    | `Assoc f ->
+        `Assoc
+          (List.map
+             (fun (k, v) ->
+               match (k, v) with
+               | "tcc", `Assoc t ->
+                   ( k,
+                     `Assoc
+                       (List.map
+                          (fun (k, v) ->
+                            if k = "requests" then (k, `List l) else (k, v))
+                          t) )
+               | _ -> (k, v))
+             f)
+    | j -> j
+  in
+  let rec shrink excess = function
+    | [] -> []
+    | r :: rest as l ->
+        if excess <= 0 then l else shrink (excess - size r - 1) rest
+  in
+  let rec go l =
+    let j = with_requests l in
+    let excess = size j - max_body_bytes in
+    if excess <= 0 || l = [] then j
+    else
+      match shrink excess l with
+      | l' when List.length l' = List.length l -> go (List.tl l)
+      | l' -> go l'
+  in
+  if size public <= max_body_bytes then public
+  else
+    match read_tcc public with
+    | Some tcc -> go (requests_of tcc)
+    | None -> public
+
+(* [public] with the requests earlier readings left unwritten folded in, at most [max_body_bytes],
+   and whether it carries them (true too when none were left). *)
 let carry (log : Log.t) (public : Yojson.Safe.t) =
   match pending log with
-  | None -> (public, true)
+  | None -> (fit public, true)
   | Some carried -> (
       match with_carried ~carried public with
-      | Some p -> (p, true)
+      | Some p -> (fit p, true)
       | None -> (public, false))
 
 (* Keep [body]'s TCC requests for the next reading, when it was read and holds any; a reading whose
