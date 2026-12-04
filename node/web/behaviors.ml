@@ -430,6 +430,10 @@ let alive pid =
   | exception Unix.Unix_error (Unix.EPERM, _, _) -> true
   | exception Unix.Unix_error _ -> false
 
+(* A pass about to spawn says so first, in [starting.<its pid>] (its own pid, alive while it is
+   there), so a run between its process starting and [record_running] still reads as in flight. *)
+let starting_prefix = "starting."
+
 let running_at node_dir =
   let d = Filename.concat node_dir "behaviors" in
   let pids f =
@@ -443,15 +447,63 @@ let running_at node_dir =
   | files ->
       Array.exists
         (fun f ->
-          String.starts_with ~prefix:running_prefix f
-          && Option.is_some
-               (int_of_string_opt
-                  (String.sub f
-                     (String.length running_prefix)
-                     (String.length f - String.length running_prefix)))
+          List.exists
+            (fun prefix ->
+              String.starts_with ~prefix f
+              && Option.is_some
+                   (int_of_string_opt
+                      (String.sub f (String.length prefix)
+                         (String.length f - String.length prefix))))
+            [ running_prefix; starting_prefix ]
           && List.exists alive (pids f))
         files
   | exception Sys_error _ -> false
+
+(* A snapshot of [running_at] does not keep a run from starting after it, and every circle
+   folder's node passes on its own. So the reload of the machine's job holds the nodes first: it
+   writes [reload-hold], naming its pid, into each node's behaviors directory ([hold]), and only
+   then reads [running_at]. A pass writes its [starting.<pid>] marker first and only then reads the
+   hold ([held]), spawning nothing while one stands. Each writes before it reads the other's file,
+   so the reload sees the pass's marker or the pass sees the hold, never neither. A hold stands
+   while the process that wrote it is alive and for [hold_ttl] at most, so a reload that never ends
+   its process does not stop the node's behaviors for good; one that does not go ahead is
+   [release]d. DIG-757 *)
+let hold_name = "reload-hold"
+let hold_ttl = 300.
+
+let hold_path node_dir =
+  Filename.concat node_dir (Filename.concat "behaviors" hold_name)
+
+let hold node_dirs =
+  let line = string_of_int (Unix.getpid ()) ^ "\n" in
+  List.for_all
+    (fun d ->
+      try
+        Fs.mkdir_p (Filename.concat d "behaviors");
+        Fs.write_atomic ~fsync:ignore (hold_path d) line;
+        true
+      with Sys_error _ | Unix.Unix_error _ -> false)
+    node_dirs
+
+let hold_pid path =
+  match In_channel.with_open_bin path In_channel.input_all with
+  | s -> int_of_string_opt (String.trim s)
+  | exception Sys_error _ -> None
+
+let release node_dirs =
+  List.iter
+    (fun d ->
+      let p = hold_path d in
+      if hold_pid p = Some (Unix.getpid ()) then
+        try Sys.remove p with Sys_error _ -> ())
+    node_dirs
+
+let held ?(now = Unix.gettimeofday ()) node_dir =
+  let p = hold_path node_dir in
+  match (hold_pid p, Unix.stat p) with
+  | Some pid, st -> alive pid && now -. st.Unix.st_mtime < hold_ttl
+  | None, _ -> false
+  | exception Unix.Unix_error _ -> false
 
 let log_path t h = Filename.concat (dir t) (hook_name h ^ ".log")
 
@@ -976,7 +1028,7 @@ let nightly_run_wanted t =
    than a status note came in since it last ran, once Active ([stored] is what the pass's sync
    stored, and the log itself says what of it is unread). Nothing writes while Paused. Each runs at
    most once at a time. *)
-let after_pass ?(now = Unix.gettimeofday ()) t ~stored:_ =
+let spawn_due ~now t =
   let log = t.node.log in
   (* A try that runs past midnight is still a try of its date. *)
   if not (is_running t Nightly) then close_passed_date log ~now;
@@ -1028,6 +1080,21 @@ let after_pass ?(now = Unix.gettimeofday ()) t ~stored:_ =
     (fun (h, read_circle) -> (h, spawn ~now ~read_circle t h))
     (List.map (fun h -> (h, true)) want_nightly_check @ want)
   @ revised
+
+(* While the reload of the machine's job holds this node ([held]), a pass spawns nothing and marks
+   nothing: what is due stays due for the pass after the reload. The [starting.<pid>] marker stands
+   from before the hold is read until every run it spawned is in [running.<pid>]. DIG-757 *)
+let after_pass ?(now = Unix.gettimeofday ()) t ~stored:_ =
+  let marker =
+    Filename.concat (dir t) (starting_prefix ^ string_of_int (Unix.getpid ()))
+  in
+  (try
+     Fs.mkdir_p (dir t);
+     Fs.write_atomic ~fsync:ignore marker (string_of_int (Unix.getpid ()) ^ "\n")
+   with Sys_error _ | Unix.Unix_error _ -> ());
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove marker with Sys_error _ -> ())
+    (fun () -> if held t.node.dir then [] else spawn_due ~now t)
 
 (* The node is stopping: end every running behavior and its session. A nightly run ended here is not
    settled, so it is not a failed try and its date stays owed: the node's next pass runs it again.

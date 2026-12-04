@@ -541,7 +541,11 @@ supervisor's own child, a `good` release launchd started (the machine's node, or
 folder's node run in its place when the standard place holds none), compares the file with what
 `launchctl print` says launchd holds for the job, between passes and with no behavior running on
 any node the job runs: each node process keeps its running behaviors' pids in
-`behaviors/running.<pid>` under its folder, which the child reads for every circle folder. When
+`behaviors/running.<pid>` under its folder, which the child reads for every circle folder. Before
+it reloads, the child writes `behaviors/reload-hold` into every node's folder and reads them again:
+a pass writes `behaviors/starting.<pid>` before it reads the hold and spawns nothing while one
+stands, so no run starts between the read and the bootout. A hold stands while the process that
+wrote it lives, five minutes at most, and is removed when the reload does not go ahead. When
 they differ it
 bootstraps a one-shot helper job, `<label>.reload` from `<data dir>/service-reload.plist`: a job
 of its own, so the bootout of the node's job leaves it running. The helper checks the plist parses,

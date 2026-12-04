@@ -3507,6 +3507,56 @@ let behavior_running_at () =
     (fun oc -> Printf.fprintf oc "%d\n" pid);
   Alcotest.(check bool) "left behind" false (Behaviors.running_at n.dir)
 
+(* The reload of the machine's job holds each node before it reads running_at again: a pass on a
+   held node spawns nothing and marks nothing, so the read run is still due once the hold is
+   released, and a pass's starting marker reads as a run in flight. DIG-757 *)
+let behavior_reload_hold () =
+  let n = behavior_node () in
+  ok (Behaviors.set_executable n.log Read (script n.dir "exec sleep 30\n"));
+  let t = Behaviors.create ~digestif:"/bin/digestif" ~scan:no_scan n in
+  Store.Stages.set n.log "active";
+  ignore
+    (ok
+       (Node.import n
+          (Envelope.create
+             ~key:(Crypto.generate_signing_key ())
+             ~seq:1 ~created_at:(Time_fmt.now ()) ~epoch:0 ~kind:"summary"
+             (Content.summary_body ~text:"Worked on: x." ~voice:"agent" ()))));
+  Alcotest.(check bool) "not held" false (Behaviors.held n.dir);
+  Alcotest.(check bool) "held" true (Behaviors.hold [ n.dir ]);
+  Alcotest.(check bool) "reads held" true (Behaviors.held n.dir);
+  Alcotest.(check bool)
+    "a held pass spawns nothing" true
+    (Behaviors.after_pass t ~stored:1 = []);
+  Alcotest.(check bool) "nothing runs" false (Behaviors.running_at n.dir);
+  Behaviors.release [ n.dir ];
+  Alcotest.(check bool) "released" false (Behaviors.held n.dir);
+  let spawned = Behaviors.after_pass t ~stored:1 in
+  Alcotest.(check bool)
+    "the read stayed due" true
+    (List.map fst spawned = [ Behaviors.Read ]);
+  Alcotest.(check bool)
+    "its run reads as in flight" true
+    (Behaviors.running_at n.dir);
+  Behaviors.stop_all t;
+  List.iter
+    (function _, Ok pid -> ignore (Unix.waitpid [] pid) | _, Error _ -> ())
+    spawned;
+  let marker =
+    Filename.concat n.dir
+      (Printf.sprintf "behaviors/starting.%d" (Unix.getpid ()))
+  in
+  Out_channel.with_open_bin marker (fun oc ->
+      Printf.fprintf oc "%d\n" (Unix.getpid ()));
+  Alcotest.(check bool)
+    "a pass starting reads as in flight" true
+    (Behaviors.running_at n.dir);
+  Sys.remove marker;
+  Out_channel.with_open_bin (Filename.concat n.dir "behaviors/reload-hold")
+    (fun oc -> Printf.fprintf oc "999999\n");
+  Alcotest.(check bool)
+    "a hold whose process ended stands for nothing" false (Behaviors.held n.dir)
+
 (* A note is written once and waits: while one waits, note time writes nothing. An edit's checks
    are the check hook's, the nightly behavior's own program run with DIGESTIF_HOOK=check, handed
    each due edit with the version it edited; handing it over holds the next try off an hour. *)
@@ -20480,6 +20530,7 @@ let () =
             behavior_read_settle;
           Alcotest.test_case "running at a node's folder" `Quick
             behavior_running_at;
+          Alcotest.test_case "reload hold" `Quick behavior_reload_hold;
           Alcotest.test_case "first note stopped" `Quick
             behavior_stopped_first_note;
           Alcotest.test_case "run now lapses" `Quick behavior_run_now_lapses;

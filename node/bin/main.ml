@@ -3114,13 +3114,14 @@ let launcher_once_good ~next machine =
    child, launchd's job (the machine's node, or the circle folder's node run in its place, which
    keeps the machine as [machine]; a circle folder's other nodes name their own folder, whose label
    is not the job's), a release that is good (no trial in flight), between passes and with no
-   behavior running on any node the job runs ([busy]: Behaviors.running_at), asks launchd to load
+   behavior running on any node the job runs ([busy]: Behaviors.running_at, read again once every
+   node in [nodes] is held from starting one: Behaviors.hold), asks launchd to load
    the file again when what launchd holds differs from it (Service.reload). That ends this process,
    the supervisor and every circle folder's node, and launchd starts them again from the file. The digest of the contents it asked for is kept in [reload_marker], so it asks once
    per file whatever the reload does. DIG-625 *)
 let reload_marker machine = Filename.concat machine "service-reload.sha256"
 
-let reload_service ~checked ~busy machine =
+let reload_service ~checked ~busy ~nodes machine =
   let read p =
     match In_channel.with_open_bin p In_channel.input_all with
     | s -> Some (String.trim s)
@@ -3147,6 +3148,7 @@ let reload_service ~checked ~busy machine =
       | _ -> None
     in
     let asked = read (reload_marker machine) in
+    let before = !checked in
     if
       on_disk = Some p.contents && !checked <> on_disk
       && asked <> Some (Crypto.sha256_hex p.contents)
@@ -3154,25 +3156,36 @@ let reload_service ~checked ~busy machine =
       (checked := on_disk;
        Service.reload_wanted ~on_disk ~held:(held ()) ~asked p)
     then begin
-      (try
-         Fs.write_atomic ~perm:0o644 (reload_marker machine)
-           (Crypto.sha256_hex p.contents ^ "\n")
-       with Sys_error _ | Unix.Unix_error _ -> ());
-      match
-        Service.start_reload (Service.reload ~dir:machine ~log_dir:machine p)
-      with
-      | Ok () ->
-          Printf.printf
-            "%s service: launchd holds an older definition of the job; asked \
-             it to load %s again\n\
-             %!"
-            (Time_fmt.now ()) p.path
-      | Error e ->
-          Printf.eprintf
-            "%s service: launchd not asked to load the plist again (%s); the \
-             job runs as it is until the next login\n\
-             %!"
-            (Time_fmt.now ()) e
+      (* The busy read above is a snapshot: hold every node's behaviors first, then read it again,
+         so no run starts between the read and the bootout (Behaviors.hold). A node that started
+         one in between keeps it, and the reload waits for a later idle moment. DIG-757 *)
+      let nodes = nodes () in
+      if not (B.hold nodes && not (busy ())) then begin
+        B.release nodes;
+        checked := before
+      end
+      else begin
+        (try
+           Fs.write_atomic ~perm:0o644 (reload_marker machine)
+             (Crypto.sha256_hex p.contents ^ "\n")
+         with Sys_error _ | Unix.Unix_error _ -> ());
+        match
+          Service.start_reload (Service.reload ~dir:machine ~log_dir:machine p)
+        with
+        | Ok () ->
+            Printf.printf
+              "%s service: launchd holds an older definition of the job; asked \
+               it to load %s again\n\
+               %!"
+              (Time_fmt.now ()) p.path
+        | Error e ->
+            B.release nodes;
+            Printf.eprintf
+              "%s service: launchd not asked to load the plist again (%s); the \
+               job runs as it is until the next login\n\
+               %!"
+              (Time_fmt.now ()) e
+      end
     end
 
 (* What macOS holds about the service, read every pass into the health report (Service_health):
@@ -3572,7 +3585,9 @@ let run =
               reload_service ~checked:reload_checked
                 ~busy:(fun () ->
                   B.busy behaviors
-                  || List.exists B.running_at (circle_dirs ~machine ()))
+                  || List.exists B.running_at
+                       (bnode.dir :: circle_dirs ~machine ()))
+                ~nodes:(fun () -> bnode.dir :: circle_dirs ~machine ())
                 machine;
             if not !stop then self_update ~woke
           done;
