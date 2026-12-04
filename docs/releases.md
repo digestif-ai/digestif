@@ -581,7 +581,7 @@ first spends about two seconds on it. DIG-672
 
 The reading reaches every member's machine as a `service_health` envelope ([protocol.md](protocol.md),
 service_health), so a reader anywhere in the circle reads every Mac's node with `digestif service
-health --circle`: each admitted device's newest reading, with the member's name, the device key and
+health --members`: each admitted device's newest reading, with the member's name, the device key and
 when it was written, newest first. The node writes it after its reading when it says something new
 (`node/web/service_share.ml`): a public form that differs from the newest one this device wrote, at
 most once an hour, and once a day whatever it holds, so a reading older than a day is a node that

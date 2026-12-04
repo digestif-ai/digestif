@@ -1394,7 +1394,7 @@ else of the machine:
 The node writes one when the form differs from the newest it wrote (`read_at` and `tcc.since` left
 out), at most once an hour, and once a day regardless; and only once every relay it syncs with
 reports `relay_version` 0.2.5 or later, since an older relay refuses the kind. Every node stores it;
-`digestif service health --circle` prints each admitted device's newest. DIG-678
+`digestif service health --members` prints each admitted device's newest. DIG-678
 
 It learns the member's stage from their newest summary, so while the member is
 Paused it shows the Paused page's words, and Unpause while the node's `paused` choice is open: the

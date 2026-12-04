@@ -3941,8 +3941,8 @@ let service_health =
      launcher, the program launchd runs, the launcher's cdhash, TCC requests \
      and launchd's last exit reason, with the time it was read."
     Term.(
-      const (fun dir circle ->
-          if circle then
+      const (fun dir members ->
+          if members then
             with_node dir (fun n ->
                 print_endline
                   (Yojson.Safe.pretty_to_string
@@ -3957,7 +3957,7 @@ let service_health =
       $ data_dir
       $ Arg.(
           value & flag
-          & info [ "circle" ]
+          & info [ "members" ]
               ~doc:
                 "Print every member's newest reading as their node published \
                  it to the circle (docs/protocol.md, service_health): the \
