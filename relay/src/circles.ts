@@ -20,6 +20,8 @@ const HEX = /^[0-9a-f]{64}$/;
 export interface HostedRow {
   root: string;
   opened_at: string;
+  /** The founding's own identity (found), NULL on the home circle's row and on one founded before it was kept. */
+  founding: string | null;
   vouched_by: string | null;
   vouched_identity: string | null;
   state: "open" | "suspended";
@@ -29,7 +31,7 @@ export interface HostedRow {
   last_append_at: string | null;
 }
 
-const HOSTED_COLUMNS = "root, opened_at, vouched_by, vouched_identity, state, state_changed_at, store, size, last_append_at";
+const HOSTED_COLUMNS = "root, opened_at, founding, vouched_by, vouched_identity, state, state_changed_at, store, size, last_append_at";
 
 /** The root a path's `/c/<hex>` names, and the rest of the path; undefined for a path outside every circle. */
 export function circlePath(path: string): { root: string; rest: string } | undefined {
@@ -161,16 +163,19 @@ export async function found(env: Env, founding: Founding): Promise<Opened> {
   // Read first so an over-limit member is refused without a write; the insert below checks again.
   await checkMemberLimit(registry, voucher, since, hosting, now);
   const at = isoTime(now);
+  // The reservation's own identity: two foundings of one root can share a millisecond, so the undoing
+  // of one (unfound) names the row it made by this, never by its time.
+  const identity = crypto.randomUUID();
   // The member's limit, the share check and the insert are one statement, so two foundings at once
   // can neither both take the last share nor both take a member's last circle.
   const opened = await registry
     .prepare(
-      "INSERT INTO hosted_circles (root, opened_at, vouched_by, vouched_identity, state, state_changed_at, store) " +
-        "SELECT ?1, ?2, ?3, ?4, 'open', ?2, 'object' WHERE ((SELECT COUNT(*) FROM hosted_circles) + 1) * ?5 <= ?6 " +
+      "INSERT INTO hosted_circles (root, opened_at, founding, vouched_by, vouched_identity, state, state_changed_at, store) " +
+        "SELECT ?1, ?2, ?9, ?3, ?4, 'open', ?2, 'object' WHERE ((SELECT COUNT(*) FROM hosted_circles) + 1) * ?5 <= ?6 " +
         "AND (SELECT COUNT(*) FROM hosted_circles WHERE vouched_by = ?3 AND vouched_identity = ?4 AND opened_at > ?7) < ?8 " +
         "ON CONFLICT (root) DO NOTHING",
     )
-    .bind(root, at, voucher.circle, voucher.identity, hosting.circle_storage, hosting.relay_storage, since, hosting.circles_per_member)
+    .bind(root, at, voucher.circle, voucher.identity, hosting.circle_storage, hosting.relay_storage, since, hosting.circles_per_member, identity)
     .run();
   const row = await hostedRow(registry, root);
   if (row !== undefined) return { row, opened: opened.meta.changes > 0 };
@@ -213,20 +218,29 @@ export async function reopen(env: Env, root: string): Promise<void> {
  */
 export async function unfound(env: Env, row: HostedRow): Promise<boolean> {
   handles.delete(row.root);
-  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(row.root)).discardIfEmpty(row.opened_at);
+  const mark = foundingMark(row);
+  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(row.root)).discardIfEmpty(mark);
   if (!discarded) return false;
-  await forgetFounding(env, row.root, row.opened_at);
+  await forgetFounding(env, row.root, mark);
   return true;
 }
 
+/** The mark a founding's undoing keeps in the closed store: its identity, or the opened_at of a row founded before identities were kept. */
+function foundingMark(row: HostedRow): string {
+  return row.founding ?? row.opened_at;
+}
+
 /**
- * Deletes the registry row of a founding whose store was discarded, the one opened at [openedAt]: a
- * row a later founding made is another and stays. A request that finds a store closed deletes it too,
- * so a row whose delete failed after its discard does not leave the circle refusing for good.
+ * Deletes the registry row of the founding whose store was discarded, the one [mark] names
+ * (foundingMark): a row a later founding made is another, with an identity of its own, and stays
+ * however close in time the two opened. A request that finds a store closed deletes it too, so a row
+ * whose delete failed after its discard does not leave the circle refusing for good.
  */
-export async function forgetFounding(env: Env, root: string, openedAt: string): Promise<void> {
+export async function forgetFounding(env: Env, root: string, mark: string): Promise<void> {
   handles.delete(root);
-  await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ? AND opened_at = ? AND vouched_by IS NOT NULL").bind(root, openedAt).run();
+  await env.DB.prepare("DELETE FROM hosted_circles WHERE root = ?1 AND vouched_by IS NOT NULL AND (founding = ?2 OR (founding IS NULL AND opened_at = ?2))")
+    .bind(root, mark)
+    .run();
 }
 
 /**

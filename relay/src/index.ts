@@ -20,7 +20,7 @@ import { mail } from "./mail.ts";
 import { circle, invite, page } from "./read.ts";
 import { relayInfo } from "./relay-info.ts";
 import { releaseSignersOf } from "./signers.ts";
-import { closedAt } from "./store.ts";
+import { closedFounding } from "./store.ts";
 import { version } from "./version.ts";
 
 // The class of each circle's store (src/store.ts), exported so the Worker's CIRCLE_STORE binding names it.
@@ -108,9 +108,9 @@ async function circleRequest(context: Context, root: string, path: string): Prom
     // The row was read before a failed founding's undoing deleted it, and the store is closed: the
     // circle is not hosted. The row goes now if its own delete has not run, and an append is taken as
     // the founding it now is, which only the circle's root passes.
-    const openedAt = closedAt(error);
-    if (openedAt === undefined) throw error;
-    await forgetFounding(context.env, root, openedAt);
+    const mark = closedFounding(error);
+    if (mark === undefined) throw error;
+    await forgetFounding(context.env, root, mark);
     if (again !== undefined) return foundCircle({ ...context, request: again }, root, false);
     throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}: its founding was undone`);
   }
@@ -145,9 +145,9 @@ async function foundRaw(context: Context, root: string, raw: string, retry: bool
     if (opened && error instanceof Refusal) await unfound(env, row);
     // The row this founding found was an undone founding's whose delete has not run: it goes, and
     // the founding runs once more, now making its own row.
-    const openedAt = opened ? undefined : closedAt(error);
-    if (openedAt === undefined || !retry) throw error;
-    await forgetFounding(env, root, openedAt);
+    const mark = opened ? undefined : closedFounding(error);
+    if (mark === undefined || !retry) throw error;
+    await forgetFounding(env, root, mark);
     return foundRaw(context, root, raw, false);
   }
 }

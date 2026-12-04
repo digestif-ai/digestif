@@ -13,7 +13,7 @@ import circleFile from "../../conformance/fixtures/test-circle.json";
 import { forgetMemos, hostedRow, startMove } from "../src/circles.ts";
 import { circleEpoch, ENVELOPE_COLUMNS, foldLog, forgetKeptFold, keyJson, loadKeys } from "../src/db.ts";
 import { ConfigError, hostingOf } from "../src/env.ts";
-import { beginMove, moveState, moveStep } from "../src/move.ts";
+import { beginMove, DROP_ROWS, moveState, moveStep } from "../src/move.ts";
 import { circleDatabase, type CircleStore } from "../src/store.ts";
 import { RELAY } from "./helpers.ts";
 import { HOME, TEST_ROOT } from "./root.ts";
@@ -207,29 +207,35 @@ describe("the home circle's move into its store", () => {
 });
 
 describe("the drain's last writes", () => {
-  it("drops the bodies late retracts name a batch at a time within the day's allowance, and reserves the circle row's", async () => {
+  it("drops the bodies late retracts name a batch at a time within the day's allowance, a decision's index entry and the circle row's included", async () => {
     const root = `sha256:${"d".repeat(64)}`;
+    // Three rows a day: one decision's drop leaves one row, too little for the next decision's two.
+    const ALLOWANCE = 3;
     const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
     const run = (now: number) => runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
     let now = clock;
     await runInDurableObject(other, async (_i, state) => {
       const { sql } = state.storage;
       const insert = "INSERT INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', '{}', ?)";
-      // Ten bodies copied before the retracts that name them arrived, and the retracts.
-      for (let i = 1; i <= 10; i++) sql.exec(insert, i, `sha256:body-${i}`, i, "summary", "{}");
+      // Ten bodies copied before the retracts that name them arrived, and the retracts. A decision's
+      // body is also its decision_item index entry, so dropping it writes two rows.
+      for (let i = 1; i <= 10; i++) {
+        const decision = i % 2 === 1;
+        sql.exec(insert, i, `sha256:body-${i}`, i, decision ? "decision" : "summary", decision ? JSON.stringify({ item: `sha256:item-${i}` }) : "{}");
+      }
       for (let i = 1; i <= 10; i++) sql.exec(insert, 100 + i, `sha256:retract-${i}`, 100 + i, "retract", JSON.stringify({ target: `sha256:body-${i}` }));
-      await beginMove(state.storage, root, 4, 500, new Date(now));
+      await beginMove(state.storage, root, ALLOWANCE, 500, new Date(now));
       // Caught up and every table copied: only the retracts' bodies and the cutover are left.
       sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000 WHERE id = 1");
       sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
       sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, 99, 0)");
     });
     const results: string[] = [];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 40; i++) {
       const result = await run(now);
       results.push(result);
       const today = (await runInDurableObject(other, (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
-      expect(today).toBeLessThanOrEqual(4);
+      expect(today).toBeLessThanOrEqual(ALLOWANCE);
       if (result === "waiting") now += DAY_MS;
       else if (result !== "copied") break;
     }
@@ -239,6 +245,33 @@ describe("the drain's last writes", () => {
       state.storage.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM envelopes WHERE body IS NOT NULL GROUP BY kind").toArray(),
     );
     expect(bodies).toEqual([{ kind: "retract", n: 10 }]);
+  });
+
+  it("drops a decision's body and its index entry within DROP_ROWS, so the least pace still finishes", async () => {
+    const root = `sha256:${"f".repeat(64)}`;
+    const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
+    let now = clock;
+    await runInDurableObject(other, async (_i, state) => {
+      const { sql } = state.storage;
+      const insert = "INSERT INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', '{}', ?)";
+      sql.exec(insert, 1, "sha256:decision", 1, "decision", JSON.stringify({ item: "sha256:item" }));
+      sql.exec(insert, 2, "sha256:retract", 2, "retract", JSON.stringify({ target: "sha256:decision" }));
+      await beginMove(state.storage, root, DROP_ROWS, 500, new Date(now));
+      sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000 WHERE id = 1");
+      sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
+      sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, 99, 0)");
+    });
+    const results: string[] = [];
+    for (let i = 0; i < 10 && results.at(-1) !== "done"; i++) {
+      const result = await runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
+      results.push(result);
+      const today = (await runInDurableObject(other, (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
+      expect(today).toBeLessThanOrEqual(DROP_ROWS);
+      if (result === "waiting") now += DAY_MS;
+    }
+    expect(results.at(-1)).toBe("done");
+    const body = await runInDurableObject(other, (_i, state) => state.storage.sql.exec<{ body: string | null }>("SELECT body FROM envelopes WHERE relay_id = 1").one().body);
+    expect(body).toBeNull();
   });
 
   it("refuses a pace no move can finish at: an open invite is copied with its index row", async () => {

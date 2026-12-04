@@ -14,8 +14,10 @@
 //   `object`: every route answers from the store from then on. Every row the drain writes, the
 //   tail's, each table's, the invite index's and the bodies a late retract drops, counts against
 //   the same daily allowance as the copy's, each batch sized to the room left before it writes, so
-//   the drain waits for the next UTC day like the copy. A day of MOVE_MIN_ROWS_PER_DAY rows always
-//   has room for the drain's largest step, an invite and its index row.
+//   the drain waits for the next UTC day like the copy. A step that writes index rows besides its
+//   own reserves them too: a dropped decision body is its envelope and its decision_item index
+//   entry (migrations/0005_decision_item.sql). A day of MOVE_MIN_ROWS_PER_DAY rows always has room
+//   for the drain's largest step, an invite and its index row, or a decision and its index entry.
 //
 // Every row keeps its relay_id, received_at and judged_at, so every node's cursor and the admission
 // cutover keep their positions, and the next append takes the next relay_id.
@@ -26,6 +28,14 @@ import { MOVE_MIN_ROWS_PER_DAY } from "./env.ts";
 /** Rows one alarm copies at most. */
 export const MOVE_BATCH = 500;
 
+/**
+ * The most rows dropping one retracted body writes: the envelope, and for a decision its
+ * decision_item index entry, whose expression reads the body.
+ */
+export const DROP_ROWS = 2;
+
+/** The rows the cutover's last write takes: the circle row, which no index besides its key holds. */
+const FINISH_ROWS = 1;
 
 /** The move's progress, kept in the store beside the circle's tables. */
 const STATE_TABLE =
@@ -175,9 +185,19 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
     await storage.setAlarm(now.getTime());
     return "copied";
   }
-  if (dropRetractedBatch(storage, state, take) === "copied") {
+  const dropped = dropRetractedBatch(storage, state, Math.floor(take / DROP_ROWS));
+  if (dropped === "waiting") {
+    await storage.setAlarm(nextDay(now));
+    return "waiting";
+  }
+  if (dropped === "copied") {
     await storage.setAlarm(now.getTime());
     return "copied";
+  }
+  // The drop's last batch may have spent the room the step began with: the cutover's row waits for it.
+  if (state.rows_per_day - state.rows_today < FINISH_ROWS) {
+    await storage.setAlarm(nextDay(now));
+    return "waiting";
   }
   await finishTables(storage, d1, state);
   await d1.prepare("UPDATE hosted_circles SET store = 'object' WHERE root = ? AND store = 'draining'").bind(state.root).run();
@@ -269,28 +289,31 @@ async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, sta
 }
 
 /**
- * Drops the bodies of at most [take] envelopes a retract that arrived while the copy ran names, the
- * writes and the day's count in one transaction, and answers whether there were any. A dropped body
- * no longer matches, so the next step takes the next ones with no cursor, and a step cut off repeats
- * only its own. Answers `done` once a batch comes back short: no retracted body is left.
+ * Drops the bodies of at most [targets] envelopes a retract that arrived while the copy ran names, the
+ * writes and the day's count in one transaction, and answers whether there were any. Each target is
+ * sized at DROP_ROWS, its worst case (test/move.test.ts holds the statement to it), so the batch
+ * never writes past the room it was sized to; the day is charged what the statement wrote. A dropped body no longer matches, so the next step takes
+ * the next ones with no cursor, and a step cut off repeats only its own. Answers `done` once a batch
+ * comes back short (no retracted body is left), `waiting` when the day has no room for one target.
  */
-function dropRetractedBatch(storage: DurableObjectStorage, state: MoveState, take: number): "copied" | "done" {
+function dropRetractedBatch(storage: DurableObjectStorage, state: MoveState, targets: number): "copied" | "waiting" | "done" {
+  if (targets === 0) return "waiting";
   return storage.transactionSync(() => {
     const written = storage.sql.exec(
       "UPDATE envelopes SET body = NULL WHERE relay_id IN (SELECT relay_id FROM envelopes WHERE body IS NOT NULL AND hash IN " +
         "(SELECT json_extract(body, '$.target') FROM envelopes WHERE kind = 'retract' AND body IS NOT NULL) ORDER BY relay_id LIMIT ?)",
-      take,
+      targets,
     ).rowsWritten;
     const dropped = storage.sql.exec<{ n: number }>("SELECT changes() AS n").one().n;
     state.rows_today += written;
     save(storage, state);
-    return dropped < take ? "done" : "copied";
+    return dropped < targets ? "done" : "copied";
   });
 }
 
 /**
  * The cutover's last write in the store: the circle row's epoch and cutover as D1's fold left them,
- * one row counted against the day, which the step's room check left room for.
+ * FINISH_ROWS counted against the day, which moveStep checked the room for after the drop.
  */
 async function finishTables(storage: DurableObjectStorage, d1: D1Database, state: MoveState): Promise<void> {
   const circle = await d1.prepare("SELECT root, epoch, admission_cutover FROM circle WHERE id = 1").first<{ root: string; epoch: number; admission_cutover: number }>();
@@ -303,7 +326,7 @@ async function finishTables(storage: DurableObjectStorage, d1: D1Database, state
         circle.admission_cutover,
       );
     }
-    state.rows_today += 1;
+    state.rows_today += FINISH_ROWS;
     save(storage, state);
   });
 }

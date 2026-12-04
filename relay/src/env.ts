@@ -100,7 +100,8 @@ export function hostingOf(env: Env): HostingLimits {
 
 /**
  * The least daily allowance a move can finish with (src/move.ts): an open invite is copied with its
- * index row, two writes no step can split.
+ * index row, and a late retract's decision loses its body with its index entry, two writes no step
+ * can split.
  */
 export const MOVE_MIN_ROWS_PER_DAY = 2;
 

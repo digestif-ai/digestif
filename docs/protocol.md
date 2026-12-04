@@ -1462,7 +1462,9 @@ vouched. A founding is refused, each with its own code, as:
 The per-member number and the relay's total are checked in the one write that reserves the circle,
 so foundings at once cannot pass either. The root is judged (its signature, its body and the fold)
 before anything is reserved, and a founding whose root the store still refuses closes the circle
-again, its store discarded, only when that founding reserved it and the store holds no envelope. A
+again, its store discarded, only when that founding reserved it and the store holds no envelope.
+Each reservation carries its own identity, and an undoing removes only the reservation it names,
+never a later founding's of the same root, however close in time the two arrived. A
 discarded store refuses every request until a later founding of the root reopens it, so a request
 that read the reservation before it was undone answers `404 circle_unknown`, or, for the root's own
 append, founds the circle afresh.
