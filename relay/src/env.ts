@@ -63,7 +63,7 @@ export interface HostingLimits {
   circle_storage: number;
   /** Circles one vouching member may open on this relay per 30 days (too_many_circles). */
   circles_per_member: number;
-  /** Rows the home circle's move copies a day; 0 keeps the home circle on D1. */
+  /** Rows the home circle's move writes a day, each index entry a row as Cloudflare counts them; 0 keeps the home circle on D1. */
   move_rows_per_day: number;
 }
 
@@ -99,16 +99,17 @@ export function hostingOf(env: Env): HostingLimits {
 }
 
 /**
- * The least daily allowance a move can finish with (src/move.ts): an open invite is copied with its
- * index row, and a late retract's decision loses its body with its index entry, two writes no step
- * can split.
+ * The least daily allowance a move can finish with (src/move.ts), in rows Cloudflare counts as
+ * written: a day's first save of the move's progress and its largest step, one decision envelope
+ * copied with its five index and sequence rows and the step's two saves (LARGEST_STEP_ROWS, which
+ * test/move.test.ts holds this to).
  */
-export const MOVE_MIN_ROWS_PER_DAY = 2;
+export const MOVE_MIN_ROWS_PER_DAY = 9;
 
 /** MOVE_ROWS_PER_DAY: 0, or a pace a move can finish at. */
 function movePace(value: string | undefined): number {
   const n = count("MOVE_ROWS_PER_DAY", value, DEFAULT_HOSTING.move_rows_per_day);
-  if (n > 0 && n < MOVE_MIN_ROWS_PER_DAY) throw new ConfigError(`MOVE_ROWS_PER_DAY must be 0 or at least ${MOVE_MIN_ROWS_PER_DAY}: a move copies an open invite with its index row in one step, not ${JSON.stringify(value)}`);
+  if (n > 0 && n < MOVE_MIN_ROWS_PER_DAY) throw new ConfigError(`MOVE_ROWS_PER_DAY must be 0 or at least ${MOVE_MIN_ROWS_PER_DAY}: its largest step writes a decision envelope with its indexes and two saves of its progress, not ${JSON.stringify(value)}`);
   return n;
 }
 

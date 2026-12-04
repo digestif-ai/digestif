@@ -1481,7 +1481,8 @@ that circle's log into its store on first use, keeping every `relay_id`, `receiv
 the relay serves the circle as before. While the copy drains, an append, a mail request and an
 answer-link confirm answer `503 moving` with `Retry-After: 5`, which a node retries as any transient
 failure, while reads keep answering. The copy and the drain write at most the relay's daily move
-allowance a UTC day, the circle's other tables included, in batches a step resumes from, so a circle
+allowance a UTC day, counted as the rows Cloudflare counts written (each index entry a row), the
+circle's other tables included, in batches a step resumes from, so a circle
 whose tables pass a day's allowance drains over more than one day.
 
 ## Relay limits

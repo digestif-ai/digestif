@@ -6,6 +6,10 @@
 //   id in the same transaction; a step cut off rolls back whole, and a row already held is skipped
 //   by its relay_id. At most rows_per_day rows a day; past that the alarm waits for the next UTC day.
 //   D1 serves the circle the whole time (store `moving`) and the copy chases its tail.
+//   A row is a row Cloudflare counts as written (SqlStorageCursor.rowsWritten, D1's rows_written):
+//   the table's row and an entry in each of its indexes, so one envelope is five or six. Each batch
+//   is sized by its table's worst case per row, its own bookkeeping (move_state, move_tables)
+//   reserved beside it, and the day is charged what the statements wrote.
 // - draining: once a batch comes back short, the registry row goes `draining`. From then on D1's
 //   triggers (migrations/0006_hosted_circles.sql) abort every append, mailed link and mailed digest
 //   that would land in its tables, and the relay answers those 503 moving; reads keep answering
@@ -17,7 +21,8 @@
 //   the drain waits for the next UTC day like the copy. A step that writes index rows besides its
 //   own reserves them too: a dropped decision body is its envelope and its decision_item index
 //   entry (migrations/0005_decision_item.sql). A day of MOVE_MIN_ROWS_PER_DAY rows always has room
-//   for the drain's largest step, an invite and its index row, or a decision and its index entry.
+//   for the move's largest step, a decision envelope copied with the step's two saves of its state
+//   (move.test.ts holds every per-row worst case to a measured write).
 //
 // Every row keeps its relay_id, received_at and judged_at, so every node's cursor and the admission
 // cutover keep their positions, and the next append takes the next relay_id.
@@ -27,6 +32,22 @@ import { MOVE_MIN_ROWS_PER_DAY } from "./env.ts";
 
 /** Rows one alarm copies at most. */
 export const MOVE_BATCH = 500;
+
+/**
+ * The most rows copying one envelope writes: its row, the hash's unique index, envelopes_author_seq,
+ * envelopes_kind_relay_id, sqlite_sequence's row for relay_id's AUTOINCREMENT, and for a decision its
+ * envelopes_decision_item entry.
+ */
+export const ENVELOPE_ROWS = 6;
+
+/** The rows saving the move's progress writes: move_state's one row, which no index besides its key holds. */
+export const STATE_ROWS = 1;
+
+/** The rows saving the drain's table cursor writes: move_tables' one row. */
+export const CURSOR_ROWS = 1;
+
+/** The rows one open invite's entry in the relay's invite index writes in D1: its row and its key's index. */
+export const INVITE_INDEX_ROWS = 2;
 
 /**
  * The most rows dropping one retracted body writes: the envelope, and for a decision its
@@ -59,7 +80,9 @@ export function moveState(storage: DurableObjectStorage): MoveState | undefined 
     | undefined;
 }
 
+/** Saves the move's progress, charging the day the STATE_ROWS the save itself writes. */
 function save(storage: DurableObjectStorage, state: MoveState): void {
+  state.rows_today += STATE_ROWS;
   storage.sql.exec(
     "INSERT OR REPLACE INTO move_state (id, root, phase, last_relay_id, day, rows_today, rows_per_day, batch) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
     state.root,
@@ -80,6 +103,10 @@ export async function beginMove(storage: DurableObjectStorage, root: string, row
   if (!Number.isInteger(rowsPerDay) || rowsPerDay < MOVE_MIN_ROWS_PER_DAY) throw new Error(`a move copies at least ${MOVE_MIN_ROWS_PER_DAY} rows a day, not ${rowsPerDay}`);
   const state = moveState(storage);
   if (state?.phase === "done") return;
+  if (state !== undefined && state.root === root && state.rows_per_day === rowsPerDay && state.batch === batch) {
+    if ((await storage.getAlarm()) === null) await storage.setAlarm(now.getTime());
+    return;
+  }
   save(storage, {
     root,
     phase: state?.phase ?? "copying",
@@ -90,6 +117,12 @@ export async function beginMove(storage: DurableObjectStorage, root: string, row
     batch,
   });
   if ((await storage.getAlarm()) === null) await storage.setAlarm(now.getTime());
+}
+
+/** Waits for the next UTC day's allowance. */
+async function wait(storage: DurableObjectStorage, now: Date): Promise<"waiting"> {
+  await storage.setAlarm(nextDay(now));
+  return "waiting";
 }
 
 /** Midnight UTC after [now]: when a day's copy allowance starts again. */
@@ -103,11 +136,20 @@ async function envelopesAfter(d1: D1Database, after: number, limit: number): Pro
   return results;
 }
 
-/** Writes copied envelopes and the new cursor in one transaction; a row already held is skipped. */
+/** The rows left in today's allowance. */
+function room(state: MoveState): number {
+  return state.rows_per_day - state.rows_today;
+}
+
+/**
+ * Writes copied envelopes and the new cursor in one transaction, charging the day what the inserts
+ * wrote; a row already held is skipped, and writes nothing.
+ */
 function copyEnvelopes(storage: DurableObjectStorage, state: MoveState, rows: EnvelopeRow[]): void {
   storage.transactionSync(() => {
+    let written = 0;
     for (const r of rows) {
-      storage.sql.exec(
+      written += storage.sql.exec(
         "INSERT OR IGNORE INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, judged_at, envelope, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         r.relay_id,
         r.hash,
@@ -120,11 +162,11 @@ function copyEnvelopes(storage: DurableObjectStorage, state: MoveState, rows: En
         r.judged_at,
         r.envelope,
         r.body,
-      );
+      ).rowsWritten;
     }
     const last = rows[rows.length - 1];
     if (last !== undefined) state.last_relay_id = last.relay_id;
-    state.rows_today += rows.length;
+    state.rows_today += written;
     save(storage, state);
   });
 }
@@ -144,12 +186,9 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
     save(storage, state);
   }
   if (state.phase === "copying") {
-    const room = state.rows_per_day - state.rows_today;
-    if (room <= 0) {
-      await storage.setAlarm(nextDay(now));
-      return "waiting";
-    }
-    const take = Math.min(state.batch, room);
+    // The batch's save, and the switch's when the batch comes back short.
+    const take = Math.min(state.batch, Math.floor((room(state) - 2 * STATE_ROWS) / ENVELOPE_ROWS));
+    if (take <= 0) return wait(storage, now);
     const rows = await envelopesAfter(d1, state.last_relay_id, take);
     copyEnvelopes(storage, state, rows);
     if (rows.length === take) {
@@ -164,41 +203,31 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
     return "draining";
   }
   // draining: the tail that arrived before the switch, then the rest of the circle, then the cutover.
-  const room = state.rows_per_day - state.rows_today;
-  if (room <= 0) {
-    await storage.setAlarm(nextDay(now));
-    return "waiting";
-  }
-  const take = Math.min(state.batch, room);
+  // Each step saves its progress once, so the room for its writes leaves that save's rows.
+  const left = room(state) - STATE_ROWS;
+  const take = Math.min(state.batch, Math.floor(left / ENVELOPE_ROWS));
+  if (take <= 0) return wait(storage, now);
   const tail = await envelopesAfter(d1, state.last_relay_id, take);
   if (tail.length > 0) {
     copyEnvelopes(storage, state, tail);
     await storage.setAlarm(now.getTime());
     return "copied";
   }
-  const tables = await copyTableBatch(storage, d1, state, take, now);
-  if (tables === "waiting") {
-    await storage.setAlarm(nextDay(now));
-    return "waiting";
-  }
+  const tables = await copyTableBatch(storage, d1, state, left, now);
+  if (tables === "waiting") return wait(storage, now);
   if (tables === "copied") {
     await storage.setAlarm(now.getTime());
     return "copied";
   }
-  const dropped = dropRetractedBatch(storage, state, Math.floor(take / DROP_ROWS));
-  if (dropped === "waiting") {
-    await storage.setAlarm(nextDay(now));
-    return "waiting";
-  }
+  const dropped = dropRetractedBatch(storage, state, Math.min(state.batch, Math.floor(left / DROP_ROWS)));
+  if (dropped === "waiting") return wait(storage, now);
   if (dropped === "copied") {
     await storage.setAlarm(now.getTime());
     return "copied";
   }
-  // The drop's last batch may have spent the room the step began with: the cutover's row waits for it.
-  if (state.rows_per_day - state.rows_today < FINISH_ROWS) {
-    await storage.setAlarm(nextDay(now));
-    return "waiting";
-  }
+  // The drop's last batch may have spent the room the step began with: the cutover's rows, and the
+  // two saves around the registry's switch, wait for it.
+  if (room(state) < FINISH_ROWS + 2 * STATE_ROWS) return wait(storage, now);
   await finishTables(storage, d1, state);
   await d1.prepare("UPDATE hosted_circles SET store = 'object' WHERE root = ? AND store = 'draining'").bind(state.root).run();
   state.phase = "done";
@@ -206,10 +235,14 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
   return "done";
 }
 
-/** A table of the circle's own, the columns copied, and which rows: only what still matters. */
+/**
+ * A table of the circle's own, the columns copied, which rows (only what still matters), and the most
+ * rows copying one of them writes in the store: its row and an entry in each of its indexes.
+ */
 interface Copied {
   table: string;
   columns: string;
+  rows: number;
   where?: string;
   binds?: (now: Date) => unknown[];
 }
@@ -219,14 +252,30 @@ interface Copied {
  * cutover) and the invites are D1's as the log stands, which no write changes any more; nonces and
  * daily counts only while they still count; mail leases are left to expire.
  */
-const TABLES: Copied[] = [
-  { table: "admitted_keys", columns: "key, role, identity, admitted_at, join_epoch, revoked_at, after_seq, mail_read" },
-  { table: "invites", columns: "key, dinner, expires_at, spent" },
-  { table: "mailed_digests", columns: "digest, sent_at" },
-  { table: "links", columns: "id, digest, ask, expires_at, used_at" },
-  { table: "daily_appends", columns: "author, day, count", where: "day >= ?", binds: (now) => [isoTime(now).slice(0, 10)] },
-  { table: "nonces", columns: "key, nonce, expires_at", where: "expires_at >= ?", binds: (now) => [now.getTime()] },
+export const TABLES: readonly Copied[] = [
+  { table: "admitted_keys", columns: "key, role, identity, admitted_at, join_epoch, revoked_at, after_seq, mail_read", rows: 2 },
+  { table: "invites", columns: "key, dinner, expires_at, spent", rows: 2 },
+  { table: "mailed_digests", columns: "digest, sent_at", rows: 2 },
+  { table: "links", columns: "id, digest, ask, expires_at, used_at", rows: 3 },
+  { table: "daily_appends", columns: "author, day, count", where: "day >= ?", binds: (now) => [isoTime(now).slice(0, 10)], rows: 2 },
+  { table: "nonces", columns: "key, nonce, expires_at", where: "expires_at >= ?", binds: (now) => [now.getTime()], rows: 3 },
 ];
+
+/** The most rows copying one row of [copied] writes, an open invite's entry in the relay's index included. */
+function rowsPerCopy(copied: Copied): number {
+  return copied.rows + (copied.table === "invites" ? INVITE_INDEX_ROWS : 0);
+}
+
+/**
+ * The rows the move's largest step writes, its saves included: what a day must hold beyond the save
+ * that starts it for the move to finish (MOVE_MIN_ROWS_PER_DAY, which move.test.ts holds to this).
+ */
+export const LARGEST_STEP_ROWS = Math.max(
+  ENVELOPE_ROWS + 2 * STATE_ROWS,
+  ...TABLES.map((copied) => rowsPerCopy(copied) + CURSOR_ROWS + STATE_ROWS),
+  DROP_ROWS + STATE_ROWS,
+  FINISH_ROWS + 2 * STATE_ROWS,
+);
 
 /** Which of TABLES the drain is copying and the last rowid of it copied, kept beside move_state. */
 const TABLES_STATE =
@@ -243,25 +292,27 @@ function tableCursor(storage: DurableObjectStorage): TableCursor {
   return row === undefined ? { table_index: 0, last_rowid: 0 } : (row as unknown as TableCursor);
 }
 
-function saveCursor(storage: DurableObjectStorage, cursor: TableCursor): void {
-  storage.sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, ?, ?)", cursor.table_index, cursor.last_rowid);
+/** Saves the table cursor, answering the rows it wrote. */
+function saveCursor(storage: DurableObjectStorage, cursor: TableCursor): number {
+  return storage.sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, ?, ?)", cursor.table_index, cursor.last_rowid).rowsWritten;
 }
 
 /**
- * Copies the next batch of at most [take] rows of the circle's other tables, by rowid, and answers
- * whether there was one: the rows, the table cursor and the day's count land in one transaction, so a
- * step cut off rolls back whole and repeats only its own batch. A table's batch that comes back short
- * moves the cursor to the next table. The open invites of a batch go into the relay's invite index
- * first: an insert that is skipped when it repeats, counted with the batch, so an invites batch takes
- * half the room. Answers `done` once every table is copied, `waiting` when the day has no room for
- * the next batch.
+ * Copies the next batch of the circle's other tables, by rowid, and answers whether there was one:
+ * the rows, the table cursor and the day's count land in one transaction, so a step cut off rolls
+ * back whole and repeats only its own batch. The batch is as many rows as [left] holds at the table's
+ * worst case per row (rowsPerCopy) beside the cursor's save, at most the move's batch; the day is
+ * charged what the statements wrote. A table's batch that comes back short moves the cursor to the
+ * next table. The open invites of a batch go into the relay's invite index first: an insert that is
+ * skipped when it repeats, charged its D1 rows_written. Answers `done` once every table is copied,
+ * `waiting` when the day has no room for one row of the next table.
  */
-async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, state: MoveState, room: number, now: Date): Promise<"copied" | "waiting" | "done"> {
+async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, state: MoveState, left: number, now: Date): Promise<"copied" | "waiting" | "done"> {
   const cursor = tableCursor(storage);
   const copied = TABLES[cursor.table_index];
   if (copied === undefined) return "done";
-  const take = copied.table === "invites" ? Math.floor(room / 2) : room;
-  if (take === 0) return "waiting";
+  const take = Math.min(state.batch, Math.floor((left - CURSOR_ROWS) / rowsPerCopy(copied)));
+  if (take <= 0) return "waiting";
   const where = copied.where === undefined ? "" : ` AND ${copied.where}`;
   const fetched = await d1
     .prepare(`SELECT rowid, ${copied.columns} FROM ${copied.table} WHERE rowid > ?${where} ORDER BY rowid LIMIT ?`)
@@ -271,18 +322,21 @@ async function copyTableBatch(storage: DurableObjectStorage, d1: D1Database, sta
   if (copied.table === "invites") {
     // invites: key, dinner, expires_at, spent; an unspent one is the relay's to find by its key.
     const open = fetched.filter((row) => row[4] === 0).map((row) => row[1]);
-    if (open.length > 0) await d1.batch(open.map((key) => d1.prepare("INSERT OR IGNORE INTO invite_index (key, root) VALUES (?, ?)").bind(key, state.root)));
-    indexed = open.length;
+    if (open.length > 0) {
+      const results = await d1.batch(open.map((key) => d1.prepare("INSERT OR IGNORE INTO invite_index (key, root) VALUES (?, ?)").bind(key, state.root)));
+      indexed = results.reduce((sum, result) => sum + result.meta.rows_written, 0);
+    }
   }
   const marks = copied.columns
     .split(",")
     .map(() => "?")
     .join(", ");
   storage.transactionSync(() => {
-    for (const row of fetched) storage.sql.exec(`INSERT OR REPLACE INTO ${copied.table} (${copied.columns}) VALUES (${marks})`, ...row.slice(1));
+    let written = indexed;
+    for (const row of fetched) written += storage.sql.exec(`INSERT OR REPLACE INTO ${copied.table} (${copied.columns}) VALUES (${marks})`, ...row.slice(1)).rowsWritten;
     const last = fetched[fetched.length - 1];
-    saveCursor(storage, fetched.length < take ? { table_index: cursor.table_index + 1, last_rowid: 0 } : { table_index: cursor.table_index, last_rowid: last?.[0] as number });
-    state.rows_today += fetched.length + indexed;
+    written += saveCursor(storage, fetched.length < take ? { table_index: cursor.table_index + 1, last_rowid: 0 } : { table_index: cursor.table_index, last_rowid: last?.[0] as number });
+    state.rows_today += written;
     save(storage, state);
   });
   return "copied";
@@ -313,7 +367,7 @@ function dropRetractedBatch(storage: DurableObjectStorage, state: MoveState, tar
 
 /**
  * The cutover's last write in the store: the circle row's epoch and cutover as D1's fold left them,
- * FINISH_ROWS counted against the day, which moveStep checked the room for after the drop.
+ * FINISH_ROWS and the save counted against the day, which moveStep checked the room for after the drop.
  */
 async function finishTables(storage: DurableObjectStorage, d1: D1Database, state: MoveState): Promise<void> {
   const circle = await d1.prepare("SELECT root, epoch, admission_cutover FROM circle WHERE id = 1").first<{ root: string; epoch: number; admission_cutover: number }>();

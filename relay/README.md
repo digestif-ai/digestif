@@ -80,7 +80,7 @@ Worker variables, in `wrangler.jsonc` (`vars`) or per deployment with `wrangler 
 | `RELAY_STORAGE` | Bytes every hosted circle's reserved `CIRCLE_STORAGE` must fit in together: a founding past it answers `507 relay_full`. Under the Workers Free plan's 5 GB of Durable Object storage. | 4294967296 (4 GiB) |
 | `CIRCLE_STORAGE` | Bytes one circle's store may hold, and the share each reserves: an append past it answers `507 circle_full`. At most 1 GiB on the Free plan. | 268435456 (256 MiB) |
 | `CIRCLES_PER_MEMBER` | Circles one vouching member may open per 30 days: past it a founding answers `429 too_many_circles`, naming the day the next opens. | 5 |
-| `MOVE_ROWS_PER_DAY` | Rows a day the home circle's move copies from D1 into its store; `0` keeps it on D1 (the top level, for the tests and `wrangler dev`). Any other value is at least 2: an open invite is copied with its index row in one step. | 20000 |
+| `MOVE_ROWS_PER_DAY` | Rows a day the home circle's move writes copying from D1 into its store, as Cloudflare counts rows written: each index entry is a row, so one envelope is five or six; `0` keeps it on D1 (the top level, for the tests and `wrangler dev`). Any other value is at least 9: a decision envelope is copied with its indexes and two saves of the move's progress in one step. | 20000 |
 | `MAX_ENVELOPE_BYTES` | Envelope plus body. | 65536 |
 | `MAX_APPENDS_PER_DEVICE_PER_DAY` | Per author, UTC day. | 500 |
 | `MAX_PAGE_SIZE` | `GET /v0/envelopes` page size. | 500 |
@@ -344,7 +344,8 @@ D1 keeps the registry of hosted circles (root, when it opened, which circle and 
 - **The home circle moves on first use.** A relay deployed before it hosted many circles holds its
   home circle in D1. Its first request makes its registry row and, unless `MOVE_ROWS_PER_DAY` is 0,
   starts the move (`src/move.ts`): the store's alarm copies the next 500 rows by `relay_id` and
-  records the last copied id in the same transaction, at most `MOVE_ROWS_PER_DAY` rows a day, while
+  records the last copied id in the same transaction, at most `MOVE_ROWS_PER_DAY` rows written a day
+  (each index entry a row), while
   D1 serves the circle (`moving`). Once the copy catches up the row goes `draining`: D1's triggers
   refuse every append, mailed link and mailed digest that would land in its tables and the relay
   answers them `503 moving`, reads still answer from D1, and the alarm copies the tail and the

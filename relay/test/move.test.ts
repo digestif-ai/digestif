@@ -12,8 +12,8 @@ import { World, type Member } from "../../conformance/src/world.ts";
 import circleFile from "../../conformance/fixtures/test-circle.json";
 import { forgetMemos, hostedRow, startMove } from "../src/circles.ts";
 import { circleEpoch, ENVELOPE_COLUMNS, foldLog, forgetKeptFold, keyJson, loadKeys } from "../src/db.ts";
-import { ConfigError, hostingOf } from "../src/env.ts";
-import { beginMove, DROP_ROWS, moveState, moveStep } from "../src/move.ts";
+import { ConfigError, hostingOf, MOVE_MIN_ROWS_PER_DAY } from "../src/env.ts";
+import { beginMove, ENVELOPE_ROWS, INVITE_INDEX_ROWS, LARGEST_STEP_ROWS, moveState, moveStep, STATE_ROWS, TABLES } from "../src/move.ts";
 import { circleDatabase, type CircleStore } from "../src/store.ts";
 import { RELAY } from "./helpers.ts";
 import { HOME, TEST_ROOT } from "./root.ts";
@@ -22,6 +22,12 @@ const realFetch = globalThis.fetch;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The steps' clock: days ahead of the wall clock, so the alarms they set never fire during the test. */
 let clock = Date.now() + 30 * DAY_MS;
+
+/**
+ * The home circle's daily allowance in the first cases: two batches of four envelopes, each five or
+ * six rows with its indexes, and their saves fit, and a third does not.
+ */
+const ALLOWANCE = 50;
 
 let world: World;
 let member: Member;
@@ -80,16 +86,19 @@ describe("the home circle's move into its store", () => {
     // What startMove does, on the steps' clock: the row goes moving, and the store takes the move.
     // The steps below drive it, so the alarm it sets is dropped and never runs beside them.
     await env.DB.prepare("UPDATE hosted_circles SET store = 'moving' WHERE root = ? AND store = 'd1'").bind(TEST_ROOT).run();
-    await runInDurableObject(stub(), (_instance, state) => beginMove(state.storage, TEST_ROOT, 10, 4, new Date(clock)));
+    await runInDurableObject(stub(), (_instance, state) => beginMove(state.storage, TEST_ROOT, ALLOWANCE, 4, new Date(clock)));
     await runInDurableObject(stub(), (_instance, state) => state.storage.deleteAlarm());
     expect(await store()).toBe("moving");
-    expect(await runInDurableObject(stub(), (_instance, state) => moveState(state.storage))).toMatchObject({ root: TEST_ROOT, phase: "copying", last_relay_id: 0, rows_per_day: 10, batch: 4 });
+    expect(await runInDurableObject(stub(), (_instance, state) => moveState(state.storage))).toMatchObject({ root: TEST_ROOT, phase: "copying", last_relay_id: 0, rows_per_day: ALLOWANCE, batch: 4 });
   });
 
   it("rolls back a batch interrupted mid-way, and resumes from the recorded cursor", async () => {
     expect(await step()).toBe("copied");
-    const cursor = (await runInDurableObject(stub(), (_i, state) => moveState(state.storage)))?.last_relay_id;
+    const moved = await runInDurableObject(stub(), (_i, state) => moveState(state.storage));
+    const cursor = moved?.last_relay_id;
     expect(cursor).toBe(4);
+    // Each envelope is charged the rows its insert wrote, its indexes' entries included, not one.
+    expect(moved?.rows_today).toBeGreaterThanOrEqual(STATE_ROWS + 4 * 5 + STATE_ROWS);
     let inserts = 0;
     const interrupted = step((storage) =>
       new Proxy(storage, {
@@ -116,12 +125,44 @@ describe("the home circle's move into its store", () => {
     expect(await step()).toBe("copied");
   });
 
-  it("copies no more than the day's allowance, and goes on the next UTC day", async () => {
-    expect(await step()).toBe("copied");
-    expect(await step()).toBe("waiting");
-    expect((await runInDurableObject(stub(), (_i, state) => moveState(state.storage)))?.rows_today).toBe(10);
+  it("copies no more than the day's allowance, counting every index entry, and goes on the next UTC day", async () => {
+    let result: string;
+    do result = await step();
+    while (result === "copied");
+    expect(result).toBe("waiting");
+    const today = (await runInDurableObject(stub(), (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
+    expect(today).toBeLessThanOrEqual(ALLOWANCE);
+    // It waited only because the next envelope and its saves would cross the day.
+    expect(today).toBeGreaterThan(ALLOWANCE - (ENVELOPE_ROWS + 2 * STATE_ROWS));
     clock += DAY_MS;
     expect(await step()).toBe("copied");
+  });
+
+  it("holds each copy's per-row worst case to what the insert writes", async () => {
+    const root = `sha256:${"e".repeat(64)}`;
+    const measured = await runInDurableObject(env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root)), (_i, state) => {
+      const { sql } = state.storage;
+      const insert = "INSERT OR IGNORE INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, judged_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', NULL, '{}', ?)";
+      const envelopes = [
+        sql.exec(insert, 1, "sha256:summary", 1, "summary", "{}").rowsWritten,
+        sql.exec(insert, 7, "sha256:decision", 2, "decision", JSON.stringify({ item: "sha256:item" })).rowsWritten,
+      ];
+      const tables = TABLES.map(({ table, columns, rows }) => {
+        const values = columns.split(",").map((_c, i) => (i === 0 ? "k" : 1));
+        const replace = `INSERT OR REPLACE INTO ${table} (${columns}) VALUES (${values.map(() => "?").join(", ")})`;
+        return { table, rows, fresh: sql.exec(replace, ...values).rowsWritten, again: sql.exec(replace, ...values).rowsWritten };
+      });
+      return { envelopes, tables };
+    });
+    expect(measured.envelopes).toEqual([ENVELOPE_ROWS - 1, ENVELOPE_ROWS]);
+    for (const { table, rows, fresh, again } of measured.tables) {
+      expect(fresh, table).toBeLessThanOrEqual(rows);
+      expect(again, table).toBeLessThanOrEqual(rows);
+    }
+    const indexed = await env.DB.prepare("INSERT OR IGNORE INTO invite_index (key, root) VALUES (?, ?)").bind("measured-invite", root).run();
+    expect(indexed.meta.rows_written).toBeLessThanOrEqual(INVITE_INDEX_ROWS);
+    await env.DB.prepare("DELETE FROM invite_index WHERE key = ?").bind("measured-invite").run();
+    expect(MOVE_MIN_ROWS_PER_DAY).toBe(STATE_ROWS + LARGEST_STEP_ROWS);
   });
 
   it("lands an append made during the copy in D1, and copies it", async () => {
@@ -147,9 +188,9 @@ describe("the home circle's move into its store", () => {
   });
 
   it("copies the circle's other tables in batches within the day's allowance, counting every row it writes", async () => {
-    // Enough mailed digests and links that the tables alone pass a day's allowance of 10.
+    // Enough mailed digests and links that the tables alone pass a day's allowance.
     await env.DB.prepare("UPDATE hosted_circles SET store = 'moving' WHERE root = ?").bind(TEST_ROOT).run();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 40; i++) {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO mailed_digests (digest, sent_at) VALUES (?, ?)").bind(`sha256:digest-${i}`, "2026-01-01T00:00:00Z"),
         env.DB.prepare("INSERT INTO links (id, digest, ask, expires_at) VALUES (?, ?, ?, ?)").bind(`link-${i}`, `sha256:digest-${i}`, "sha256:ask", "2027-01-01T00:00:00Z"),
@@ -161,7 +202,7 @@ describe("the home circle's move into its store", () => {
       const result = await step();
       results.push(result);
       const today = (await runInDurableObject(stub(), (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
-      expect(today).toBeLessThanOrEqual(10 + 1);
+      expect(today).toBeLessThanOrEqual(ALLOWANCE);
       if (result === "waiting") clock += DAY_MS;
       else if (result !== "copied") break;
     }
@@ -209,8 +250,8 @@ describe("the home circle's move into its store", () => {
 describe("the drain's last writes", () => {
   it("drops the bodies late retracts name a batch at a time within the day's allowance, a decision's index entry and the circle row's included", async () => {
     const root = `sha256:${"d".repeat(64)}`;
-    // Three rows a day: one decision's drop leaves one row, too little for the next decision's two.
-    const ALLOWANCE = 3;
+    // The least pace: a day holds three targets' drops beside its saves, not all ten.
+    const PACE = MOVE_MIN_ROWS_PER_DAY;
     const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
     const run = (now: number) => runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
     let now = clock;
@@ -224,7 +265,7 @@ describe("the drain's last writes", () => {
         sql.exec(insert, i, `sha256:body-${i}`, i, decision ? "decision" : "summary", decision ? JSON.stringify({ item: `sha256:item-${i}` }) : "{}");
       }
       for (let i = 1; i <= 10; i++) sql.exec(insert, 100 + i, `sha256:retract-${i}`, 100 + i, "retract", JSON.stringify({ target: `sha256:body-${i}` }));
-      await beginMove(state.storage, root, ALLOWANCE, 500, new Date(now));
+      await beginMove(state.storage, root, PACE, 500, new Date(now));
       // Caught up and every table copied: only the retracts' bodies and the cutover are left.
       sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000 WHERE id = 1");
       sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
@@ -235,7 +276,7 @@ describe("the drain's last writes", () => {
       const result = await run(now);
       results.push(result);
       const today = (await runInDurableObject(other, (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
-      expect(today).toBeLessThanOrEqual(ALLOWANCE);
+      expect(today).toBeLessThanOrEqual(PACE);
       if (result === "waiting") now += DAY_MS;
       else if (result !== "copied") break;
     }
@@ -247,7 +288,7 @@ describe("the drain's last writes", () => {
     expect(bodies).toEqual([{ kind: "retract", n: 10 }]);
   });
 
-  it("drops a decision's body and its index entry within DROP_ROWS, so the least pace still finishes", async () => {
+  it("drops a decision's body and its index entry within DROP_ROWS, and the least pace finishes", async () => {
     const root = `sha256:${"f".repeat(64)}`;
     const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
     let now = clock;
@@ -256,7 +297,7 @@ describe("the drain's last writes", () => {
       const insert = "INSERT INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', '{}', ?)";
       sql.exec(insert, 1, "sha256:decision", 1, "decision", JSON.stringify({ item: "sha256:item" }));
       sql.exec(insert, 2, "sha256:retract", 2, "retract", JSON.stringify({ target: "sha256:decision" }));
-      await beginMove(state.storage, root, DROP_ROWS, 500, new Date(now));
+      await beginMove(state.storage, root, MOVE_MIN_ROWS_PER_DAY, 500, new Date(now));
       sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000 WHERE id = 1");
       sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
       sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, 99, 0)");
@@ -266,7 +307,7 @@ describe("the drain's last writes", () => {
       const result = await runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
       results.push(result);
       const today = (await runInDurableObject(other, (_i, state) => moveState(state.storage)))?.rows_today ?? 0;
-      expect(today).toBeLessThanOrEqual(DROP_ROWS);
+      expect(today).toBeLessThanOrEqual(MOVE_MIN_ROWS_PER_DAY);
       if (result === "waiting") now += DAY_MS;
     }
     expect(results.at(-1)).toBe("done");
@@ -274,10 +315,11 @@ describe("the drain's last writes", () => {
     expect(body).toBeNull();
   });
 
-  it("refuses a pace no move can finish at: an open invite is copied with its index row", async () => {
-    expect(() => hostingOf({ MOVE_ROWS_PER_DAY: "1" } as Env)).toThrow(ConfigError);
+  it("refuses a pace no move can finish at: a decision envelope is copied with its indexes and two saves", async () => {
+    const least = MOVE_MIN_ROWS_PER_DAY;
+    expect(() => hostingOf({ MOVE_ROWS_PER_DAY: String(least - 1) } as Env)).toThrow(ConfigError);
     expect(hostingOf({ MOVE_ROWS_PER_DAY: "0" } as Env).move_rows_per_day).toBe(0);
-    expect(hostingOf({ MOVE_ROWS_PER_DAY: "2" } as Env).move_rows_per_day).toBe(2);
-    await expect(runInDurableObject(stub(), (_i, state) => beginMove(state.storage, TEST_ROOT, 1, 500, new Date(clock)))).rejects.toThrow(/at least 2 rows a day/);
+    expect(hostingOf({ MOVE_ROWS_PER_DAY: String(least) } as Env).move_rows_per_day).toBe(least);
+    await expect(runInDurableObject(stub(), (_i, state) => beginMove(state.storage, TEST_ROOT, least - 1, 500, new Date(clock)))).rejects.toThrow(new RegExp(`at least ${least} rows a day`));
   });
 });
