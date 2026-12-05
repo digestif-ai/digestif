@@ -746,21 +746,32 @@ function entryByDigest(entry: Json): boolean | undefined {
 }
 
 /**
+ * How long a node's sealed write stands as its reading of its relays (namesByDigest): a node writes
+ * its digest each day it has anything to say, so a node that is running leaves a newer one well
+ * inside this, with a day's slack for its digest hour and a machine asleep through one.
+ */
+export const NAMING_EVIDENCE_MS = 48 * 3600 * 1000;
+
+/**
  * Whether the phone's writers name each X-Wing recipient by its key's digest (docs/protocol.md,
  * Naming a recipient by its digest): as the member's node last named one. A body the phone writes
  * is read by every relay of the circle, whose app is each reader's phone, so it may name by digest
  * only once every relay finds one; the member's node names by digest exactly then, by every relay
  * it syncs with reporting relay_version 0.2.8 or later (node/daily/seal_naming.ml), and by key
  * again while one does not. The phone reaches its mailing relay alone, so it reads that decision
- * off the newest sealed body a node of the member wrote: an item, which no phone writes, or a
- * decision by a mail key, which only a node holds. By key until the node has written one.
+ * off the newest sealed body a node of the member wrote: an item or a digest, which no phone
+ * writes, or a decision by a mail key, which only a node holds. That body is the node's reading
+ * when it wrote it and says nothing of a relay that has fallen behind or joined since, so it counts
+ * only while it is newer than [NAMING_EVIDENCE_MS] before [now]. By key until the node has written
+ * one, and once its newest is older than that.
  */
-function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys): boolean {
+function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys, now: number): boolean {
   const mine = by(keys, e.identity);
   let newest: { at: string; hash: string; byDigest: boolean } | undefined;
   for (const s of envelopes) {
     const kind = s.envelope.kind;
-    const nodeWrote = kind === Kind.Item || (kind === Kind.Decision && keys.get(s.envelope.author)?.role === 'mail');
+    const nodeWrote =
+      kind === Kind.Item || kind === Kind.Digest || (kind === Kind.Decision && keys.get(s.envelope.author)?.role === 'mail');
     if (!nodeWrote || !mine(s)) continue;
     const recipients = obj(obj(s.body)?.['sealed'])?.['recipients'];
     const byDigest = Array.isArray(recipients) ? recipients.map(entryByDigest).find((n) => n !== undefined) : undefined;
@@ -768,10 +779,12 @@ function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys): boolean 
     const at = { at: s.envelope.created_at, hash: s.hash };
     if (newest === undefined || foldOrder(newest, at) < 0) newest = { ...at, byDigest };
   }
-  return newest?.byDigest === true;
+  if (newest === undefined || !newest.byDigest) return false;
+  const at = Date.parse(newest.at);
+  return Number.isFinite(at) && now - at < NAMING_EVIDENCE_MS;
 }
 
-export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneView> {
+export async function view(e: Enrollment, envelopes: Stored[], now: number = Date.now()): Promise<PhoneView> {
   const keys = await identities(envelopes);
   const since = paused(e, envelopes, keys);
   const layer = await deny(e, envelopes, keys);
@@ -779,7 +792,7 @@ export async function view(e: Enrollment, envelopes: Stored[]): Promise<PhoneVie
     items: await inbox(e, envelopes, keys),
     ...(since === undefined ? {} : { pausedSince: since }),
     ...(layer === undefined ? {} : { deny: layer }),
-    ...(namesByDigest(e, envelopes, keys) ? { byDigest: true as const } : {}),
+    ...(namesByDigest(e, envelopes, keys, now) ? { byDigest: true as const } : {}),
     ...(needsRepair(e) ? { repair: true as const } : {})
   };
 }

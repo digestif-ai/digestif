@@ -14,7 +14,7 @@ import {
   type HybridKey,
   type Json
 } from '#lib/mail.ts';
-import { denyLayer, findEnrollment, items, itemClosed, itemDone, pausedSince, view, type PhoneItem } from './circle.ts';
+import { denyLayer, findEnrollment, items, itemClosed, itemDone, NAMING_EVIDENCE_MS, pausedSince, view, type PhoneItem } from './circle.ts';
 import { extend } from './log.ts';
 import type { Enrollment } from './keystore.ts';
 import { answerBody, CIRCLE_ANSWER_ON_MACHINE, itemAnswerBody, MAX_ENVELOPE_BYTES, overAppendLimit, REPAIR_WORDS } from './phone.ts';
@@ -254,12 +254,33 @@ describe("the phone's writers name recipients as the member's node does (docs/pr
   it('follows the newest node write, so a relay that falls behind turns the phone back to keys', async () => {
     const c = await circle();
     const { log, e } = c;
+    const now = Date.parse('2026-10-27T12:00:03Z');
     await nodeItem(c, 'Then', true, '2026-10-27T12:00:00Z');
-    expect((await view(e, log.all)).byDigest).toBe(true);
+    expect((await view(e, log.all, now)).byDigest).toBe(true);
     await nodeItem(c, 'Now', false, '2026-10-27T12:00:01Z');
-    expect((await view(e, log.all)).byDigest).toBeUndefined();
+    expect((await view(e, log.all, now)).byDigest).toBeUndefined();
     await nodeItem(c, 'Later', true, '2026-10-27T12:00:02Z');
-    expect((await view(e, log.all)).byDigest).toBe(true);
+    expect((await view(e, log.all, now)).byDigest).toBe(true);
+  });
+
+  it("reads the node's daily digest too, so a relay that falls behind turns the phone back to keys with no new item", async () => {
+    const c = await circle();
+    const { log, e } = c;
+    const now = Date.parse('2026-10-28T12:00:00Z');
+    await nodeItem(c, 'Then', true, '2026-10-27T12:00:00Z');
+    expect((await view(e, log.all, now)).byDigest).toBe(true);
+    const digest = (await sealAnyKeyType([c.me.hybrid.public], { subject: 'Today' }, { byDigest: false })) as unknown as Json;
+    await log.write(c.me, 'digest', { sealed: digest }, '2026-10-28T07:00:00Z');
+    expect((await view(e, log.all, now)).byDigest).toBeUndefined();
+  });
+
+  it("names by key once the node's newest sealed write is too old to stand for its relays now", async () => {
+    const c = await circle();
+    const { log, e } = c;
+    const at = '2026-10-27T12:00:00Z';
+    await nodeItem(c, 'Long ago', true, at);
+    expect((await view(e, log.all, Date.parse(at) + NAMING_EVIDENCE_MS - 1)).byDigest).toBe(true);
+    expect((await view(e, log.all, Date.parse(at) + NAMING_EVIDENCE_MS)).byDigest).toBeUndefined();
   });
 
   it("names by key with no sealed node write, and counts neither another member's item, a phone's decision nor an X25519-only body", async () => {
