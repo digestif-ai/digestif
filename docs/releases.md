@@ -912,7 +912,9 @@ item with one trusting no app, handed to `security -i` on its stdin so the key i
 argument, and writes `signer.json` with that `key_command` and the key's `public_key`, keeping its
 `repo`. On a Mac where an older `digestif-update` installed the signing job, it also stops that
 job (`launchctl bootout gui/<uid>/io.digestif.signer`), deletes its plist, its pinned copies under
-`~/.digestif/signer` and the `digestif-signer-token` item: nothing signs unattended
+`~/.digestif/signer` and the `digestif-signer-token` item: nothing signs unattended. A step of that
+cleanup that fails (a job still loaded, a file or item it could not delete) is printed with what
+remains and setup exits nonzero, never reporting it removed; running setup again finishes it
 (`node/update/lib/signer_setup.ml`).
 
 A key kept as a document that the password manager's app downloads (1Password's Download, with no

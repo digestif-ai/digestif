@@ -5,7 +5,9 @@
    once the signer answers `s`. A signer signs every release themselves (DIG-742).
 
    Setup also takes away what the signing job left on a Mac: its launchd agent, its plist, its
-   pinned copies of digestif-update and the signer token item.
+   pinned copies of digestif-update and the signer token item. A step of that cleanup that fails
+   is never read as done: setup says what remains and exits nonzero, and running it again
+   finishes it.
 
    The key reaches `security` on the stdin of its interactive mode, never in an argument, where any
    process of the signer's uid could read it. Every effect goes through [io], so the suite drives it
@@ -74,32 +76,58 @@ let config_json ~repo ~public_key =
 type io = {
   security : ?stdin:string -> string list -> (Proc.result, string) result;
       (** /usr/bin/security with these arguments *)
-  launchctl : string list -> (unit, string) result;
+  launchctl : string list -> (Proc.result, string) result;
+      (** launchctl with these arguments *)
   read_hidden : unit -> (string, string) result;
       (** the key pasted at a hidden prompt *)
   say : string -> unit;
 }
 
-(* Every item of [service] removed, whichever program created it; a Keychain holding none answers a
-   nonzero exit, which ends the loop. Reads no item's data, so nothing asks. *)
-let remove_all io service =
-  let rec go n =
-    if n > 0 then
-      match io.security [ "delete-generic-password"; "-s"; service ] with
-      | Ok { Proc.code = 0; _ } -> go (n - 1)
-      | _ -> ()
-  in
-  go 16
-
+(* Whether the Keychain holds an item of [service]: `security` answers 0 when it does and 44
+   (errSecItemNotFound) when it does not; any other answer is a failure, never read as absence.
+   Reads no item's data, so nothing asks. *)
 let holds io service =
   match io.security [ "find-generic-password"; "-s"; service ] with
-  | Ok { Proc.code = 0; _ } -> true
-  | _ -> false
+  | Ok { Proc.code = 0; _ } -> Ok true
+  | Ok { Proc.code = 44; _ } -> Ok false
+  | Ok { Proc.code; stderr; _ } ->
+      Error
+        (Printf.sprintf
+           "the Keychain could not say whether it holds a %s item (exit %d): %s"
+           service code (String.trim stderr))
+  | Error e -> Error ("security: " ^ e)
+
+(* Every item of [service] removed, whichever program created it: deletes until the Keychain
+   answers that it holds none. A delete that fails while an item remains is the error. *)
+let remove_all io service =
+  let rec go n =
+    let deleted = io.security [ "delete-generic-password"; "-s"; service ] in
+    match deleted with
+    | Ok { Proc.code = 0; _ } when n > 1 -> go (n - 1)
+    | _ -> (
+        match holds io service with
+        | Ok false -> Ok ()
+        | Error e -> Error e
+        | Ok true ->
+            let why =
+              match deleted with
+              | Ok { Proc.code = 0; _ } -> "it still holds one after 16 deletes"
+              | Ok { Proc.code; stderr; _ } ->
+                  Printf.sprintf "delete-generic-password exited %d: %s" code
+                    (String.trim stderr)
+              | Error e -> "security: " ^ e
+            in
+            Error
+              (Printf.sprintf "the Keychain's %s item could not be removed: %s"
+                 service why))
+  in
+  go 16
 
 (* The key as the Keychain holds it now, the Keychain asking once (Allow, never Always Allow), else
    pasted at a hidden prompt. *)
 let current_key io =
-  if holds io key_service then (
+  let* held = holds io key_service in
+  if held then (
     io.say
       "Reading your release key from the Keychain: when it asks, answer Allow, \
        never Always Allow.";
@@ -145,36 +173,70 @@ let add io ~account key =
            (scrub (String.trim (stdout ^ " " ^ stderr))))
   | Error e -> Error ("security: " ^ e)
 
-(* What the signing job left, taken away: its agent booted out (one not loaded is no error), its
-   plist and every pinned copy deleted. Answers what it removed. *)
+(* The signing job's launchd agent booted out. A bootout that fails leaves no error when
+   `launchctl print` then finds no such agent: the job was not loaded. *)
+let bootout_job io ~uid =
+  let target = Printf.sprintf "gui/%d/%s" uid job_label in
+  match io.launchctl [ "bootout"; target ] with
+  | Ok { Proc.code = 0; _ } -> Ok ()
+  | booted -> (
+      let why =
+        match booted with
+        | Ok { Proc.code; stderr; _ } ->
+            Printf.sprintf "exited %d: %s" code (String.trim stderr)
+        | Error e -> e
+      in
+      match io.launchctl [ "print"; target ] with
+      | Ok { Proc.code = 0; _ } ->
+          Error (Printf.sprintf "launchctl bootout %s %s" target why)
+      | Ok _ -> Ok ()
+      | Error e ->
+          Error
+            (Printf.sprintf
+               "launchctl bootout %s %s, and whether it is still loaded could \
+                not be read: %s"
+               target why e))
+
+let remove_file p =
+  match Sys.remove p with
+  | () -> Ok p
+  | exception Sys_error e ->
+      Error (Printf.sprintf "%s could not be removed: %s" p e)
+
+(* What the signing job left, taken away: its agent booted out, its signer token items, its plist
+   and every pinned copy deleted. Every step is tried; answers what it removed and every step that
+   failed, each naming what remains. *)
 let remove_job io ~home ~uid =
-  ignore (io.launchctl [ "bootout"; Printf.sprintf "gui/%d/%s" uid job_label ]);
   let plist = job_plist ~home in
-  let removed_plist =
-    if Sys.file_exists plist then (
-      (try Sys.remove plist with Sys_error _ -> ());
-      [ plist ])
-    else []
-  in
   let dir = job_dir ~home in
   let copies =
-    match Sys.readdir dir with
-    | exception Sys_error _ -> []
-    | names ->
-        Array.to_list names
-        |> List.filter (String.starts_with ~prefix:"digestif-update-")
-        |> List.sort compare
-        |> List.filter_map (fun n ->
-            let p = Filename.concat dir n in
-            match Sys.remove p with
-            | () -> Some p
-            | exception Sys_error _ -> None)
+    if not (Sys.file_exists dir) then []
+    else
+      match Sys.readdir dir with
+      | exception Sys_error e ->
+          [ Error (Printf.sprintf "%s could not be read: %s" dir e) ]
+      | names ->
+          Array.to_list names
+          |> List.filter (String.starts_with ~prefix:"digestif-update-")
+          |> List.sort compare
+          |> List.map (fun n -> remove_file (Filename.concat dir n))
   in
-  removed_plist @ copies
+  let steps =
+    [
+      Result.map (fun () -> None) (bootout_job io ~uid);
+      Result.map (fun () -> None) (remove_all io token_service);
+    ]
+    @ (if Sys.file_exists plist then
+         [ Result.map Option.some (remove_file plist) ]
+       else [])
+    @ List.map (Result.map Option.some) copies
+  in
+  ( List.filter_map (function Ok p -> p | Error _ -> None) steps,
+    List.filter_map (function Error e -> Some e | Ok _ -> None) steps )
 
-(* SETUP: the key read and checked against [signers], every item of the key and of the signer token
-   removed, the key added back with no trusted app, signer.json pointed at it, and the signing job
-   taken away. Answers the key's public half. *)
+(* SETUP: the key read and checked against [signers], every item of the key removed, the key
+   added back with no trusted app, signer.json pointed at it, and the signing job and its signer
+   token taken away. Answers the key's public half, or the cleanup steps that failed. *)
 let run io ~signers ~config ~config_path ~home ~uid ~user =
   let* printed = current_key io in
   let* key, pub = check_key ~signers printed in
@@ -188,11 +250,11 @@ let run io ~signers ~config ~config_path ~home ~uid ~user =
              pub named)
     | _ -> Ok ()
   in
-  remove_all io key_service;
-  remove_all io token_service;
+  let* () = remove_all io key_service in
   let* () = add io ~account:(account user) key in
+  let* held = holds io key_service in
   let* () =
-    if holds io key_service then Ok ()
+    if held then Ok ()
     else
       Error
         (Printf.sprintf "the Keychain holds no %s item after the add"
@@ -205,7 +267,7 @@ let run io ~signers ~config ~config_path ~home ~uid ~user =
   in
   Fs.mkdir_p ~perm:0o700 (Filename.dirname config_path);
   Fs.write_atomic ~perm:0o600 config_path (config_json ~repo ~public_key:pub);
-  let removed = remove_job io ~home ~uid in
+  let removed, failed = remove_job io ~home ~uid in
   io.say
     (Printf.sprintf
        "The Keychain's %s item holds your key %s and trusts no app: every read \
@@ -213,7 +275,15 @@ let run io ~signers ~config ~config_path ~home ~uid ~user =
        key_service pub);
   io.say (Printf.sprintf "%s reads it with: %s" config_path key_command);
   List.iter (fun p -> io.say ("removed " ^ p)) removed;
-  io.say
-    "Sign with: digestif-update sign --next (s to sign, d to drop). When the \
-     Keychain asks, answer Allow, never Always Allow.";
-  Ok pub
+  match failed with
+  | [] ->
+      io.say
+        "Sign with: digestif-update sign --next (s to sign, d to drop). When \
+         the Keychain asks, answer Allow, never Always Allow.";
+      Ok pub
+  | _ ->
+      Error
+        (Printf.sprintf
+           "your key is in place, but what the signing job left is not all \
+            gone: %s. Fix that and run signer setup again"
+           (String.concat "; " failed))

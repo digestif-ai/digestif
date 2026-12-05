@@ -1395,15 +1395,6 @@ let signers_cmd =
    Keychain's digestif-release-key item, trusting no app, and signer.json's key_command reading it;
    what the signing job left on the Mac is taken away (Signer_setup). *)
 
-let launchctl args =
-  match Proc.run ~timeout:60. (Array.of_list ("launchctl" :: args)) with
-  | Ok { code = 0; _ } -> Ok ()
-  | Ok { code; stderr; _ } ->
-      Error
-        (Printf.sprintf "launchctl %s exited %d: %s" (String.concat " " args)
-           code (String.trim stderr))
-  | Error e -> Error ("launchctl: " ^ e)
-
 let signer_setup () =
   let ( let* ) = Result.bind in
   match
@@ -1434,7 +1425,9 @@ let signer_setup () =
           (fun ?stdin args ->
             Proc.run ?stdin ~timeout:900.
               (Array.of_list ("/usr/bin/security" :: args)));
-        launchctl;
+        launchctl =
+          (fun args ->
+            Proc.run ~timeout:60. (Array.of_list ("/bin/launchctl" :: args)));
         read_hidden = (fun () -> Sign_next.read_hidden ());
         say = print_endline;
       }

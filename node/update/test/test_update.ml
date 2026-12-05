@@ -7283,11 +7283,14 @@ let test_signer_setup_pieces () =
         (c.public_key = Some (Keys.public mike))
   | Error e -> Alcotest.fail e
 
-(* A fake Keychain: [items] is every (service, value) it holds; every call is recorded. *)
+(* A fake Keychain: [items] is every (service, value) it holds; every call is recorded. A
+   service in [stuck] refuses every delete; [loaded] is a signing job bootout cannot take away. *)
 type fake_keychain = {
   mutable items : (string * string) list;
   mutable calls : string list;
   add_says : string;
+  stuck : string list;
+  loaded : bool;
 }
 
 let fake_io f =
@@ -7302,7 +7305,9 @@ let fake_io f =
         | Some v -> ok ~stdout:(v ^ "\n") 0
         | None -> ok 44)
     | [ "delete-generic-password"; "-s"; s ] ->
-        if List.mem_assoc s f.items then (
+        if List.mem s f.stuck then
+          Ok { Proc.code = 1; stdout = ""; stderr = "write permissions error" }
+        else if List.mem_assoc s f.items then (
           f.items <- List.remove_assoc s f.items;
           ok 0)
         else ok 44
@@ -7323,7 +7328,19 @@ let fake_io f =
     launchctl =
       (fun args ->
         f.calls <- f.calls @ [ "launchctl " ^ String.concat " " args ];
-        Ok ());
+        match args with
+        | [ "bootout"; _ ] when f.loaded ->
+            Ok { Proc.code = 5; stdout = ""; stderr = "Input/output error" }
+        | [ "bootout"; _ ] ->
+            Ok { Proc.code = 3; stdout = ""; stderr = "No such process" }
+        | [ "print"; _ ] when f.loaded -> ok 0
+        | _ ->
+            Ok
+              {
+                Proc.code = 113;
+                stdout = "";
+                stderr = "Could not find service";
+              });
     read_hidden = (fun () -> Error "no terminal");
     say = ignore;
   }
@@ -7359,6 +7376,8 @@ let test_signer_setup_moves_the_key () =
         [ ("digestif-release-key", key); ("digestif-signer-token", "dsg_x") ];
       calls = [];
       add_says = "";
+      stuck = [];
+      loaded = false;
     }
   in
   let home = job_home () in
@@ -7394,6 +7413,8 @@ let test_signer_setup_refuses_before_changing () =
       items = [ ("digestif-release-key", Keys.encode_secret mallory) ];
       calls = [];
       add_says = "";
+      stuck = [];
+      loaded = false;
     }
   in
   let home = job_home () in
@@ -7411,6 +7432,8 @@ let test_signer_setup_refuses_before_changing () =
       items = [ ("digestif-release-key", Keys.encode_secret mike) ];
       calls = [];
       add_says = "";
+      stuck = [];
+      loaded = false;
     }
   in
   let config =
@@ -7432,6 +7455,8 @@ let test_signer_setup_add_failure_hides_the_key () =
       items = [ ("digestif-release-key", key) ];
       calls = [];
       add_says = "add-generic-password: returned -25299 for " ^ key;
+      stuck = [];
+      loaded = false;
     }
   in
   match setup f ~home:(temp_dir ()) with
@@ -7440,6 +7465,87 @@ let test_signer_setup_add_failure_hides_the_key () =
         "the failure is said" true (contains ~sub:"-25299" e);
       Alcotest.(check bool) "the key is not" false (contains ~sub:key e)
   | _, Ok _ -> Alcotest.fail "a failed add answered Ok"
+
+(* A cleanup step that fails is said, never reported as done: the key still moves, and setup
+   answers an error naming what remains. *)
+let test_signer_setup_cleanup_failures_are_errors () =
+  let key = Keys.encode_secret mike in
+  let f =
+    {
+      items =
+        [ ("digestif-release-key", key); ("digestif-signer-token", "dsg_x") ];
+      calls = [];
+      add_says = "";
+      stuck = [ "digestif-signer-token" ];
+      loaded = true;
+    }
+  in
+  let home = job_home () in
+  let agents = Filename.dirname (Signer_setup.job_plist ~home) in
+  Unix.chmod agents 0o555;
+  let said = ref [] in
+  let config_path = Filename.concat home ".config/digestif/signer.json" in
+  let r =
+    Signer_setup.run
+      { (fake_io f) with say = (fun s -> said := s :: !said) }
+      ~signers:founders ~config:None ~config_path ~home ~uid:501
+      ~user:(Some "mike")
+  in
+  Unix.chmod agents 0o755;
+  (match r with
+  | Ok _ -> Alcotest.fail "a failed cleanup answered Ok"
+  | Error e ->
+      List.iter
+        (fun sub ->
+          Alcotest.(check bool)
+            ("the error names " ^ sub) true (contains ~sub e))
+        [
+          "launchctl bootout gui/501/io.digestif.signer";
+          "digestif-signer-token";
+          Signer_setup.job_plist ~home;
+        ]);
+  Alcotest.(check bool)
+    "the plist is not said removed" false
+    (List.mem ("removed " ^ Signer_setup.job_plist ~home) !said);
+  Alcotest.(check bool)
+    "the pinned copies are said removed" true
+    (List.mem
+       ("removed "
+       ^ Filename.concat (Signer_setup.job_dir ~home) "digestif-update-0.4.1")
+       !said);
+  Alcotest.(check bool)
+    "the key is in place" true
+    (List.assoc_opt "digestif-release-key" f.items = Some key);
+  Alcotest.(check bool) "signer.json written" true (Sys.file_exists config_path);
+  (* An absent job and absent items are no failure. *)
+  let f =
+    {
+      items = [ ("digestif-release-key", key) ];
+      calls = [];
+      add_says = "";
+      stuck = [];
+      loaded = false;
+    }
+  in
+  let _, r = setup f ~home:(temp_dir ()) in
+  Alcotest.(check bool)
+    "nothing left to remove is Ok" true
+    (r = Ok (Keys.public mike));
+  (* A key item that cannot be deleted stops setup before the add. *)
+  let f =
+    {
+      items = [ ("digestif-release-key", key) ];
+      calls = [];
+      add_says = "";
+      stuck = [ "digestif-release-key" ];
+      loaded = false;
+    }
+  in
+  let config_path, r = setup f ~home:(temp_dir ()) in
+  Alcotest.(check bool) "a stuck key item is an error" true (Result.is_error r);
+  Alcotest.(check bool)
+    "no signer.json written" false
+    (Sys.file_exists config_path)
 
 (* A HOME whose login Keychain is a fresh one of the test's own, unlocked: `security` run under it
    reads and writes that Keychain alone. *)
@@ -7489,7 +7595,9 @@ let test_signer_setup_real_keychain () =
   let io =
     {
       Signer_setup.security;
-      launchctl = (fun _ -> Ok ());
+      launchctl =
+        (fun _ ->
+          Ok { Proc.code = 113; stdout = ""; stderr = "Could not find service" });
       read_hidden = (fun () -> Error "no terminal");
       say = ignore;
     }
@@ -8220,6 +8328,8 @@ let () =
             test_signer_setup_refuses_before_changing;
           t "a failed add hides the key"
             test_signer_setup_add_failure_hides_the_key;
+          t "a failed cleanup is an error"
+            test_signer_setup_cleanup_failures_are_errors;
           t "a real Keychain" (on_a_mac test_signer_setup_real_keychain);
         ] );
       ( "sign --next",
