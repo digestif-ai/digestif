@@ -434,8 +434,20 @@ let alive pid =
    there), so a run between its process starting and [record_running] still reads as in flight. *)
 let starting_prefix = "starting."
 
-let running_at node_dir =
-  let d = Filename.concat node_dir "behaviors" in
+let marker_pid ~prefix f =
+  if String.starts_with ~prefix f then
+    int_of_string_opt
+      (String.sub f (String.length prefix)
+         (String.length f - String.length prefix))
+  else None
+
+(* Whether the markers [files] names, a listing of the behaviors directory [d] taken earlier, show a
+   run in flight. A [starting.<pid>] marker is judged by the pid its name carries, never by opening
+   it: the pass removes it only once every run it spawned is in [running.<pid>], a file a listing
+   taken before that write does not name, so a starting marker gone by the time it is opened
+   still reads as in flight while its process lives. A [running.<pid>] marker is judged by the
+   pids it holds; one gone is a list that emptied. DIG-780 *)
+let running_in d files =
   let pids f =
     match
       In_channel.with_open_bin (Filename.concat d f) In_channel.input_all
@@ -443,20 +455,19 @@ let running_at node_dir =
     | s -> String.split_on_char '\n' s |> List.filter_map int_of_string_opt
     | exception Sys_error _ -> []
   in
-  match Sys.readdir d with
-  | files ->
-      Array.exists
-        (fun f ->
-          List.exists
-            (fun prefix ->
-              String.starts_with ~prefix f
-              && Option.is_some
-                   (int_of_string_opt
-                      (String.sub f (String.length prefix)
-                         (String.length f - String.length prefix))))
-            [ running_prefix; starting_prefix ]
+  Array.exists
+    (fun f ->
+      match marker_pid ~prefix:starting_prefix f with
+      | Some pid -> alive pid
+      | None ->
+          Option.is_some (marker_pid ~prefix:running_prefix f)
           && List.exists alive (pids f))
-        files
+    files
+
+let running_at node_dir =
+  let d = Filename.concat node_dir "behaviors" in
+  match Sys.readdir d with
+  | files -> running_in d files
   | exception Sys_error _ -> false
 
 (* A snapshot of [running_at] does not keep a run from starting after it, and every circle

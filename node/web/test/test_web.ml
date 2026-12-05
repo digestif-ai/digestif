@@ -3551,7 +3551,11 @@ let behavior_reload_hold () =
   Alcotest.(check bool)
     "a pass starting reads as in flight" true
     (Behaviors.running_at n.dir);
+  let listed = Sys.readdir (Filename.concat n.dir "behaviors") in
   Sys.remove marker;
+  Alcotest.(check bool)
+    "a starting marker gone after the listing still reads as in flight" true
+    (Behaviors.running_in (Filename.concat n.dir "behaviors") listed);
   Out_channel.with_open_bin (Filename.concat n.dir "behaviors/reload-hold")
     (fun oc -> Printf.fprintf oc "999999\n");
   Alcotest.(check bool)
