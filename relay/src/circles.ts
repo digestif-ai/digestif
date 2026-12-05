@@ -219,7 +219,7 @@ export async function reopen(env: Env, root: string): Promise<void> {
 export async function unfound(env: Env, row: HostedRow): Promise<boolean> {
   handles.delete(row.root);
   const mark = foundingMark(row);
-  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(row.root)).discardIfEmpty(mark);
+  const discarded = await env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(row.root)).discardIfEmpty(mark, row.opened_at);
   if (!discarded) return false;
   await forgetFounding(env, row.root, mark);
   return true;

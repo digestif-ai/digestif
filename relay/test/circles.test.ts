@@ -20,7 +20,7 @@ import { addressOf, forgetFounding, found, forgetMemos, hostedRow, reopen, unfou
 import { foldLog, keyJson, loadKeys } from "../src/db.ts";
 import { DEFAULT_HOSTING, DEFAULT_LIMITS, type HostingLimits } from "../src/env.ts";
 import { fromFor, forCircle } from "../src/mail.ts";
-import { circleDatabase } from "../src/store.ts";
+import { CircleStore, circleDatabase } from "../src/store.ts";
 import vectors from "../../node/mail/test/vectors.json";
 import { RELAY } from "./helpers.ts";
 import { HOME, relayExtras, TEST_ROOT } from "./root.ts";
@@ -313,6 +313,34 @@ describe("a founding that fails", () => {
     expect(read.status).toBe(404);
     expect(await code(read)).toBe("circle_unknown");
     expect(await hostedRow(env.DB, circle.rootHash)).toBeUndefined();
+  });
+
+  it("keeps the undone row's opened_at in its closed mark, which a Worker reading only that clears and reopens by", async () => {
+    const circle = newCircle("rolled back");
+    const opened = await found(env, founding(circle));
+    await reopen(env, circle.rootHash);
+    expect(await unfound(env, opened.row)).toBe(true);
+    const stub = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(circle.rootHash));
+    // The reads earlier Workers make of a closed store: the opened_at by name, and the mark by position.
+    const marks = await runInDurableObject(stub, (_instance, state) => ({
+      byName: state.storage.sql.exec<{ opened_at: string }>("SELECT opened_at FROM store_closed LIMIT 1").one().opened_at,
+      byPosition: [...state.storage.sql.exec("SELECT * FROM store_closed LIMIT 1").raw()][0]?.[0],
+    }));
+    expect(marks).toEqual({ byName: opened.row.opened_at, byPosition: opened.row.founding });
+  });
+
+  it("reads a closed mark of either earlier shape: the founding identity alone, or the opened_at alone", async () => {
+    for (const column of ["founding", "opened_at"]) {
+      const stub = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(`closed mark ${column}`));
+      const refused = await runInDurableObject(stub, async (_instance, state) => {
+        await state.storage.deleteAll();
+        state.storage.sql.exec(`CREATE TABLE store_closed (${column} TEXT NOT NULL)`);
+        state.storage.sql.exec(`INSERT INTO store_closed (${column}) VALUES (?)`, `mark-${column}`);
+        // A store constructed afresh over the mark, as the next request after an eviction meets it.
+        return new CircleStore(state, env).run({ sql: "SELECT 1", params: [] });
+      });
+      expect("refused" in refused && refused.refused).toContain(`circle_closed mark-${column}`);
+    }
   });
 
   it("tells a founding that found the row already made from the one that made it, so only that one closes it", async () => {
