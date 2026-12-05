@@ -128,15 +128,21 @@ check_links() {
       local outside minos
       outside="$(otool -L "$exe" | tail -n +2 | awk '{ print $1 }' | grep -v -E '^(/usr/lib/|/System/)' || true)"
       [ -z "$outside" ] || die "$exe links libraries outside the system: $outside"
-      # The macOS the binary says it needs, which a member's machine must be at or above.
-      minos="$(otool -l "$exe" | awk '$1 == "minos" { print $2; exit }')"
-      echo "$exe: minos $minos, macos_min $macos_min"
-      [ -n "$minos" ] || die "$exe names no minimum macOS (no LC_BUILD_VERSION)"
-      if ! version_at_most "$minos" "$macos_min"; then
-        die "$exe needs macOS $minos; a darwin release runs on macOS $macos_min (ci/platforms.json)"
-      fi
+      check_macos_min "$exe"
       ;;
   esac
+}
+
+# The macOS a darwin binary says it needs, which a member's machine must be at or above. Every
+# executable the archive carries is checked, the bundled Node.js runtime included.
+check_macos_min() {
+  local exe="$1" minos
+  minos="$(otool -l "$exe" | awk '$1 == "minos" { print $2; exit }')"
+  echo "$exe: minos $minos, macos_min $macos_min"
+  [ -n "$minos" ] || die "$exe names no minimum macOS (no LC_BUILD_VERSION)"
+  if ! version_at_most "$minos" "$macos_min"; then
+    die "$exe needs macOS $minos; a darwin release runs on macOS $macos_min (ci/platforms.json)"
+  fi
 }
 check_links "$bin/digestif"
 check_links "$bin/digestif-update"
@@ -151,6 +157,7 @@ if [ -z "$runtime" ]; then
   "$runtime/bin/node" --version
 fi
 [ -x "$runtime/bin/node" ] || die "$runtime holds no bin/node"
+[ "$os" != darwin ] || check_macos_min "$runtime/bin/node"
 
 out="$root/dist/$version/digestif-$platform.tar.gz"
 mkdir -p "$(dirname "$out")"

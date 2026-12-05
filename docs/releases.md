@@ -598,7 +598,8 @@ platforms a release ships are named once, in `ci/platforms.json`, with the GitHu
 builds on: `darwin-arm64`, `linux-x86_64` and `linux-arm64`. `darwin-arm64` also names
 `retry_runner`, the image a retried attempt asks for (A job no runner took), and `macos_min`, the
 oldest macOS a release runs on. The build targets `macos_min` (`MACOSX_DEPLOYMENT_TARGET`) whichever
-image it ran on, and `ci/release-artifact.sh` refuses a binary whose `minos` is newer.
+image it ran on, and `ci/release-artifact.sh` refuses an executable the archive carries whose `minos`
+is newer: `digestif`, `digestif-update` and the bundled Node.js runtime's `bin/node`.
 
 Every build takes its version from the tag: `ci/version.sh` prints the release tag on `HEAD` without
 its `v`, and `ci/release-artifact.sh`, `ci/release-linux.sh` and `install.sh` stamp it into both
