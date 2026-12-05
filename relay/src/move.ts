@@ -180,11 +180,16 @@ export async function moveStep(storage: DurableObjectStorage, d1: D1Database, no
   const state = moveState(storage);
   if (state === undefined || state.phase === "done") return "idle";
   const today = isoTime(now).slice(0, 10);
-  if (state.day !== today) {
+  // A pace saved under a lower minimum leaves no day room for the largest step, and a draining move
+  // is never started again to take a newer one (circles.ts homeRow): it resumes at the least pace.
+  const lifted = state.rows_per_day < MOVE_MIN_ROWS_PER_DAY;
+  if (lifted) state.rows_per_day = MOVE_MIN_ROWS_PER_DAY;
+  const newDay = state.day !== today;
+  if (newDay) {
     state.day = today;
     state.rows_today = 0;
-    save(storage, state);
   }
+  if (lifted || newDay) save(storage, state);
   if (state.phase === "copying") {
     // The batch's save, and the switch's when the batch comes back short.
     const take = Math.min(state.batch, Math.floor((room(state) - 2 * STATE_ROWS) / ENVELOPE_ROWS));

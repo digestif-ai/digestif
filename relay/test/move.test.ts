@@ -315,6 +315,33 @@ describe("the drain's last writes", () => {
     expect(body).toBeNull();
   });
 
+  it("finishes a move already draining at a pace saved under a lower minimum, at the least pace", async () => {
+    const root = `sha256:${"9".repeat(64)}`;
+    const other = env.CIRCLE_STORE.get(env.CIRCLE_STORE.idFromName(root));
+    let now = clock;
+    await runInDurableObject(other, async (_i, state) => {
+      const { sql } = state.storage;
+      const insert = "INSERT INTO envelopes (relay_id, hash, author, seq, kind, epoch, created_at, received_at, envelope, body) VALUES (?, ?, 'a', ?, ?, 0, 'x', 'x', '{}', ?)";
+      sql.exec(insert, 1, "sha256:decision", 1, "decision", JSON.stringify({ item: "sha256:item" }));
+      sql.exec(insert, 2, "sha256:retract", 2, "retract", JSON.stringify({ target: "sha256:decision" }));
+      await beginMove(state.storage, root, MOVE_MIN_ROWS_PER_DAY, 500, new Date(now));
+      // The prior version's least pace, two rows a day, saved on a move that already switched to draining.
+      sql.exec("UPDATE move_state SET phase = 'draining', last_relay_id = 1000000000, rows_per_day = 2 WHERE id = 1");
+      sql.exec("CREATE TABLE IF NOT EXISTS move_tables (id INTEGER PRIMARY KEY CHECK (id = 1), table_index INTEGER NOT NULL, last_rowid INTEGER NOT NULL)");
+      sql.exec("INSERT OR REPLACE INTO move_tables (id, table_index, last_rowid) VALUES (1, 99, 0)");
+    });
+    const results: string[] = [];
+    for (let i = 0; i < 10 && results.at(-1) !== "done"; i++) {
+      const result = await runInDurableObject(other, (_i, state) => moveStep(state.storage, env.DB, new Date(now)));
+      results.push(result);
+      const saved = await runInDurableObject(other, (_i, state) => moveState(state.storage));
+      expect(saved?.rows_per_day).toBe(MOVE_MIN_ROWS_PER_DAY);
+      expect(saved?.rows_today ?? 0).toBeLessThanOrEqual(MOVE_MIN_ROWS_PER_DAY);
+      if (result === "waiting") now += DAY_MS;
+    }
+    expect(results.at(-1)).toBe("done");
+  });
+
   it("refuses a pace no move can finish at: a decision envelope is copied with its indexes and two saves", async () => {
     const least = MOVE_MIN_ROWS_PER_DAY;
     expect(() => hostingOf({ MOVE_ROWS_PER_DAY: String(least - 1) } as Env)).toThrow(ConfigError);
