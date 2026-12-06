@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { href } from './href.ts';
 import {
   QUESTIONS_PAGE,
+  answersOldestFirst,
   askedByMe,
   filterPhrases,
   localDayStart,
@@ -65,7 +66,13 @@ describe('filters round trip', () => {
   });
 
   it('writes all of them together, and none is no query', () => {
-    const all: QuestionView = { asker: ['ed25519:ben'], voice: Voice.Agent, answerer: ['ed25519:cy'], from: '2026-11-01', to: '2026-11-30' };
+    const all: QuestionView = {
+      asker: ['ed25519:ben'],
+      voice: Voice.Agent,
+      answerer: ['ed25519:cy'],
+      from: '2026-11-01',
+      to: '2026-11-30'
+    };
     expect(questionView(new URL('http://x' + href.questions(all)).searchParams)).toEqual(all);
     expect(href.questions()).toBe('/questions');
     expect(href.questions(none)).toBe('/questions');
@@ -83,7 +90,13 @@ describe('filters round trip', () => {
       fetched.push(url);
       return Promise.resolve(new Response('[]', { status: 200 }));
     }) as unknown as typeof fetch;
-    const view: QuestionView = { asker: ['ed25519:ben'], voice: Voice.Person, answerer: ['ed25519:cy'], from: '2026-11-01', to: '2026-11-30' };
+    const view: QuestionView = {
+      asker: ['ed25519:ben'],
+      voice: Voice.Person,
+      answerer: ['ed25519:cy'],
+      from: '2026-11-01',
+      to: '2026-11-30'
+    };
     await readQuestions(createClient(fake), questionFilter(view), { limit: 26, cursor: 'itm-9' });
     const url = new URL('http://x' + (fetched[0] ?? ''));
     expect(url.pathname).toBe('/api/v0/questions');
@@ -103,13 +116,12 @@ describe('filters round trip', () => {
   it('names the filters on, and lists revoked members last', () => {
     const name = (id: string): string => ({ 'ed25519:ben': 'Ben Ortiz', 'ed25519:cy': 'Cy Lund' })[id] ?? id;
     expect(filterPhrases(none, name)).toEqual([]);
-    expect(filterPhrases({ asker: ['ed25519:ben', 'ed25519:cy'], voice: Voice.Agent, answerer: ['ed25519:cy'], from: '2026-11-01', to: '2026-11-30' }, name)).toEqual([
-      'asked by Ben Ortiz or Cy Lund',
-      'by agents only',
-      'answered by Cy Lund',
-      'from 2026-11-01',
-      'to 2026-11-30'
-    ]);
+    expect(
+      filterPhrases(
+        { asker: ['ed25519:ben', 'ed25519:cy'], voice: Voice.Agent, answerer: ['ed25519:cy'], from: '2026-11-01', to: '2026-11-30' },
+        name
+      )
+    ).toEqual(['asked by Ben Ortiz or Cy Lund', 'by agents only', 'answered by Cy Lund', 'from 2026-11-01', 'to 2026-11-30']);
     const rows = [
       { name: 'Gus', status: MemberStatus.Revoked },
       { name: 'Ada', status: MemberStatus.Active },
@@ -187,5 +199,26 @@ describe('asked by me toggle', () => {
   it('is off when the member is one of several askers, and with no self', () => {
     expect(askedByMe({ ...none, asker: [me, 'ed25519:ben'] }, me)).toBe(false);
     expect(askedByMe({ ...none, asker: [me] }, undefined)).toBe(false);
+  });
+});
+
+describe('answersOldestFirst', () => {
+  it('orders by instant whatever the offset form, as the node does not', () => {
+    const node = [
+      { hash: 'z', created_at: '2026-11-29T09:00:00Z' },
+      { hash: 'offset', created_at: '2026-11-28T09:00:00+00:00' },
+      { hash: 'plus2', created_at: '2026-11-29T10:00:00+02:00' }
+    ];
+    expect(answersOldestFirst(node).map((a) => a.hash)).toEqual(['offset', 'plus2', 'z']);
+  });
+
+  it('keeps the node order for equal instants and puts an unreadable time last', () => {
+    const node = [
+      { hash: 'bad', created_at: 'not a time' },
+      { hash: 'a', created_at: '2026-11-29T09:00:00Z' },
+      { hash: 'b', created_at: '2026-11-29T09:00:00+00:00' }
+    ];
+    expect(answersOldestFirst(node).map((a) => a.hash)).toEqual(['a', 'b', 'bad']);
+    expect(node.map((a) => a.hash)).toEqual(['bad', 'a', 'b']);
   });
 });

@@ -139,3 +139,16 @@ export function questionStatus(q: Pick<QuestionSummary, 'closed' | 'unblocked_by
   if (!q.closed) return 'Open';
   return q.unblocked_by === undefined ? 'Closed' : 'Answered';
 }
+
+/**
+ * A question's answers oldest first by the instant each was signed, for the question detail page (DIG-801). The node lists
+ * an item's answers in the follow-up order (DIG-99): every Z-form time before any offset-form one, so an answer signed
+ * `+00:00` sorts after a later `Z` one there. Equal instants keep the node's order; a time that does not parse sorts last.
+ */
+export function answersOldestFirst<A extends { created_at: string }>(answers: readonly A[]): A[] {
+  const at = (a: A): number => {
+    const t = Date.parse(a.created_at);
+    return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
+  };
+  return [...answers].sort((a, b) => at(a) - at(b) || 0);
+}

@@ -9,7 +9,7 @@
   import { relativeTime } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
   import { closedOn, itemFromParts, itemTo } from '#lib/items.ts';
-  import { questionStatus } from '#lib/questions.ts';
+  import { answersOldestFirst, questionStatus } from '#lib/questions.ts';
   import type { PageData } from './$types';
 
   // One question and its answers, oldest first, read-only (DIG-801). Answering, closing and archiving
@@ -19,7 +19,8 @@
   }
 
   let { data }: Props = $props();
-  const item = $derived(data.item);
+  // GET /items/:id lists answers in the follow-up order, Z-form times first (DIG-99); this page reads them by instant.
+  const item = $derived({ ...data.item, answers: answersOldestFirst(data.item.answers) });
   const self = $derived(data.self);
   const unblocked = $derived(closedOn(item));
   const from = $derived(itemFromParts(item, self));
