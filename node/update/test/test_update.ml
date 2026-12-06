@@ -7547,6 +7547,61 @@ let test_signer_setup_cleanup_failures_are_errors () =
     "no signer.json written" false
     (Sys.file_exists config_path)
 
+(* Absence is shown, never assumed: a bootout that failed stands unless print answers that no
+   such service exists, and a job path behind a directory that cannot be searched is an error,
+   not a path with nothing to remove. *)
+let test_signer_setup_unproven_absence_is_an_error () =
+  let key = Keys.encode_secret mike in
+  let f =
+    {
+      items = [ ("digestif-release-key", key) ];
+      calls = [];
+      add_says = "";
+      stuck = [];
+      loaded = false;
+    }
+  in
+  let home = job_home () in
+  let hidden = Filename.concat home ".digestif" in
+  let library = Filename.concat home "Library" in
+  Unix.chmod hidden 0o000;
+  Unix.chmod library 0o000;
+  let io =
+    {
+      (fake_io f) with
+      launchctl =
+        (fun args ->
+          match args with
+          | [ "bootout"; _ ] ->
+              Ok { Proc.code = 5; stdout = ""; stderr = "Input/output error" }
+          | _ -> Ok { Proc.code = 137; stdout = ""; stderr = "" });
+    }
+  in
+  let config_path = Filename.concat home ".config/digestif/signer.json" in
+  let r =
+    Signer_setup.run io ~signers:founders ~config:None ~config_path ~home
+      ~uid:501 ~user:(Some "mike")
+  in
+  Unix.chmod hidden 0o755;
+  Unix.chmod library 0o755;
+  (match r with
+  | Ok _ -> Alcotest.fail "an unproven absence answered Ok"
+  | Error e ->
+      List.iter
+        (fun sub ->
+          Alcotest.(check bool)
+            ("the error names " ^ sub) true (contains ~sub e))
+        [
+          "launchctl bootout gui/501/io.digestif.signer";
+          "launchctl print exited 137";
+          Signer_setup.job_dir ~home ^ " could not be inspected";
+          Signer_setup.job_plist ~home ^ " could not be inspected";
+        ]);
+  Alcotest.(check bool)
+    "the pinned copies are still there" true
+    (Sys.file_exists
+       (Filename.concat (Signer_setup.job_dir ~home) "digestif-update-0.4.1"))
+
 (* A HOME whose login Keychain is a fresh one of the test's own, unlocked: `security` run under it
    reads and writes that Keychain alone. *)
 let keychain_home () =
@@ -8330,6 +8385,8 @@ let () =
             test_signer_setup_add_failure_hides_the_key;
           t "a failed cleanup is an error"
             test_signer_setup_cleanup_failures_are_errors;
+          t "an unproven absence is an error"
+            test_signer_setup_unproven_absence_is_an_error;
           t "a real Keychain" (on_a_mac test_signer_setup_real_keychain);
         ] );
       ( "sign --next",

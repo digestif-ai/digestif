@@ -173,8 +173,13 @@ let add io ~account key =
            (scrub (String.trim (stdout ^ " " ^ stderr))))
   | Error e -> Error ("security: " ^ e)
 
-(* The signing job's launchd agent booted out. A bootout that fails leaves no error when
-   `launchctl print` then finds no such agent: the job was not loaded. *)
+(* launchctl's exit status when it finds no service under the target: `print` answers it for a
+   job that is not loaded. *)
+let no_such_service = 113
+
+(* The signing job's launchd agent booted out. A bootout that fails leaves no error only when
+   `launchctl print` then answers [no_such_service]: the job was not loaded. Any other answer
+   from print (a failure, a signal) shows nothing about the job, so the bootout's failure stands. *)
 let bootout_job io ~uid =
   let target = Printf.sprintf "gui/%d/%s" uid job_label in
   match io.launchctl [ "bootout"; target ] with
@@ -187,9 +192,15 @@ let bootout_job io ~uid =
         | Error e -> e
       in
       match io.launchctl [ "print"; target ] with
+      | Ok { Proc.code; _ } when code = no_such_service -> Ok ()
       | Ok { Proc.code = 0; _ } ->
           Error (Printf.sprintf "launchctl bootout %s %s" target why)
-      | Ok _ -> Ok ()
+      | Ok { Proc.code; stderr; _ } ->
+          Error
+            (Printf.sprintf
+               "launchctl bootout %s %s, and whether it is still loaded could \
+                not be read: launchctl print exited %d: %s"
+               target why code (String.trim stderr))
       | Error e ->
           Error
             (Printf.sprintf
@@ -203,6 +214,17 @@ let remove_file p =
   | exception Sys_error e ->
       Error (Printf.sprintf "%s could not be removed: %s" p e)
 
+(* Whether [p] exists, read with lstat: [Ok false] only when the path is shown absent (no such
+   file, or a component that is not a directory). A path that cannot be inspected (a directory
+   above it that cannot be searched) is an error naming it, never taken as absent. *)
+let exists p =
+  match Unix.lstat p with
+  | _ -> Ok true
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok false
+  | exception Unix.Unix_error (e, _, _) ->
+      Error
+        (Printf.sprintf "%s could not be inspected: %s" p (Unix.error_message e))
+
 (* What the signing job left, taken away: its agent booted out, its signer token items, its plist
    and every pinned copy deleted. Every step is tried; answers what it removed and every step that
    failed, each naming what remains. *)
@@ -210,25 +232,28 @@ let remove_job io ~home ~uid =
   let plist = job_plist ~home in
   let dir = job_dir ~home in
   let copies =
-    if not (Sys.file_exists dir) then []
-    else
-      match Sys.readdir dir with
-      | exception Sys_error e ->
-          [ Error (Printf.sprintf "%s could not be read: %s" dir e) ]
-      | names ->
-          Array.to_list names
-          |> List.filter (String.starts_with ~prefix:"digestif-update-")
-          |> List.sort compare
-          |> List.map (fun n -> remove_file (Filename.concat dir n))
+    match exists dir with
+    | Error e -> [ Error e ]
+    | Ok false -> []
+    | Ok true -> (
+        match Sys.readdir dir with
+        | exception Sys_error e ->
+            [ Error (Printf.sprintf "%s could not be read: %s" dir e) ]
+        | names ->
+            Array.to_list names
+            |> List.filter (String.starts_with ~prefix:"digestif-update-")
+            |> List.sort compare
+            |> List.map (fun n -> remove_file (Filename.concat dir n)))
   in
   let steps =
     [
       Result.map (fun () -> None) (bootout_job io ~uid);
       Result.map (fun () -> None) (remove_all io token_service);
     ]
-    @ (if Sys.file_exists plist then
-         [ Result.map Option.some (remove_file plist) ]
-       else [])
+    @ (match exists plist with
+      | Ok true -> [ Result.map Option.some (remove_file plist) ]
+      | Ok false -> []
+      | Error e -> [ Error e ])
     @ List.map (Result.map Option.some) copies
   in
   ( List.filter_map (function Ok p -> p | Error _ -> None) steps,
