@@ -1395,7 +1395,9 @@ else of the machine:
   reason and code, whether it is `OS_REASON_CODESIGNING`) are as read.
 
 The node writes one when the form differs from the newest it wrote (`read_at` and `tcc.since` left
-out), at most once an hour, and once a day regardless; and only once every relay it syncs with
+out), at most once an hour, and once a day regardless. `tcc.requests` holds the requests not yet
+written, oldest left for a later reading when they do not all fit one envelope; at most 200 wait, the
+oldest dropped first, as is a request too large for any envelope. It writes none until every relay it syncs with
 reports `relay_version` 0.2.5 or later, since an older relay refuses the kind. Every node stores it;
 `digestif service health --members` prints each admitted device's newest. DIG-678
 

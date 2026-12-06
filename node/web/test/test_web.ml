@@ -11040,8 +11040,8 @@ let service_share_carries_held_requests () =
   Alcotest.(check int) "no request" 0 (List.length (newest_requests ()))
 
 (* Held windows of requests with long paths, each small enough alone, add up past what a relay
-   takes: the reading that carries them leaves the oldest out so it is written, and nothing is left
-   to poison the readings after it. DIG-761 *)
+   takes: the reading that carries them leaves the oldest out so it is written, and the next one
+   carries those. DIG-761 DIG-827 *)
 let service_share_bounds_carried_bytes () =
   let n = demo () in
   let module L = Digestif_relay_deploy.Lag in
@@ -11120,10 +11120,32 @@ let service_share_bounds_carried_bytes () =
     "the newest kept" true
     (List.nth carried (List.length carried - 1) = request 4 49);
   Alcotest.(check bool)
-    "written, nothing is carried again" true
+    "the next reading is written" true
     (ok
        (Service_share.publish ~now:(now +. 7400.) n
           (reading ~since:"2027-01-15T01:00:00.000Z" []))
+    <> None);
+  Alcotest.(check bool)
+    "it carries the ones left out, so none is lost" true
+    (requests (newest ()) @ carried = List.concat_map window [ 1; 2; 3; 4 ]);
+  let huge =
+    `Assoc [ ("path", `String (String.make Service_share.max_body_bytes 'h')) ]
+  in
+  Alcotest.(check bool)
+    "a reading with a request no envelope takes is written" true
+    (ok
+       (Service_share.publish ~now:(now +. 11100.) n
+          (reading ~since:"2027-01-15T02:00:00.000Z"
+             [ request 5 0; huge; request 5 1 ]))
+    <> None);
+  Alcotest.(check bool)
+    "without it, and with the ones around it" true
+    (requests (newest ()) = [ request 5 0; request 5 1 ]);
+  Alcotest.(check bool)
+    "written, nothing is carried again" true
+    (ok
+       (Service_share.publish ~now:(now +. 14800.) n
+          (reading ~since:"2027-01-15T03:00:00.000Z" []))
     <> None);
   Alcotest.(check int) "no request" 0 (List.length (requests (newest ())))
 

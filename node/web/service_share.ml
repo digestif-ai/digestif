@@ -12,7 +12,8 @@
 
    Each reading's TCC requests are only those since the previous reading (Service_health keeps the
    window's end), so a reading that is not written hands its requests on: they are kept in the
-   log's config ([k_pending]) and folded into every later reading until one is written.
+   log's config ([k_pending]) and folded into every later reading until one is written. Requests a
+   written reading had no room for are held the same way.
 
    A relay that predates the kind answers it 422 malformed, which the node reads as a refusal for
    good and records as an open dropped_own fault. So nothing is written until every relay this node
@@ -144,37 +145,41 @@ let with_carried ~(carried : Yojson.Safe.t) (public : Yojson.Safe.t) =
    times) take well under a kilobyte. *)
 let max_body_bytes = Node.max_envelope_bytes - 4096
 
+(* [public] with [l] as its TCC requests; a reading whose TCC was not read holds none and is left as
+   it is. *)
+let set_requests (public : Yojson.Safe.t) l =
+  match public with
+  | `Assoc f ->
+      `Assoc
+        (List.map
+           (fun (k, v) ->
+             match (k, v) with
+             | "tcc", `Assoc t ->
+                 ( k,
+                   `Assoc
+                     (List.map
+                        (fun (k, v) ->
+                          if k = "requests" then (k, `List l) else (k, v))
+                        t) )
+             | _ -> (k, v))
+           f)
+  | j -> j
+
+let size j = String.length (Yojson.Safe.to_string j)
+
 (* [public] with the oldest of its TCC requests left out until it is at most [max_body_bytes]
    encoded. Requests carry identifiers and paths of any length, so a count alone does not bound a
    reading: one that is too large is refused by Node.write, kept for the next, and carried into every
-   later reading, so it would never be written and nothing after it would be either. *)
+   later reading, so it would never be written and nothing after it would be either. What it keeps is
+   a suffix of [public]'s requests; [publish] holds the rest for the next reading. *)
 let fit (public : Yojson.Safe.t) =
-  let size j = String.length (Yojson.Safe.to_string j) in
-  let with_requests l =
-    match public with
-    | `Assoc f ->
-        `Assoc
-          (List.map
-             (fun (k, v) ->
-               match (k, v) with
-               | "tcc", `Assoc t ->
-                   ( k,
-                     `Assoc
-                       (List.map
-                          (fun (k, v) ->
-                            if k = "requests" then (k, `List l) else (k, v))
-                          t) )
-               | _ -> (k, v))
-             f)
-    | j -> j
-  in
   let rec shrink excess = function
     | [] -> []
     | r :: rest as l ->
         if excess <= 0 then l else shrink (excess - size r - 1) rest
   in
   let rec go l =
-    let j = with_requests l in
+    let j = set_requests public l in
     let excess = size j - max_body_bytes in
     if excess <= 0 || l = [] then j
     else
@@ -188,14 +193,25 @@ let fit (public : Yojson.Safe.t) =
     | Some tcc -> go (requests_of tcc)
     | None -> public
 
-(* [public] with the requests earlier readings left unwritten folded in, at most [max_body_bytes],
-   and whether it carries them (true too when none were left). *)
+(* [public] without the requests too large for any reading to take, which would otherwise be held
+   for good and keep every request older than them from being written. *)
+let sendable (public : Yojson.Safe.t) =
+  match read_tcc public with
+  | None -> public
+  | Some tcc ->
+      set_requests public
+        (List.filter
+           (fun r -> size (set_requests public [ r ]) <= max_body_bytes)
+           (requests_of tcc))
+
+(* [public] with the requests earlier readings left unwritten folded in, and whether it carries them
+   (true too when none were left). *)
 let carry (log : Log.t) (public : Yojson.Safe.t) =
   match pending log with
-  | None -> (fit public, true)
+  | None -> (sendable public, true)
   | Some carried -> (
       match with_carried ~carried public with
-      | Some p -> (fit p, true)
+      | Some p -> (sendable p, true)
       | None -> (public, false))
 
 (* Keep [body]'s TCC requests for the next reading, when it was read and holds any; a reading whose
@@ -206,9 +222,17 @@ let hold (log : Log.t) (body : Yojson.Safe.t) =
       Log.set_config log k_pending (Yojson.Safe.to_string tcc)
   | _ -> ()
 
+(* Hold, of [full]'s requests, the oldest ones [sent] had no room for, and nothing else. *)
+let hold_omitted (log : Log.t) ~(full : Yojson.Safe.t) ~(sent : Yojson.Safe.t) =
+  let requests j = Option.fold ~none:[] ~some:requests_of (read_tcc j) in
+  let all = requests full in
+  let omitted = List.length all - List.length (requests sent) in
+  Log.unset_config log k_pending;
+  hold log (set_requests full (List.filteri (fun i _ -> i < omitted) all))
+
 (* Write [public] when it is due and every relay accepts the kind; [Ok None] otherwise, and for a
    node that is not an admitted member yet. A reading that is not written keeps its TCC requests
-   for the next one. *)
+   for the next one, and a written one keeps those it had no room for. *)
 let publish ?(now = Unix.gettimeofday ()) (node : Node.t)
     (public : Yojson.Safe.t) =
   let fold = Node.fold node in
@@ -217,22 +241,23 @@ let publish ?(now = Unix.gettimeofday ()) (node : Node.t)
       Log.get_config node.log Node.k_device )
   with
   | Some me, Some device when Fold.identity_of fold device = Some me -> (
-      let public, carried = carry node.log public in
+      let full, carried = carry node.log public in
+      let public = fit full in
       if not (relays_accept node.log) then (
-        hold node.log public;
+        hold node.log full;
         Ok None)
       else if not (due ~now ~public (newest_of node.log ~author:device)) then (
-        hold node.log public;
+        hold node.log full;
         Ok None)
       else
         match
           Node.write node ~created_at:(Time_fmt.of_unix now) ~kind public
         with
         | Ok (h, _) ->
-            if carried then Log.unset_config node.log k_pending;
+            if carried then hold_omitted node.log ~full ~sent:public;
             Ok (Some h)
         | Error e ->
-            hold node.log public;
+            hold node.log full;
             Error e)
   | _ -> Ok None
 
