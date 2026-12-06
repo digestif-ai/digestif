@@ -271,10 +271,7 @@ export function retryAction(item: Item, self: string | undefined): RetryAction |
   return { label: 'Try again', waiting: item.retry?.status === ItemRetryStatus.Asked };
 }
 
-export function noticeActions(
-  item: Item,
-  view: { self: string | undefined; hostname: string; agentConnected: boolean }
-): NoticeActions {
+export function noticeActions(item: Item, view: { self: string | undefined; hostname: string; agentConnected: boolean }): NoticeActions {
   const retry = retryAction(item, view.self);
   const actions = baseNoticeActions(item, view);
   return retry === undefined ? actions : { ...actions, retry };
@@ -331,10 +328,11 @@ export function agentAskText(item: Pick<Item, 'agent_ask'>): string | undefined 
   }
 }
 
-/** The answer a close names, when it names one of the question's. */
-export function closedOn(item: Item): ItemAnswer | undefined {
+/** The answer a close names, when it names one of the question's or a reply to the note it came from (DIG-814). */
+export function closedOn(item: Pick<Item, 'close' | 'answers' | 'note_replies'>): ItemAnswer | undefined {
   const named = item.close?.answer;
-  return named === undefined ? undefined : item.answers.find((a) => a.hash === named);
+  if (named === undefined) return undefined;
+  return item.answers.find((a) => a.hash === named) ?? item.note_replies?.find((r) => r.hash === named);
 }
 
 /** One piece of a line of text: plain text, or a link it names. */

@@ -9856,7 +9856,25 @@ let note_reply_is_a_candidate_answer () =
   ok (Api.Questions.close (Api.ctx_of n) qid ~answer:reply);
   Alcotest.(check bool)
     "the question is closed" true
-    (Option.get (Api.Inbox.find (Api.ctx_of n) qid)).closed_flag
+    (Option.get (Api.Inbox.find (Api.ctx_of n) qid)).closed_flag;
+  (* DIG-814: the summary names the reply's author as the one who unblocked it, and counts no
+     answer for it. *)
+  let _, page = call "questions?limit=200" in
+  let row = List.find (fun j -> s "id" j = qid) (list page) in
+  Alcotest.(check string)
+    "unblocked by the reply's author"
+    (Keys.public pia.p_identity)
+    (s "identity" (member "unblocked_by" row));
+  Alcotest.(check int)
+    "still no counted answer" 0
+    (match member "answer_count" row with `Int k -> k | _ -> -1);
+  let _, page = call ("items/" ^ qid) in
+  Alcotest.(check (option string))
+    "the item's close names the reply" (Some reply)
+    (match member "close" page with
+    | `Assoc _ as cl -> (
+        match member "answer" cl with `String h -> Some h | _ -> None)
+    | _ -> None)
 
 (* DIG-791: `question list --recent` lists the member's own questions of the window, oldest first,
    open or closed, with or without replies; it leaves out an older question and another member's. *)

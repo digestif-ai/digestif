@@ -27,17 +27,7 @@
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { clockTime, relativeTime } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
-  import {
-    agentAskText,
-    answerer,
-    closedOn,
-    itemActions,
-    itemFromParts,
-    itemKind,
-    itemStatus,
-    itemTo,
-    noticeActions
-  } from '#lib/items.ts';
+  import { agentAskText, answerer, closedOn, itemActions, itemFromParts, itemKind, itemStatus, itemTo, noticeActions } from '#lib/items.ts';
   import { reviewPage } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
   import type { PageData } from './$types';
@@ -432,6 +422,7 @@
             >
             <span class="rounded border border-stone-200 px-1 dark:border-stone-700">reply to the note</span>
             <span>{relativeTime(r.created_at)}</span>
+            {#if unblocked?.hash === r.hash}<span>· unblocked it</span>{/if}
           </p>
           <p class="text-sm break-words whitespace-pre-wrap {who.agent ? 'dg-agent' : ''}"><ReviewText review={r.text} /></p>
         </li>

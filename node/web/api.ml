@@ -4044,6 +4044,21 @@ module Inbox = struct
                 (I.page (log c) ~now:c.now ?inbox:(self_identity c) ?status
                    ?state ?kinds ?subjects ?voices ?after ~limit ())))
 
+  (* The author of what [hash] names among the replies a close may name (DIG-814): one of the
+     question's answers, or a reply to the note it came from. Only resolves the close; the counts
+     and lapse rules stay on [answers]. *)
+  let closed_on_author c (r : I.row) hash =
+    match
+      List.find_opt (fun (a : I.answer) -> a.a_hash = hash) (answers c r)
+    with
+    | Some a -> Some a.a_author
+    | None ->
+        Option.map
+          (fun (_, (m : msg)) -> m.author)
+          (List.find_opt
+             (fun (_, (m : msg)) -> m.hash = hash)
+             (note_replies c r))
+
   (* DIG-795: a question's row and its answers summarised. The answers are [answers], the set
      GET /items/:id lists (every one with counts = 1: late ones and ones not signed in the Z form
      too), so the count is the length of that list; [answerers] are their authors in order of first
@@ -4073,10 +4088,8 @@ module Inbox = struct
     let unblocked_by =
       match standing (closes c r) with
       | Some (x : I.close) when x.closed ->
-          Option.bind x.answer (fun h ->
-              Option.map
-                (fun (a : I.answer) -> member_ref c a.a_author)
-                (List.find_opt (fun (a : I.answer) -> a.a_hash = h) counted))
+          Option.map (member_ref c)
+            (Option.bind x.answer (closed_on_author c r))
       | _ -> None
     in
     `Assoc

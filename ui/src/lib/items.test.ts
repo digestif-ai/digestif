@@ -152,6 +152,12 @@ describe('closedOn', () => {
     expect(closedOn(item({ answers: [a], close }))).toBe(a);
     expect(closedOn(item({ answers: [a] }))).toBeUndefined();
   });
+  it('finds a reply to the note a close names (DIG-814)', () => {
+    const r = { hash: 'sha256:r', author: ben, voice: Voice.Person, text: 'x', created_at: '', reply_to: 'sha256:n' };
+    const close = { closed: true, voice: Voice.Agent, at: '', answer: 'sha256:r' };
+    expect(closedOn(item({ answers: [], note_replies: [r], close }))).toBe(r);
+    expect(closedOn(item({ answers: [], note_replies: [r] }))).toBeUndefined();
+  });
 });
 
 describe('newItemForm', () => {
