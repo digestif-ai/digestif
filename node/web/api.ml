@@ -4101,6 +4101,24 @@ module Inbox = struct
       @ opt "last_answer_at" last
       @ match unblocked_by with Some j -> [ ("unblocked_by", j) ] | None -> [])
 
+  (* DIG-823: a questions bound as the protocol Z text of the first millisecond at or after [t].
+     A question's time has at most millisecond precision, so rounding up keeps both "at or after
+     since" and "before until" exact for a finer bound. *)
+  let millisecond_bound t =
+    let ms_ps = 1_000_000_000L in
+    let _, ps = Ptime.Span.to_d_ps (Ptime.to_span t) in
+    let past = Int64.rem (Int64.add (Int64.rem ps ms_ps) ms_ps) ms_ps in
+    let up =
+      if past = 0L then t
+      else
+        Option.bind
+          (Ptime.Span.of_d_ps (0, Int64.sub ms_ps past))
+          (Ptime.add_span t)
+        |> Option.value ~default:t
+    in
+    (* The first 23 characters are YYYY-MM-DDTHH:MM:SS.mmm. *)
+    String.sub (Ptime.to_rfc3339 ~frac_s:3 ~tz_offset_s:0 up) 0 23 ^ "Z"
+
   (* GET /questions (DIG-795): one page of every question the member can read, newest first
      (Store.Items.questions). Reads only: no Prompts.sync, and nothing is marked read or sent. *)
   let questions c query =
@@ -4135,8 +4153,7 @@ module Inbox = struct
           Error (invalid ~field:name name ("Give " ^ name ^ " only once."))
       | [ v ] -> (
           match Ptime.of_rfc3339 ~sub:true v with
-          | Ok (t, _, n) when n = String.length v ->
-              Ok (Some (Ptime.to_float_s t))
+          | Ok (t, _, n) when n = String.length v -> Ok (Some t)
           | _ ->
               Error
                 (invalid ~field:name name
@@ -4152,7 +4169,7 @@ module Inbox = struct
       let* until = instant "until" in
       let* () =
         match (since, until) with
-        | Some s, Some u when s >= u ->
+        | Some s, Some u when not (Ptime.is_earlier s ~than:u) ->
             Error (invalid ~field:"since" "since" "since must be before until.")
         | _ -> Ok ()
       in
@@ -4160,8 +4177,8 @@ module Inbox = struct
     with
     | Error e -> e
     | Ok (limit, after, askers, voices, answerers, since, until) -> (
-        let z = Option.map Time_fmt.of_unix in
-        let since = z since and until = z until in
+        let since = Option.map millisecond_bound since
+        and until = Option.map millisecond_bound until in
         match self_identity c with
         | None -> ok (`List [])
         | Some me ->

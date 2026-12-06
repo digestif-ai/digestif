@@ -20059,6 +20059,28 @@ let questions_day_boundary () =
     "until is exclusive" [ "F-late" ]
     (qf call (range "2025-03-11T04:30:00Z" "2025-03-11T05:30:00Z"))
 
+(* DIG-823: a bound finer than a millisecond is not rounded onto a question before it. *)
+let questions_sub_millisecond_bounds () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let pia = join_peer n "Pia Gale" in
+  ignore
+    (peer_item n pia ~created_at:"2025-03-11T04:30:00.000Z" (question "F-at"));
+  let check what want q =
+    Alcotest.(check (list string)) what want (qf call q)
+  in
+  let bound name v = name ^ "=" ^ enc v in
+  check "since just after it" [] (bound "since" "2025-03-11T04:30:00.0004Z");
+  check "since just after it, with an offset" []
+    (bound "since" "2025-03-10T23:30:00.000000001-05:00");
+  check "since just before it" [ "F-at" ]
+    (bound "since" "2025-03-11T04:29:59.9996Z");
+  check "since exactly it" [ "F-at" ] (bound "since" "2025-03-11T04:30:00.000Z");
+  check "until just after it" [ "F-at" ]
+    (bound "until" "2025-03-11T04:30:00.0004Z");
+  check "until just before it" [] (bound "until" "2025-03-11T04:29:59.9996Z")
+
 let questions_revoked_asker_accepted () =
   let n, call, pia, _ = qf_fixture () in
   let key = Hashtbl.find (Node.fold n).keys (Keys.public pia.p_identity) in
@@ -20286,6 +20308,8 @@ let () =
             questions_null_voice_is_agent;
           Alcotest.test_case "questions day boundary" `Quick
             questions_day_boundary;
+          Alcotest.test_case "questions sub-millisecond bounds" `Quick
+            questions_sub_millisecond_bounds;
           Alcotest.test_case "questions revoked asker accepted" `Quick
             questions_revoked_asker_accepted;
           Alcotest.test_case "questions filter 422" `Quick questions_filter_422;
