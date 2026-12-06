@@ -535,7 +535,8 @@
       >
     </div>
   {/if}
-  {#each item.retry?.replies ?? [] as r (r.created_at)}
+  <!-- Presses that end together share their time, so a reply is keyed by its place: replies only ever append, oldest first. -->
+  {#each item.retry?.replies ?? [] as r, i (i)}
     <div class="dg-card mt-4 p-4" data-testid="item-retry-reply">
       <p class="text-sm break-words whitespace-pre-wrap"><ReviewText review={r.text} /></p>
       <p class="dg-muted mt-2 text-xs">{agentName}, {relativeTime(r.created_at)}</p>

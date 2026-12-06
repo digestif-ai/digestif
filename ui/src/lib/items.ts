@@ -265,10 +265,15 @@ export function allIdeasFiled(item: Pick<Item, 'retry'>): boolean {
   return newest !== undefined && !/^Could not file /m.test(newest.text);
 }
 
-/** Try again while any idea is unfiled, also while a press waits; gone once every idea is filed. */
+/**
+ * Try again while any idea is unfiled, and while any press still waits for its reply, so the page keeps looking until every press
+ * has its reply; gone once every idea is filed and no press waits.
+ */
 export function retryAction(item: Item, self: string | undefined): RetryAction | undefined {
-  if (!isCouldNotFileNotice(item, self) || allIdeasFiled(item)) return undefined;
-  return { label: 'Try again', waiting: item.retry?.status === ItemRetryStatus.Asked };
+  if (!isCouldNotFileNotice(item, self)) return undefined;
+  const waiting = item.retry?.status === ItemRetryStatus.Asked;
+  if (!waiting && allIdeasFiled(item)) return undefined;
+  return { label: 'Try again', waiting };
 }
 
 export function noticeActions(item: Item, view: { self: string | undefined; hostname: string; agentConnected: boolean }): NoticeActions {

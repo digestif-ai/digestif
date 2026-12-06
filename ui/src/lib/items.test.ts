@@ -366,6 +366,10 @@ describe('a notice that needs the member (DIG-355)', () => {
       const retry = { status: ItemRetryStatus.Answered, at, replies: [reply('Filed a: x\nAlready filed b: y')] };
       expect(noticeActions(unfiled({ retry }), here).retry).toBeUndefined();
     });
+    it('keeps waiting while another press waits, though an earlier reply filed every idea', () => {
+      const retry = { status: ItemRetryStatus.Asked, at, replies: [reply('Filed a: x')] };
+      expect(noticeActions(unfiled({ retry }), here).retry).toEqual({ label: 'Try again', waiting: true });
+    });
     it('offers it on no other notice', () => {
       expect(noticeActions(notice(), here).retry).toBeUndefined();
       expect(noticeActions(unfiled({ title: 'Something else' }), here).retry).toBeUndefined();
