@@ -50,6 +50,10 @@
       <dd class="break-words">{approval.guest ?? ''}</dd>
       <dt class="dg-muted">Role</dt>
       <dd>{approval.role === 'admin' ? 'Admin' : 'Member'}</dd>
+      {#if approval.replaces}
+        <dt class="dg-muted">Revokes</dt>
+        <dd class="break-words" data-testid="approval-replaces">{approval.replaces.name}’s current identity, at the join</dd>
+      {/if}
       <dt class="dg-muted">Subject</dt>
       <dd class="break-words">{approval.email_subject ?? ''}</dd>
     </dl>

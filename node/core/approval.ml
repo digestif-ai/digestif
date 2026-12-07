@@ -170,24 +170,61 @@ let signers_document ~created_at signers =
            `List (List.map (fun s -> `Assoc (signer_fields s)) signers) );
        ])
 
+(* A re-invite (docs/protocol.md, Approvals): the identity the invite's guest takes the place of,
+   which the join revokes under these cutoffs. *)
+type replacement = {
+  identity : string;
+  after_seq : (string * int) list;
+  mail_read : (string * string list) list;
+}
+
+let replacement_json r : Yojson.Safe.t =
+  `Assoc
+    [
+      ("identity", `String r.identity);
+      ("after_seq", Cutoffs.after_seq_json r.after_seq);
+      ("mail_read", Cutoffs.mail_read_json r.mail_read);
+    ]
+
+(* A digestif-admission-v0's [replaces]: Ok None when it has none. One that is there and not wholly
+   of its shape is an error, so the admission is never read as an ordinary invite. *)
+let replacement_of_admission = function
+  | `Assoc f -> (
+      match List.assoc_opt "replaces" f with
+      | None -> Ok None
+      | Some j -> (
+          match str "identity" j with
+          | None -> Error "replaces names no identity"
+          | Some id ->
+              let* identity = Keys.parse_ed25519 id in
+              let* after_seq = Cutoffs.parse_after_seq j in
+              let* mail_read = Cutoffs.parse_mail_read j in
+              Ok (Some { identity; after_seq; mail_read })))
+  | _ -> Error "the admission is not an object"
+
 (* A digestif-admission-v0 (docs/protocol.md, Approvals): the invite every admin signs. Its body
    keeps the install command and expiry lines marked (Digestif_invite.Approved_invite). *)
-let admission_document ~circle ~created_at ~guest_name ~guest_email ~role
-    ~invite_key ~subject ~body =
+let admission_document ?replaces ~circle ~created_at ~guest_name ~guest_email
+    ~role ~invite_key ~subject ~body () =
   Yojson.Safe.to_string
     (`Assoc
-       [
-         ("format", `String admission_format);
-         ("circle", `String circle);
-         ("created_at", `String created_at);
-         ( "guest",
-           `Assoc
-             [ ("name", `String guest_name); ("email", `String guest_email) ] );
-         ("role", `String role);
-         ("invite_key", `String invite_key);
-         ("subject", `String subject);
-         ("body", `String body);
-       ])
+       ([
+          ("format", `String admission_format);
+          ("circle", `String circle);
+          ("created_at", `String created_at);
+          ( "guest",
+            `Assoc
+              [ ("name", `String guest_name); ("email", `String guest_email) ]
+          );
+          ("role", `String role);
+          ("invite_key", `String invite_key);
+          ("subject", `String subject);
+          ("body", `String body);
+        ]
+       @
+       match replaces with
+       | Some r -> [ ("replaces", replacement_json r) ]
+       | None -> []))
 
 let parse_json = Jcs.parse_unique
 
@@ -195,6 +232,23 @@ let parse_json = Jcs.parse_unique
    fold and the update state read them through too. *)
 let parse_identity = Signed_document.parse_identity
 let parse_signer_list = Signed_document.parse_signer_list
+
+(* The keys whose signature an invite needs: every key of [current], less, on a re-invite, the keys
+   bound to the identity it replaces, who cannot sign. A set those are the whole of keeps them all,
+   so nobody's invite ever needs no signature. *)
+let invite_signers ~(current : signer list) doc =
+  let all = List.map (fun (s : signer) -> s.key) current in
+  match Result.bind (Jcs.parse_unique doc) replacement_of_admission with
+  | Ok (Some r) -> (
+      match
+        List.filter_map
+          (fun (s : signer) ->
+            if s.identity = Some r.identity then None else Some s.key)
+          current
+      with
+      | [] -> all
+      | keys -> keys)
+  | _ -> all
 
 let parse_signers bytes =
   Result.map
@@ -302,7 +356,7 @@ let fold (r : request) ~readers ~(current : signer list) ~first_author ~now
   let cur = List.map (fun s -> s.key) current in
   let needed_for doc =
     match r.kind with
-    | Invite -> cur
+    | Invite -> invite_signers ~current doc
     | _ -> (
         match parse_signers doc with
         | Ok s ->

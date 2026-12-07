@@ -58,15 +58,17 @@ type admission = {
   invite_key : string;
   subject : string;
   body : string;  (** its install command and expiry lines still marked *)
+  replaces : Approval.replacement option;
+      (** a re-invite: the identity the guest takes the place of *)
 }
 
 let roles = [ "member"; "admin" ]
 
 (* The document's exact bytes, as every admin signs them. *)
 let document a =
-  Approval.admission_document ~circle:a.circle ~created_at:a.created_at
-    ~guest_name:a.guest.name ~guest_email:a.guest.email ~role:a.role
-    ~invite_key:a.invite_key ~subject:a.subject ~body:a.body
+  Approval.admission_document ?replaces:a.replaces ~circle:a.circle
+    ~created_at:a.created_at ~guest_name:a.guest.name ~guest_email:a.guest.email
+    ~role:a.role ~invite_key:a.invite_key ~subject:a.subject ~body:a.body ()
 
 let parse_document bytes =
   let str j k =
@@ -107,7 +109,9 @@ let parse_document bytes =
       let* subject = str j "subject" in
       let* body = str j "body" in
       let* () = Invite_email.check_marks body in
-      Ok { circle; created_at; guest; role; invite_key; subject; body }
+      let* replaces = Approval.replacement_of_admission j in
+      Ok
+        { circle; created_at; guest; role; invite_key; subject; body; replaces }
 
 (* ---- writing the dinner ---- *)
 

@@ -137,6 +137,10 @@ key out first, by a removal approval.
 
 ## Revoking a release key
 
+A re-invite of a member who lost their machine ([protocol.md](protocol.md), A re-invite) leaves the
+release signer set as it is, so a release key lost with the machine is still in the set and every
+release and signer-set change still needs its signature.
+
 A revocation names one key and is signed by any key in the current set. From then on:
 
 - no ordinary release installs while a revoked key is in the set: updates halt, and so do

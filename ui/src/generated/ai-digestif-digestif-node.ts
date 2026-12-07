@@ -418,6 +418,8 @@ export interface BriefForm {
  * A request every admin must sign: an invite or a signer-set change (docs/protocol.md, approval).
  */
 export interface CircleApproval {
+  /** On a re-invite: the member whose identity the guest's join revokes. */
+  replaces?: MemberRef;
   /** The approval envelope's hash, which digestif-update approve takes. */
   id: string;
   kind: CircleApprovalKind;
@@ -452,9 +454,11 @@ export interface CircleApproval {
 }
 
 /**
- * Start an approval. An invite takes to, role, email_subject and email_body; a promotion and a removal take member; a replacement takes removed_key and added_key.
+ * Start an approval. An invite takes to, role, email_subject and email_body, and replaces on a re-invite; a promotion and a removal take member; a replacement takes removed_key and added_key.
  */
 export interface CircleApprovalForm {
+  /** On a re-invite: the identity of the member the guest takes the place of. Their join revokes it, and the invite needs no signature by a key the signer set binds to it. */
+  replaces?: string;
   kind: CircleApprovalKind;
   /** On an invite: the guest's name and address, Priya Raman <priya@raman.dev>. */
   to?: string;
@@ -1103,6 +1107,8 @@ export interface LogSource {
 }
 
 export interface Member {
+  /** Re-inviting a member who lost their machine and recovery phrase. Present on another active member when the reader is an admin. */
+  reinvite?: MemberReinvite;
   identity: string;
   name: string;
   agent_name: string;
@@ -1137,6 +1143,18 @@ export interface MemberRef {
   identity: string;
   name: string;
   agent_name: string;
+}
+
+/**
+ * What a re-invite of this member starts from.
+ */
+export interface MemberReinvite {
+  /** Their name and the address they were invited at, Priya Raman <priya@raman.dev>, or the name alone when this node does not know the address. */
+  to: string;
+  /** They hold a release key, which a re-invite does not restore (docs/releases.md, Revoking a release key). */
+  release_signer: boolean;
+  /** Why no re-invite of them could pass. */
+  problem?: string;
 }
 
 /**

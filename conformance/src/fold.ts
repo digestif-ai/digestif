@@ -4,7 +4,7 @@
 import { jcs, type Json } from "./encoding.ts";
 import { verifySignature } from "./keys.ts";
 import { isCircleState, type Envelope } from "./envelope.ts";
-import { SignerSet, signerIdentitiesOf } from "./admission.ts";
+import { parseAfterSeq, parseMailRead, replacementOfBody, SignerSet, signerIdentitiesOf, type Replacement } from "./admission.ts";
 
 export type FoldError = "malformed" | "bad_signature" | "not_admitted" | "wrong_circle" | "retract_not_author";
 export type Role = "identity" | "device" | "mail";
@@ -26,6 +26,7 @@ interface Invite {
   dinner: string;
   expires_at: string;
   spent: boolean;
+  replaces?: Replacement;
 }
 
 export interface FoldInput {
@@ -65,36 +66,6 @@ function lenientSignerSet(body: Json | undefined): Json | undefined {
 function str(body: { [key: string]: Json }, field: string): string | undefined {
   const value = body[field];
   return typeof value === "string" ? value : undefined;
-}
-
-/**
- * A revoke's `after_seq`: device key to the last seq of that key's honest chain, a non-negative
- * integer. Undefined when the field is absent or not of that shape.
- */
-function parseAfterSeq(value: Json | undefined): Map<string, number> | undefined {
-  if (!isObject(value)) return undefined;
-  const cutoffs = new Map<string, number>();
-  for (const [key, seq] of Object.entries(value)) {
-    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 0) return undefined;
-    cutoffs.set(key, seq);
-  }
-  return cutoffs;
-}
-
-const HASH = /^sha256:[0-9a-f]{64}$/;
-
-/**
- * A revoke's `mail_read`: mail key to the hashes of its envelopes the revoker holds, each an envelope
- * hash. Undefined when the field is absent or not of that shape.
- */
-function parseMailRead(value: Json | undefined): Map<string, Set<string>> | undefined {
-  if (!isObject(value)) return undefined;
-  const reads = new Map<string, Set<string>>();
-  for (const [key, hashes] of Object.entries(value)) {
-    if (!Array.isArray(hashes) || !hashes.every((h) => typeof h === "string" && HASH.test(h))) return undefined;
-    reads.set(key, new Set(hashes as string[]));
-  }
-  return reads;
 }
 
 /** Rules a fold can be told to skip, so the self-test can prove each case catches its absence. */
@@ -141,7 +112,7 @@ export interface FoldOptions {
    * verifies against it. Absent: every dinner
    * admits by its guests' invite keys alone, the rule before the cutover.
    */
-  admission?: { cutover: number; signers: string[] };
+  admission?: { cutover: number; signers: string[]; identities?: ReadonlyMap<string, string> };
 }
 
 export class Fold {
@@ -156,6 +127,8 @@ export class Fold {
    */
   signerSet: SignerSet | undefined;
   rootFolded = false;
+  /** The root named its own admins, so no release signer set judges this circle. */
+  private ownAdmins = false;
   epoch = 0;
   readonly keys = new Map<string, KeyState>();
   private readonly invites = new Map<string, Invite>();
@@ -175,7 +148,7 @@ export class Fold {
     this.breaks = new Set(options.breaks ?? []);
     this.readsCutoffs = options.readsCutoffs ?? false;
     this.admissionCutover = options.admission?.cutover;
-    this.signerSet = options.admission === undefined ? undefined : new SignerSet(options.admission.signers);
+    this.signerSet = options.admission === undefined ? undefined : new SignerSet(options.admission.signers, options.admission.identities);
   }
 
   /**
@@ -195,6 +168,7 @@ export class Fold {
       for (const bytes of signers.adopted) copy.signerSet.adopted.add(bytes);
     }
     copy.rootFolded = this.rootFolded;
+    copy.ownAdmins = this.ownAdmins;
     copy.epoch = this.epoch;
     for (const [key, state] of this.keys) {
       copy.keys.set(key, { ...state, ...(state.mail_read === undefined ? {} : { mail_read: new Set(state.mail_read) }) });
@@ -372,19 +346,23 @@ export class Fold {
     return null;
   }
 
-  private recordGuests(dinnerHash: string, body: { [key: string]: Json }): FoldError | null {
+  private recordGuests(dinnerHash: string, body: { [key: string]: Json }, judged = false): FoldError | null {
     const guests = body["guests"];
     if (!Array.isArray(guests)) return "malformed";
-    const parsed: Array<[string, string]> = [];
+    const parsed: Array<[string, string, Json | undefined]> = [];
     for (const guest of guests) {
       if (!isObject(guest)) return "malformed";
       const invite = str(guest, "invite_key");
       const expires = str(guest, "expires_at");
       if (invite === undefined || expires === undefined || Number.isNaN(Date.parse(expires))) return "malformed";
-      parsed.push([invite, expires]);
+      parsed.push([invite, expires, guest["admission"]]);
     }
-    for (const [invite, expires] of parsed) {
-      if (!this.invites.has(invite)) this.invites.set(invite, { dinner: dinnerHash, expires_at: expires, spent: false });
+    for (const [invite, expires, admission] of parsed) {
+      // A re-invite counts only from an admission this fold judged, or judged when it was appended.
+      const replaces = judged ? replacementOfBody(admission) : undefined;
+      if (!this.invites.has(invite)) {
+        this.invites.set(invite, { dinner: dinnerHash, expires_at: expires, spent: false, ...(replaces === undefined ? {} : { replaces }) });
+      }
     }
     return null;
   }
@@ -402,6 +380,7 @@ export class Fold {
     if (guestError !== null) return guestError;
     this.rootFolded = true;
     // A circle is judged by its own admins, never by the release signers.
+    this.ownAdmins = admins !== null;
     if (admins !== null && this.signerSet !== undefined) this.signerSet = new SignerSet(admins, rootAdminIdentities(body, host) ?? new Map());
     this.dinners.set(input.hash, host);
     this.dinnerAuthors.set(input.hash, envelope.author);
@@ -422,7 +401,8 @@ export class Fold {
     if (str(body, "host") !== author.identity) return "malformed";
     const admissionError = this.checkAdmissions(input, body);
     if (admissionError !== null) return admissionError;
-    const guestError = this.recordGuests(input.hash, body);
+    const judged = input.position > (this.admissionCutover ?? 0) && (input.stored === true || this.signerSet !== undefined);
+    const guestError = this.recordGuests(input.hash, body, judged);
     if (guestError !== null) return guestError;
     this.dinners.set(input.hash, author.identity);
     this.dinnerAuthors.set(input.hash, author.key);
@@ -457,7 +437,27 @@ export class Fold {
     const base = { identity, admitted_at: input.position, join_epoch: this.epoch };
     this.keys.set(identity, { key: identity, role: "identity", ...base });
     this.keys.set(device, { key: device, role: "device", ...base });
+    if (invite.replaces !== undefined) this.replace(input, identity, invite.replaces);
     return null;
+  }
+
+  /**
+   * docs/protocol.md, The admission fold: a re-invite's join revokes the identity it replaces under
+   * the cutoffs the admins signed, and in a circle with its own admins takes that identity's keys
+   * out of the signer set. A circle judged by the release signer set keeps it.
+   */
+  private replace(input: FoldInput, identity: string, replaces: Replacement): void {
+    // codegen-lint-ignore: each cutoff map is held to its own role of the fold's Role type, not a list of roles
+    const target = this.keys.get(replaces.identity);
+    if (target === undefined || target.role !== "identity" || replaces.identity === identity) return;
+    const theirs = (key: string, role: Role) => {
+      const state = this.keys.get(key);
+      return state?.identity === replaces.identity && state.role === role;
+    };
+    const afterSeq = new Map([...replaces.afterSeq].filter(([key]) => theirs(key, "device")));
+    const mailRead = new Map([...replaces.mailRead].filter(([key]) => theirs(key, "mail")));
+    this.stopKeys(input, target, afterSeq, mailRead);
+    if (this.ownAdmins) this.signerSet?.drop(replaces.identity);
   }
 
   /**

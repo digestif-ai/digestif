@@ -162,8 +162,8 @@ let remove_as ~(api : Approve.api) ~me ~read_secret ~ask ~say identity =
       `Assoc
         [
           ("by", `String me);
-          ("after_seq", Bodies.after_seq_json d.after_seq);
-          ("mail_read", Bodies.mail_read_json d.mail_read);
+          ("after_seq", Cutoffs.after_seq_json d.after_seq);
+          ("mail_read", Cutoffs.mail_read_json d.mail_read);
           ("signature", `String signature);
         ]
     in

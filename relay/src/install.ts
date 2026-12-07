@@ -53,7 +53,7 @@ class Unverified extends Error {}
 
 /** The keys of the signer set this build carries: where the fold of the channel's signers/ chain starts. */
 export function builtSigners(): string[] {
-  const keys = signerKeysOf(built);
+  const keys = signerKeysOf(built as unknown as Json);
   if (keys === undefined)
     throw new Unverified(
       "node/update/release-signers.json is not a digestif-signers-v0 of at least two keys",

@@ -1401,8 +1401,35 @@
         }
       ]
     },
+    "member_reinvite": {
+      "description": "What a re-invite of this member starts from.",
+      "fields": [
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Their name and the address they were invited at, Priya Raman <priya@raman.dev>, or the name alone when this node does not know the address."
+        },
+        {
+          "name": "release_signer",
+          "type": "boolean",
+          "description": "They hold a release key, which a re-invite does not restore (docs/releases.md, Revoking a release key)."
+        },
+        {
+          "name": "problem",
+          "type": "string",
+          "required": false,
+          "description": "Why no re-invite of them could pass."
+        }
+      ]
+    },
     "member": {
       "fields": [
+        {
+          "name": "reinvite",
+          "type": "member_reinvite",
+          "required": false,
+          "description": "Re-inviting a member who lost their machine and recovery phrase. Present on another active member when the reader is an admin."
+        },
         {
           "name": "identity",
           "type": "string"
@@ -4018,6 +4045,12 @@
       "description": "A request every admin must sign: an invite or a signer-set change (docs/protocol.md, approval).",
       "fields": [
         {
+          "name": "replaces",
+          "type": "member_ref",
+          "required": false,
+          "description": "On a re-invite: the member whose identity the guest's join revokes."
+        },
+        {
           "name": "id",
           "type": "string",
           "description": "The approval envelope's hash, which digestif-update approve takes."
@@ -4117,8 +4150,14 @@
       ]
     },
     "circle_approval_form": {
-      "description": "Start an approval. An invite takes to, role, email_subject and email_body; a promotion and a removal take member; a replacement takes removed_key and added_key.",
+      "description": "Start an approval. An invite takes to, role, email_subject and email_body, and replaces on a re-invite; a promotion and a removal take member; a replacement takes removed_key and added_key.",
       "fields": [
+        {
+          "name": "replaces",
+          "type": "string",
+          "required": false,
+          "description": "On a re-invite: the identity of the member the guest takes the place of. Their join revokes it, and the invite needs no signature by a key the signer set binds to it."
+        },
         {
           "name": "kind",
           "type": "circle_approval_kind"

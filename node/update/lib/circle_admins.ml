@@ -24,6 +24,35 @@ let changes (fold : Fold.t) =
       | Error _ -> None)
     (Fold.signer_sets fold)
 
+(* [trust] with the signers [fold] holds: once a re-invite took a lost key out (protocol.md, The
+   admission fold), a later change is signed without it, which only the fold's reading follows. *)
+let as_folded fold ~(admins : Approval.signer list) (trust : Policy.trust) :
+    Policy.trust =
+  let named =
+    admins
+    @ List.concat_map
+        (fun (e : Fold.entry) ->
+          match
+            Result.bind
+              (Signed_document.of_body (Option.value e.body ~default:`Null))
+              (fun (bytes, _) -> Approval.parse_signers bytes)
+          with
+          | Ok l -> l
+          | Error _ -> [])
+        (Fold.signer_sets fold)
+  in
+  let signers =
+    List.map
+      (fun (key, _) : Release.signer ->
+        match
+          List.find_opt (fun (s : Approval.signer) -> s.key = key) named
+        with
+        | Some s -> { name = s.name; key }
+        | None -> { name = key; key })
+      (Fold.admin_bindings fold)
+  in
+  { trust with signers }
+
 (* The circle's own signer set as [fold] holds it, or None when its root names no admins. *)
 let of_fold (node : Node.t) (fold : Fold.t) : Policy.trust option =
   match Fold.root_admins fold with
@@ -38,11 +67,15 @@ let of_fold (node : Node.t) (fold : Fold.t) : Policy.trust option =
           revoked = [];
         }
       in
-      Some
+      let trust =
         (Policy.adopt_sets seed
            ~revocations:(Circle_revocation.on_circle fold node)
            (changes fold))
           .adopted_trust
+      in
+      Some
+        (if Fold.dropped_admins fold then as_folded fold ~admins trust
+         else trust)
 
 (* Whether [fold]'s circle judges its admissions by its own admins. *)
 let own (fold : Fold.t) = Fold.root_admins fold <> None

@@ -89,3 +89,17 @@ test('a revoked key halts invites: Members names it and what lifts it, in place 
   await page.goto('/members');
   await expect(page.getByTestId('invites-halted')).toContainText('Cy Lund → member: Waiting on 3 · 0 of 3');
 });
+
+test('an admin re-invites a member from their page: the composer is theirs, and the signers see whom it revokes', async ({ page }) => {
+  await page.goto('/members');
+  await page.getByRole('link', { name: /^Ben Ortiz/ }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Re-invite' }).click();
+  await expect(page.getByRole('heading', { name: 'Re-invite' })).toBeVisible();
+  await expect(page.getByLabel('To', { exact: true })).toHaveValue('Ben Ortiz');
+  await expect(page.getByLabel('Role')).toHaveValue('admin');
+  await expect(page.getByTestId('reinvite-release-signer')).toContainText('Revoking a release key');
+  await page.getByLabel('To', { exact: true }).fill('Ben Ortiz <ben@ortiz.dev>');
+  await page.getByRole('button', { name: 'Ask the admins' }).click();
+  await expect(page.getByTestId('approval-replaces')).toContainText('Ben Ortiz');
+});

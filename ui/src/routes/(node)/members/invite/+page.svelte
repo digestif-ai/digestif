@@ -33,16 +33,32 @@
   const client = createClient();
   const submission = new Submission();
   const FIELDS = ['to', 'role', 'email_subject', 'email_body'];
+  const RELEASE_KEYS = 'https://github.com/digestif-ai/digestif/blob/main/docs/releases.md#revoking-a-release-key';
 
   async function ask(): Promise<void> {
     await submission.run(
-      () => client.startApproval({ kind: CircleApprovalKind.Invite, to, role, email_subject: subject, email_body: body }),
+      () =>
+        client.startApproval({
+          kind: CircleApprovalKind.Invite,
+          to,
+          role,
+          email_subject: subject,
+          email_body: body,
+          ...(data.replaces === undefined ? {} : { replaces: data.replaces })
+        }),
       (a: CircleApproval) => goto(a.item === undefined ? href.members() : href.item(a.item), { invalidateAll: true })
     );
   }
 </script>
 
-<PageHeader title="Invite" crumbs={[{ label: 'Members', href: href.members() }]} />
+<PageHeader title={data.replaces === undefined ? 'Invite' : 'Re-invite'} crumbs={[{ label: 'Members', href: href.members() }]} />
+
+{#if data.releaseSigner}
+  <p class="dg-card mb-4 p-4 text-sm" data-testid="reinvite-release-signer">
+    They hold a release key, which a re-invite does not restore:
+    <a class="dg-link" href={RELEASE_KEYS} target="_blank" rel="noreferrer">Revoking a release key</a>
+  </p>
+{/if}
 
 <form
   class="dg-card p-4"

@@ -13,7 +13,7 @@
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { clockTime, relativeTime, shortKey } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
-  import { trash } from '#lib/icons.ts';
+  import { refresh, trash } from '#lib/icons.ts';
   import { admins, removeCommand, reviewLine } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
   import type { PageData } from './$types';
@@ -52,9 +52,15 @@
     viewerAdmin && !member.is_self && member.status !== 'revoked' && !isAdmin(member) && !adminIds.has(member.identity)
   );
   let removing = $state(false);
-  const menu = $derived<Action[]>(
-    canRemoveMember && !removing ? [{ label: 'Remove', icon: trash, danger: true, onselect: () => (removing = true) }] : []
-  );
+  // Re-invite: for a member who lost their machine and recovery phrase. The node offers it to an admin,
+  // and says why when no such invite could pass.
+  const reinvite = $derived(signers?.halted ? undefined : member.reinvite);
+  const menu = $derived<Action[]>([
+    ...(reinvite !== undefined && reinvite.problem === undefined
+      ? [{ label: 'Re-invite', icon: refresh, onselect: () => void goto(href.reinvite(member.identity)) }]
+      : []),
+    ...(canRemoveMember && !removing ? [{ label: 'Remove', icon: trash, danger: true, onselect: () => (removing = true) }] : [])
+  ]);
 
   async function start(kind: CircleApprovalKind.Promotion | CircleApprovalKind.Removal): Promise<void> {
     await submission.run(
@@ -113,6 +119,10 @@
     {/if}
     <dt class="dg-muted">Role</dt>
     <dd data-testid="member-role">{isAdmin(member) ? 'Admin' : 'Member'}</dd>
+    {#if reinvite?.problem}
+      <dt class="dg-muted">Re-invite</dt>
+      <dd data-testid="member-reinvite-problem">{reinvite.problem}</dd>
+    {/if}
     <dt class="dg-muted">Agent</dt>
     <dd>{member.stage === 'onboarding' ? '' : member.agent_name}</dd>
     <dt class="dg-muted">Last note</dt>

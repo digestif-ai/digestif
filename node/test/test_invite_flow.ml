@@ -1155,6 +1155,7 @@ let approved_invite () =
         invite_key;
         subject;
         body;
+        replaces = None;
       }
   in
   (* The approval envelope this node started; its hash is the approval's id. *)

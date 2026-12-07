@@ -45,6 +45,8 @@ export const href = {
   members: (): string => '/members',
   /** The invite email an admin writes; every admin signs it before it is sent (DES-85466). */
   invite: (): string => '/members/invite',
+  /** The invite page, filled for a member who lost their machine and recovery phrase. */
+  reinvite: (identity: string): string => '/members/invite?replaces=' + seg(identity),
   member: (identity: string): string => '/members/' + seg(identity),
   /** Settings is one page; each of its sections has an edit page under it. */
   settings: (): string => '/settings',

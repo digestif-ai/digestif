@@ -41,6 +41,8 @@ type invite = {
   host_identity : string;
   expires_at : float;
   mutable spent_by : string option;
+  replaces : Approval.replacement option;
+      (** a re-invite's, once its admission verified: the join revokes it *)
 }
 
 (* The circle's signer set as the fold holds it at one point (protocol.md, The admission fold): the
@@ -86,6 +88,10 @@ and t = {
   mutable binding_history : (string * (string * string option) list) list;
       (** every signer set the fold held, newest applied first, beside the
           created_at of the envelope that set it ([admin_bindings_at]) *)
+  replaced : (string, string) Hashtbl.t;
+      (** identity a re-invite replaced -> the identity that took its place *)
+  mutable dropped_admins : bool;
+      (** a re-invite took a key out of the circle's own signer set *)
   mutable applied : string list;  (** in application order *)
   mutable rejected : (string * string) list;  (** hash, reason *)
   mutable waiting : (string * string) list;  (** hash, what it waits for *)
@@ -111,6 +117,8 @@ let empty root =
     root_admins = None;
     signer_set = None;
     binding_history = [];
+    replaced = Hashtbl.create 2;
+    dropped_admins = false;
     applied = [];
     rejected = [];
     waiting = [];
@@ -169,6 +177,49 @@ let admit t ~key ~role ~identity ~admitted_by ~join_epoch =
         mail_read = None;
       }
 
+(* The re-invite a guest's admission carries, only when the admission is this circle's, for this
+   invite key, and signed by every key it needs of the signer set the fold holds, no key of which is
+   revoked (protocol.md, The admission fold). A relay refuses a dinner whose admission is not; a node
+   checks it again here, since any member writes a dinner and this one revokes somebody. *)
+let verified_replacement t (g : Bodies.guest) =
+  match (g.admission, t.signer_set) with
+  | Some a, Some s when not (List.exists (Hashtbl.mem s.s_revoked) s.s_keys)
+    -> (
+      match Jcs.parse_unique a.document with
+      | Ok (`Assoc f as j)
+        when List.assoc_opt "format" f
+             = Some (`String Approval.admission_format)
+             && List.assoc_opt "circle" f = Some (`String t.root)
+             && List.assoc_opt "invite_key" f = Some (`String g.invite_key) -> (
+          match Approval.replacement_of_admission j with
+          | Ok (Some r) ->
+              let current =
+                List.map
+                  (fun key ->
+                    {
+                      Approval.name = key;
+                      key;
+                      identity = List.assoc_opt key s.s_bound;
+                    })
+                  s.s_keys
+              in
+              let signed key =
+                List.exists
+                  (fun (x : Approval.signature) ->
+                    x.key = key
+                    && Approval.verifies ~kind:Invite ~document:a.document ~key
+                         ~signature:x.signature)
+                  a.signatures
+              in
+              if
+                List.for_all signed
+                  (Approval.invite_signers ~current a.document)
+              then Some r
+              else None
+          | _ -> None)
+      | _ -> None)
+  | _ -> None
+
 let record_dinner t ~hash ~author (d : Bodies.dinner) =
   Hashtbl.replace t.dinners hash d.host;
   Hashtbl.replace t.dinner_authors hash author;
@@ -184,6 +235,7 @@ let record_dinner t ~hash ~author (d : Bodies.dinner) =
                 host_identity = d.host;
                 expires_at;
                 spent_by = None;
+                replaces = verified_replacement t g;
               }
         | None -> ())
     d.guests
@@ -317,6 +369,12 @@ let admin_bindings_at t ~at =
 let seated_at t ~at identity =
   List.exists (fun (_, i) -> i = Some identity) (admin_bindings_at t ~at)
 
+(* The identity that took [identity]'s place by a re-invite, if one did. *)
+let replaced_by t identity = Hashtbl.find_opt t.replaced identity
+
+(* Whether a re-invite took a key out of the circle's own signer set. *)
+let dropped_admins t = t.dropped_admins
+
 (* The root is a circle envelope, or the dinner that founded a circle at a dinner (protocol.md, The
    admission fold, step 1): either admits its host and authoring device and records its guests. *)
 let apply_root ~release_signers t entry =
@@ -365,6 +423,80 @@ let apply_dinner t entry =
           record_dinner t ~hash:entry.hash ~author:author.key d;
           Applied)
 
+(* The keys a revoke of [target] stops: the target, or every key under a target identity. *)
+let stopped_by t (target : key_state) =
+  match target.role with
+  | Identity ->
+      Hashtbl.fold
+        (fun _ k acc -> if k.identity = target.key then k :: acc else acc)
+        t.keys []
+  | Device | Mail -> [ target ]
+
+(* A key named in after_seq must be a device key the revoke stops, one in mail_read a mail key. *)
+let check_cutoff_keys stopped (r : Bodies.revoke) =
+  let stops role key =
+    List.exists (fun k -> k.key = key && k.role = role) stopped
+  in
+  match
+    ( List.find_opt (fun (k, _) -> not (stops Device k)) r.after_seq,
+      List.find_opt (fun (k, _) -> not (stops Mail k)) r.mail_read )
+  with
+  | Some (k, _), _ ->
+      Error ("after_seq names " ^ k ^ ", not a device key it stops")
+  | _, Some (k, _) ->
+      Error ("mail_read names " ^ k ^ ", not a mail key it stops")
+  | None, None -> Ok ()
+
+(* Two revokes stopping one key leave the lower cutoff, and for a mail key the hashes both list. *)
+let record_cutoff (r : Bodies.revoke) ~revoke k =
+  if k.revoked_by = None then k.revoked_by <- Some revoke;
+  match k.role with
+  | Device ->
+      let cutoff = Option.value (List.assoc_opt k.key r.after_seq) ~default:0 in
+      k.after_seq <-
+        Some (match k.after_seq with Some c -> min c cutoff | None -> cutoff)
+  | Mail ->
+      let listed =
+        Hashes.of_list
+          (Option.value (List.assoc_opt k.key r.mail_read) ~default:[])
+      in
+      k.mail_read <-
+        Some
+          (match k.mail_read with
+          | Some held -> Hashes.inter held listed
+          | None -> listed)
+  | Identity -> ()
+
+(* A re-invite's join (protocol.md, The admission fold): the identity it replaces and every key under
+   it are revoked under the cutoffs the admins signed, and in a circle with its own admins the keys
+   bound to it leave the signer set, since nobody can sign with them again. A circle judged by the
+   release signer set keeps it: that set changes only as docs/releases.md says. *)
+let replace t entry ~by_identity (r : Approval.replacement) =
+  match find t r.identity with
+  | Some ({ role = Identity; _ } as target) when r.identity <> by_identity -> (
+      let cutoffs : Bodies.revoke =
+        {
+          target = r.identity;
+          by = r.identity;
+          after_seq = r.after_seq;
+          mail_read = r.mail_read;
+          r_signature = "";
+        }
+      in
+      List.iter (record_cutoff cutoffs ~revoke:entry.hash) (stopped_by t target);
+      Hashtbl.replace t.replaced r.identity by_identity;
+      match (t.root_admins, t.signer_set) with
+      | Some _, Some s ->
+          let theirs k = List.assoc_opt k s.s_bound = Some r.identity in
+          if List.exists theirs s.s_keys then begin
+            s.s_keys <- List.filter (fun k -> not (theirs k)) s.s_keys;
+            s.s_bound <- List.filter (fun (_, i) -> i <> r.identity) s.s_bound;
+            t.dropped_admins <- true;
+            record_bindings t entry
+          end
+      | _ -> ())
+  | _ -> ()
+
 let apply_join t entry =
   match parse_body entry Bodies.parse_join with
   | Error m -> Rejected m
@@ -410,6 +542,9 @@ let apply_join t entry =
             in
             admit t ~key:j.device_key ~role:Device ~identity:j.identity_key
               ~admitted_by:entry.hash ~join_epoch;
+            Option.iter
+              (replace t entry ~by_identity:j.identity_key)
+              inv.replaces;
             Applied
           end)
 
@@ -454,50 +589,6 @@ let apply_device t entry =
                     admit t ~key:d.key ~role:d.role ~identity:d.d_identity_key
                       ~admitted_by:entry.hash ~join_epoch:ident.join_epoch;
                     Applied)))
-
-(* The keys a revoke of [target] stops: the target, or every key under a target identity. *)
-let stopped_by t (target : key_state) =
-  match target.role with
-  | Identity ->
-      Hashtbl.fold
-        (fun _ k acc -> if k.identity = target.key then k :: acc else acc)
-        t.keys []
-  | Device | Mail -> [ target ]
-
-(* A key named in after_seq must be a device key the revoke stops, one in mail_read a mail key. *)
-let check_cutoff_keys stopped (r : Bodies.revoke) =
-  let stops role key =
-    List.exists (fun k -> k.key = key && k.role = role) stopped
-  in
-  match
-    ( List.find_opt (fun (k, _) -> not (stops Device k)) r.after_seq,
-      List.find_opt (fun (k, _) -> not (stops Mail k)) r.mail_read )
-  with
-  | Some (k, _), _ ->
-      Error ("after_seq names " ^ k ^ ", not a device key it stops")
-  | _, Some (k, _) ->
-      Error ("mail_read names " ^ k ^ ", not a mail key it stops")
-  | None, None -> Ok ()
-
-(* Two revokes stopping one key leave the lower cutoff, and for a mail key the hashes both list. *)
-let record_cutoff (r : Bodies.revoke) ~revoke k =
-  if k.revoked_by = None then k.revoked_by <- Some revoke;
-  match k.role with
-  | Device ->
-      let cutoff = Option.value (List.assoc_opt k.key r.after_seq) ~default:0 in
-      k.after_seq <-
-        Some (match k.after_seq with Some c -> min c cutoff | None -> cutoff)
-  | Mail ->
-      let listed =
-        Hashes.of_list
-          (Option.value (List.assoc_opt k.key r.mail_read) ~default:[])
-      in
-      k.mail_read <-
-        Some
-          (match k.mail_read with
-          | Some held -> Hashes.inter held listed
-          | None -> listed)
-  | Identity -> ()
 
 (* How long after a join the device key that wrote its dinner may revoke the identity it admitted:
    the join ask's 72 hours, and room for a host's node that was asleep when it lapsed. *)

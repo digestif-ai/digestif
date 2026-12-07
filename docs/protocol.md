@@ -242,7 +242,7 @@ revoked mail key's envelopes that `mail_read` lists and no others, on the same t
 answer the revoking node had not fetched is lost with the thief's; the node fetches every relay
 before it signs a revoke. The envelope size limit bounds `mail_read` to about 880 hashes across the
 keys one revoke stops. Losing both a laptop and the recovery phrase means rejoining with a new
-invite.
+invite, a re-invite (The admission fold, A re-invite), which revokes the lost identity at the join.
 
 **card**: `{ "name", "agent_name", "encryption_key": "x25519:...", "hybrid_key": "xwing:..." }`.
 Both keys are derived from the recovery phrase (see "Recovery phrase", below), so they are the same on
@@ -454,6 +454,30 @@ A relay and every node compute the admitted set the same way, in relay order:
    document counts as seen before the first `signer_set` adopted. A replay is accepted and changes
    nothing, as any `signer_set` that does not verify. `release_revocation` verified against that
    set marks its key revoked in it.
+
+**A re-invite.** A `digestif-admission-v0` may carry `replaces`, for a member who lost their machine
+and their recovery phrase and so can neither sign nor revoke:
+
+```json
+"replaces": { "identity": "ed25519:<their identity key>",
+              "after_seq": { "ed25519:<device key>": 41 },
+              "mail_read": { "ed25519:<mail key>": [ "sha256:<envelope hash>" ] } }
+```
+
+`after_seq` and `mail_read` are the cutoffs of a revoke (**revoke**), as the starting node's log
+holds them. Such an admission needs the signature of every key of the signer set except the keys
+bound to `identity`; a set bound to it entirely needs them all, and a key the set does not bind to
+`identity` is needed like any other, whoever holds it. A `replaces` that is not wholly of this shape
+makes the admission count for nothing. A relay and a node honour `replaces` only from an admission
+that verifies so: the node checks the signatures itself, since any member writes a dinner. When a
+`join` on that invite folds, `identity` and every key under it are revoked under those cutoffs
+(entries naming keys that are not theirs are ignored). In a circle whose root names its own
+`admins`, the keys bound to `identity` also leave the signer set, and later admissions and signer-set
+changes need no signature by them. A circle judged by the release signer set keeps its set, which
+changes only as [releases.md](releases.md) says.
+
+This takes the revocation of a sitting admin out of that admin's hands: every *other* admin together
+can replace them, and in a set of two that is one person.
 
 `card`, `relay`, `release_recall` and `relay_release` change no admission and require an admitted, unrevoked
 author, as do `signer_set` and `release_revocation`.

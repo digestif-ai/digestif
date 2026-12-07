@@ -627,7 +627,12 @@ let stage_rank = function "active" -> 0 | "paused" -> 1 | _ -> 2
    first within each, and after them every revoked identity (DES-376, "A removed member reads
    Revoked everywhere"), whose row reads status revoked. *)
 let members_ordered c =
-  let all = identities c in
+  (* A re-invited member is one row: the identity that took their place. *)
+  let all =
+    List.filter
+      (fun (k : Fold.key_state) -> Fold.replaced_by c.fold k.key = None)
+      (identities c)
+  in
   let heard = heard c all in
   let rank (k : Fold.key_state) =
     if k.revoked_by <> None then 3 else stage_rank (stage_of_member c heard k)
@@ -673,6 +678,12 @@ let device_json ?revoked_at c (d : Fold.key_state) : Yojson.Safe.t =
     @ opt "revoked_at" revoked_at
     @ [ ("phone", `Bool (is_phone c d)) ])
 
+(* The member page's Re-invite (Approvals.reinvite, which fills this): empty for a reader who may
+   not start one. *)
+let reinvite_fields :
+    (ctx -> Fold.key_state -> (string * Yojson.Safe.t) list) ref =
+  ref (fun _ _ -> [])
+
 let member_json c (k : Fold.key_state) : Yojson.Safe.t =
   let heard = heard c [ k ] in
   let devices =
@@ -696,7 +707,7 @@ let member_json c (k : Fold.key_state) : Yojson.Safe.t =
     |> List.map (item_json c)
   in
   `Assoc
-    (summary_fields c heard k
+    (!reinvite_fields c k @ summary_fields c heard k
     @ [
         ( "joined_at",
           str (Option.value (envelope_time c k.admitted_by) ~default:"") );
@@ -7448,6 +7459,98 @@ module Approvals = struct
 
   let member_name c id = fst (names c id)
 
+  (* ---- re-inviting a member who lost their machine and phrase ---- *)
+
+  (* The admins whose signature a re-invite of [member] needs: not the keys bound to them. *)
+  let others ~member admins =
+    List.filter
+      (fun ((s : Approval.signer), _) -> s.identity <> Some member)
+      admins
+
+  (* Why no re-invite of [member] could pass: a key held by them that the set does not bind to them
+     would still be needed, and so would a set holding no other key. *)
+  let reinvite_problem c ~member admins =
+    let rest = others ~member admins in
+    if List.exists (fun (_, h) -> h = Some member) rest then
+      Some
+        (Printf.sprintf
+           "The signer set does not tie %s's admin key to them, so a re-invite \
+            would still need their signature."
+           (member_name c member))
+    else if rest = [] then Some "No other admin is left to sign a re-invite."
+    else None
+
+  (* The address [member] was invited at: from this node's own invite ledger, else from the
+     admission whose invite key their join used. *)
+  let invited_email c (k : Fold.key_state) =
+    Option.bind
+      (Log.find (log c) k.admitted_by)
+      (fun join ->
+        let key = join.signed.envelope.author in
+        let from_ledger =
+          match Digestif_invite.Host_watch.load c.node.dir with
+          | Error _ -> None
+          | Ok ledger ->
+              List.find_map
+                (fun (r : Digestif_invite.Host_watch.record) ->
+                  if r.invite_key = key then Some r.guest_email else None)
+                ledger
+        in
+        match from_ledger with
+        | Some e -> Some e
+        | None ->
+            List.find_map
+              (fun (a, _) ->
+                Option.bind (admission a) (fun x ->
+                    if x.Admission.invite_key = key then Some x.guest.email
+                    else None))
+              (progressed (judge c) c))
+
+  (* Whether [member] holds a key of the release signer set, which a re-invite does not change. *)
+  let release_signer c member =
+    let signers =
+      match
+        Digestif_update.State.load
+          (Digestif_update.Schedule.state_path c.node.dir)
+      with
+      | Ok st -> st.trust.signers
+      | Error _ -> Digestif_update.Trust_root.signers ()
+    in
+    let bound =
+      List.map
+        (fun (s : Approval.signer) -> (s.key, s.identity))
+        (Fold.release_signers ())
+      @ Fold.admin_bindings (Node.fold c.node)
+    in
+    let set = approval_signers ~bound signers in
+    let holder = holders_for c set in
+    List.exists (fun s -> holder s = Some member) set
+
+  let reinvite c (k : Fold.key_state) =
+    let admins = admins c in
+    match self_identity c with
+    | Some me
+      when me <> k.key && k.revoked_by = None
+           && List.exists (fun (_, h) -> h = Some me) admins ->
+        let name = member_name c k.key in
+        let to_ =
+          match invited_email c k with
+          | Some e -> Printf.sprintf "%s <%s>" name e
+          | None -> name
+        in
+        [
+          ( "reinvite",
+            `Assoc
+              ([
+                 ("to", str to_);
+                 ("release_signer", `Bool (release_signer c k.key));
+               ]
+              @ opt "problem" (reinvite_problem c ~member:k.key admins)) );
+        ]
+    | _ -> []
+
+  let () = reinvite_fields := reinvite
+
   (* The Inbox item's title: what the approval asks, and to a promoted member their own request. *)
   let title c (a : A.row) =
     let member () =
@@ -7456,6 +7559,7 @@ module Approvals = struct
     match a.request.kind with
     | Invite -> (
         match admission a with
+        | Some ({ replaces = Some _; _ } as x) -> "Re-invite " ^ x.guest.name
         | Some x -> "Invite " ^ x.guest.name
         | None -> "Invite a guest")
     | Promotion when a.request.member = self_identity c -> "Promote to Admin"
@@ -7522,7 +7626,7 @@ module Approvals = struct
         | Some m -> [ ("member", member_ref c m) ]
         | None -> [])
       @ (match x with
-        | Some x ->
+        | Some x -> (
             [
               ( "guest",
                 str (Printf.sprintf "%s <%s>" x.guest.name x.guest.email) );
@@ -7530,6 +7634,10 @@ module Approvals = struct
               ("email_subject", str x.subject);
               ("email_body", str x.body);
             ]
+            @
+            match x.replaces with
+            | Some r -> [ ("replaces", member_ref c r.identity) ]
+            | None -> [])
         | None -> [])
       @ opt "added_key" (added a p)
       @ opt "removed_key" (removed a)
@@ -7804,6 +7912,28 @@ module Approvals = struct
     | _ -> Error (invalid ~field:name "missing" ("Give " ^ name ^ "."))
 
   (* What the form asks for: the request and its readers beyond the admins. *)
+  (* On a re-invite, what the admission says of the identity it replaces. *)
+  let replacement_of c ~me body =
+    match string_field "replaces" body with
+    | None -> Ok None
+    | Some member
+      when member = me
+           || not
+                (List.exists
+                   (fun (k : Fold.key_state) ->
+                     k.key = member && k.revoked_by = None)
+                   (identities c)) ->
+        Error
+          (invalid ~field:"replaces" "replaces"
+             "Re-invite another member of the circle.")
+    | Some member ->
+        Result.map
+          (fun (after_seq, mail_read) ->
+            Some { Approval.identity = member; after_seq; mail_read })
+          (Result.map_error
+             (invalid ~field:"replaces" "replaces")
+             (Node.revoke_cutoffs c.node ~target:member))
+
   let request_of c ~me ~admins ~at body =
     let set = current c in
     match
@@ -7831,6 +7961,7 @@ module Approvals = struct
             (invalid ~field:"email_body" "marks")
             (Digestif_invite.Invite_email.check_marks email_body)
         in
+        let* replaces = replacement_of c ~me body in
         (* The invite key's secret half goes into the keystore, where the invite's effect reads it
            once the dinner is written. *)
         let* invite_key =
@@ -7847,6 +7978,7 @@ module Approvals = struct
               invite_key;
               subject;
               body = email_body;
+              replaces;
             }
         in
         Ok
@@ -7948,12 +8080,28 @@ module Approvals = struct
         if not (List.exists (fun (_, h) -> h = Some me) admins) then
           invalid "not_admin" "Only an admin starts an approval."
         else
+          let member =
+            match string_field "kind" body with
+            | Some "invite" -> string_field "replaces" body
+            | _ -> None
+          in
+          let blocked =
+            Option.bind member (fun member -> reinvite_problem c ~member admins)
+          in
+          (* A re-invite is asked of, and read by, every admin but the one it replaces. *)
+          let admins =
+            Option.fold ~none:admins
+              ~some:(fun member -> others ~member admins)
+              member
+          in
           match List.find_opt (fun (_, h) -> h = None) admins with
           | Some ((s : Approval.signer), _) ->
               invalid "unknown_admin"
                 (Printf.sprintf
                    "No member of the circle is known to hold %s's release key."
                    s.name)
+          | None when blocked <> None ->
+              invalid ~field:"replaces" "replaces" (Option.get blocked)
           | None -> (
               let admin_ids = List.filter_map snd admins in
               let at = Time_fmt.of_unix c.now in
@@ -8640,8 +8788,8 @@ module Removal = struct
 
   let cutoffs_json after_seq mail_read =
     [
-      ("after_seq", Bodies.after_seq_json after_seq);
-      ("mail_read", Bodies.mail_read_json mail_read);
+      ("after_seq", Cutoffs.after_seq_json after_seq);
+      ("mail_read", Cutoffs.mail_read_json mail_read);
     ]
 
   (* POST /members/:identity/revocation_drafts: the claim an admin key signs to remove the member,

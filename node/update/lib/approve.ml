@@ -414,23 +414,28 @@ let admission_lines bytes =
   let* subject = str "subject" j in
   let* body = str "body" j in
   let* created_at = str "created_at" j in
+  let* replaces = Approval.replacement_of_admission j in
   let* () =
     if
       String.equal bytes
-        (Approval.admission_document ~circle ~created_at ~guest_name:name
-           ~guest_email:email ~role ~invite_key ~subject ~body)
+        (Approval.admission_document ?replaces ~circle ~created_at
+           ~guest_name:name ~guest_email:email ~role ~invite_key ~subject ~body
+           ())
     then Ok ()
     else Error not_canonical
   in
   Ok
-    ([
-       Printf.sprintf "Invite %s <%s> as %s" name email role;
-       "  circle:     " ^ circle;
-       "  invite key: " ^ invite_key;
-       "";
-       "Subject: " ^ subject;
-       "";
-     ]
+    ([ Printf.sprintf "Invite %s <%s> as %s" name email role ]
+    @ (match replaces with
+      | Some r -> [ "  REVOKES:    " ^ r.identity ^ ", when the guest joins" ]
+      | None -> [])
+    @ [
+        "  circle:     " ^ circle;
+        "  invite key: " ^ invite_key;
+        "";
+        "Subject: " ^ subject;
+        "";
+      ]
     @ String.split_on_char '\n' body)
 
 (* A signer-set document as either renderer writes it: release-signers.json's layout, which a

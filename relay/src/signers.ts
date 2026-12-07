@@ -3,15 +3,19 @@
 // admissions by and a relay release that carries a new file moves it. RELEASE_SIGNERS replaces it
 // only where wrangler.jsonc's top level sets it, for the conformance suite's public test signers; no
 // deployed environment sets it, and test/deploy.test.ts holds that.
-import { signerKeysOf } from "../../conformance/src/admission.ts";
+import { signerIdentitiesOf, signerKeysOf } from "../../conformance/src/admission.ts";
+import type { Json } from "../../conformance/src/encoding.ts";
 import { parseUnique } from "../../conformance/src/strict-json.ts";
 import built from "../../node/update/release-signers.json";
 import { ConfigError } from "./env.ts";
 
+/** The identity each key of this build's file is bound to, which a re-invite is judged by. A set that holds none of those keys (RELEASE_SIGNERS) takes no binding from it. */
+export const builtIdentities: ReadonlyMap<string, string> = signerIdentitiesOf((built as unknown as { signers: Json }).signers) ?? new Map();
+
 export function releaseSignersOf(env: Env): string[] {
   const override = env.RELEASE_SIGNERS;
   if (override === undefined || override === "") {
-    const keys = signerKeysOf(built);
+    const keys = signerKeysOf(built as unknown as Json);
     if (keys === undefined) throw new ConfigError("node/update/release-signers.json is not a digestif-signers-v0 of at least two keys");
     return keys;
   }

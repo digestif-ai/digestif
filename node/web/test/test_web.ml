@@ -15106,7 +15106,7 @@ let member_review_removed_words () =
    the revoke's claim, digestif-update remove signs it with the admin key, and the node posts it
    with its own device key, which the fold counts. A circle founded with one admin key binds it to
    the founder; [dee_admin] founds it with a second key bound to Dee, who is then a sitting admin. *)
-let removal_circle ~dee_admin =
+let removal_circle ?(on_net = ignore) ~dee_admin () =
   let module I = Digestif_invite.Invite_node in
   let host = Core_node.open_ ~keystore:(Keystore.memory ()) (fixture ()) in
   Store.init host.log;
@@ -15159,6 +15159,7 @@ let removal_circle ~dee_admin =
   ignore (ok (I.join ~transport:net dee ~code ~phrase:dee_phrase));
   ignore (ok (I.sync ~transport:net host));
   (Api.Phones.sync_first := fun n -> ignore (I.sync ~transport:net n));
+  on_net net;
   (host, host_identity, dee_identity, admin)
 
 (* ISS-188186: every member holding a key of the circle's signer set reads as an admin on every
@@ -15166,7 +15167,7 @@ let removal_circle ~dee_admin =
    the host's Members page and member page, and a member holding no key reads as a member. *)
 let a_second_admin_reads_as_admin () =
   let role_of ~dee_admin =
-    let host, host_identity, dee, _ = removal_circle ~dee_admin in
+    let host, host_identity, dee, _ = removal_circle ~dee_admin () in
     let call = call host (session host) in
     let roles =
       List.map
@@ -15187,7 +15188,7 @@ let a_second_admin_reads_as_admin () =
     (role_of ~dee_admin:false)
 
 let admin_removes_member () =
-  let host, host_identity, dee, admin = removal_circle ~dee_admin:false in
+  let host, host_identity, dee, admin = removal_circle ~dee_admin:false () in
   Alcotest.(check bool)
     "Dee is admitted" true
     (Fold.find (Core_node.fold host) dee <> None);
@@ -15266,7 +15267,7 @@ let admin_removes_member () =
     "a second removal is refused" (422, "revoked") (refused dee)
 
 let admin_removal_refuses_sitting_admin () =
-  let host, _, dee, admin = removal_circle ~dee_admin:true in
+  let host, _, dee, admin = removal_circle ~dee_admin:true () in
   let st, j =
     call host (session host) ~meth:"POST"
       ~body:(`Assoc [ ("by", `String (Keys.public admin)) ])
@@ -15275,6 +15276,131 @@ let admin_removal_refuses_sitting_admin () =
   Alcotest.(check (pair int string))
     "a sitting admin is refused" (422, "sitting_admin")
     (st, match j with `List (e :: _) -> s "code" e | _ -> "")
+
+(* DIG-843 (docs/protocol.md, Approvals): an admin who lost their machine, phrase and admin key is
+   invited again. The other admin alone signs; the join revokes the old identity, takes its key out
+   of the set and leaves one Dee on Members. An admission the admins did not sign revokes nobody. *)
+let reinvite_replaces_a_lost_admin () =
+  let module I = Digestif_invite.Invite_node in
+  let module Ai = Digestif_invite.Approved_invite in
+  let net = ref None in
+  let host, host_identity, dee, admin =
+    removal_circle ~on_net:(fun n -> net := Some n) ~dee_admin:true ()
+  in
+  let net = Option.get !net in
+  ignore
+    (ok
+       (Core_node.write host ~kind:"card"
+          (Bodies.make_card ~name:"Ada" ~agent_name:"Hermes"
+             ~encryption_key:(Keys.encryption_public (enc_of host))
+             ?hybrid_key:(Keys.hybrid_public (enc_of host))
+             ())));
+  let call = call host (session host) in
+  let page = snd (call ("members/" ^ enc dee)) in
+  Alcotest.(check string)
+    "prefilled from the invite" "Dee Rao <dee@example.com>"
+    (s "to" (member "reinvite" page));
+  let form =
+    `Assoc
+      [
+        ("kind", `String "invite");
+        ("to", `String "Dee Rao <dee@example.com>");
+        ("role", `String "admin");
+        ("replaces", `String dee);
+        ("email_subject", `String "Join again");
+        ( "email_body",
+          `String "Hi Dee,\n\n{{install_command}}\n{{expires_at}}\n\nAda" );
+      ]
+  in
+  let st, inv = call ~meth:"POST" ~body:form "approvals" in
+  Alcotest.(check int) "started" 201 st;
+  Alcotest.(check int)
+    "only the other admin signs" 1
+    (int_of "needed_count" inv);
+  Alcotest.(check string)
+    "it says whom it revokes" dee
+    (s "identity" (member "replaces" inv));
+  let doc = ok (B64url.decode (s "document" inv)) in
+  let st, signed =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("key", `String (Keys.public admin));
+             ( "signature",
+               `String (Keys.sign admin (Approval.domain Invite ^ doc)) );
+           ])
+      ("approvals/" ^ s "id" inv ^ "/signatures")
+  in
+  Alcotest.(check int) "signed" 200 st;
+  Alcotest.(check string) "by one signature" "signed" (s "state" signed);
+  ignore (ok (I.sync ~transport:net host));
+  let record =
+    List.find
+      (fun (r : Digestif_invite.Host_watch.record) -> r.approved <> None)
+      (ok (Digestif_invite.Host_watch.load host.dir))
+  in
+  let code =
+    {
+      Digestif_invite.Invite_code.relay = (Option.get record.approved).relay;
+      secret = ok (Ai.invite_secret host record.invite_key);
+    }
+  in
+  let phrase = Phrase.generate () in
+  let fresh = Keys.public (ok (Phrase.derive phrase)).identity in
+  let machine = Core_node.open_ ~keystore:(Keystore.memory ()) (fixture ()) in
+  ignore (ok (I.join ~transport:net machine ~code ~phrase));
+  ignore (ok (I.sync ~transport:net host));
+  let f = Core_node.fold host in
+  Alcotest.(check bool)
+    "the old identity is revoked" true
+    ((Option.get (Fold.find f dee)).revoked_by <> None);
+  Alcotest.(check (option string))
+    "replaced by the new one" (Some fresh) (Fold.replaced_by f dee);
+  Alcotest.(check (list string))
+    "the lost key left the set"
+    [ Keys.public admin ]
+    (List.map fst (Fold.admin_bindings f));
+  Alcotest.(check (list string))
+    "one Dee on Members"
+    (List.sort compare [ host_identity; fresh ])
+    (List.sort compare (List.map (s "identity") (list (snd (call "members")))))
+
+let forged_reinvite_revokes_nobody () =
+  let host, _, dee, _ = removal_circle ~dee_admin:false () in
+  let invite = Crypto.generate_signing_key () in
+  let forger = Crypto.generate_signing_key () in
+  let document =
+    Approval.admission_document
+      ~replaces:{ identity = dee; after_seq = []; mail_read = [] }
+      ~circle:(Core_node.fold host).root ~created_at:"2026-11-14T15:00:00.000Z"
+      ~guest_name:"Mallory" ~guest_email:"m@example.com" ~role:"member"
+      ~invite_key:(Keys.public invite) ~subject:"s" ~body:"b" ()
+  in
+  let guest =
+    {
+      Bodies.name = "Mallory";
+      invite_key = Keys.public invite;
+      expires_at = "2099-01-01T00:00:00.000Z";
+      admission =
+        Some
+          {
+            document;
+            signatures =
+              [
+                {
+                  Approval.key = Keys.public forger;
+                  signature =
+                    Keys.sign forger (Approval.domain Invite ^ document);
+                };
+              ];
+          };
+    }
+  in
+  let verified =
+    Fold.verified_replacement (Core_node.fold host) guest <> None
+  in
+  Alcotest.(check bool) "an unsigned re-invite is none" false verified
 
 (* DIG-394: a member in review is told by their own node, in a notice their digest carries; Ada has
    just joined and written nothing, and her dinner was weeks ago. *)
@@ -20661,6 +20787,10 @@ let () =
           Alcotest.test_case "member review: a sitting admin is not removed"
             `Quick
             (cleaned admin_removal_refuses_sitting_admin);
+          Alcotest.test_case "re-invite replaces a lost admin" `Quick
+            (cleaned reinvite_replaces_a_lost_admin);
+          Alcotest.test_case "re-invite: an unsigned one revokes nobody" `Quick
+            (cleaned forged_reinvite_revokes_nobody);
           Alcotest.test_case "member review: the member's notice" `Quick
             member_review_notice;
           Alcotest.test_case "Members lists a revoked member" `Quick

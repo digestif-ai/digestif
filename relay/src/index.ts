@@ -19,7 +19,7 @@ import { confirmLink, linkPage } from "./links.ts";
 import { mail } from "./mail.ts";
 import { circle, invite, page } from "./read.ts";
 import { relayInfo } from "./relay-info.ts";
-import { releaseSignersOf } from "./signers.ts";
+import { builtIdentities, releaseSignersOf } from "./signers.ts";
 import { closedFounding } from "./store.ts";
 import { version } from "./version.ts";
 
@@ -161,7 +161,7 @@ function judgeRoot(env: Env, signed: SignedEnvelope, root: string, now: Date): v
   if (!verifyEnvelope(signed.envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
   if (signed.body === undefined) throw new Refusal(422, "malformed", "an append carries its body");
   if (!bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
-  const fold = new Fold(root, { admission: { cutover: 0, signers: releaseSignersOf(env) } });
+  const fold = new Fold(root, { admission: { cutover: 0, signers: releaseSignersOf(env), identities: builtIdentities } });
   const error = fold.apply({ hash: root, envelope: signed.envelope, body: signed.body, position: 1, now });
   if (error !== null) throw new Refusal(422, error, `the fold refused this ${signed.envelope.kind}`);
 }

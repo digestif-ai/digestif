@@ -129,6 +129,65 @@ export function signerIdentitiesOf(entries: Json | undefined): Map<string, strin
   return bound;
 }
 
+function isRecord(value: Json | undefined): value is { [key: string]: Json } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A revoke's `after_seq`: device key to the last seq of that key's honest chain, a non-negative
+ * integer. Undefined when the field is absent or not of that shape.
+ */
+export function parseAfterSeq(value: Json | undefined): Map<string, number> | undefined {
+  if (!isRecord(value)) return undefined;
+  const cutoffs = new Map<string, number>();
+  for (const [key, seq] of Object.entries(value)) {
+    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 0) return undefined;
+    cutoffs.set(key, seq);
+  }
+  return cutoffs;
+}
+
+const HASH = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * A revoke's `mail_read`: mail key to the hashes of its envelopes the revoker holds, each an envelope
+ * hash. Undefined when the field is absent or not of that shape.
+ */
+export function parseMailRead(value: Json | undefined): Map<string, Set<string>> | undefined {
+  if (!isRecord(value)) return undefined;
+  const reads = new Map<string, Set<string>>();
+  for (const [key, hashes] of Object.entries(value)) {
+    if (!Array.isArray(hashes) || !hashes.every((h) => typeof h === "string" && HASH.test(h))) return undefined;
+    reads.set(key, new Set(hashes as string[]));
+  }
+  return reads;
+}
+
+/** A re-invite (docs/protocol.md, Approvals): the identity the guest replaces and the cutoffs its join revokes it under. */
+export interface Replacement {
+  identity: string;
+  afterSeq: Map<string, number>;
+  mailRead: Map<string, Set<string>>;
+}
+
+/** An admission document's `replaces`: undefined when it has none, null when it is there and not of its shape. */
+export function replacementOf(document: { [key: string]: Json }): Replacement | undefined | null {
+  const replaces = document["replaces"];
+  if (replaces === undefined) return undefined;
+  if (!isRecord(replaces)) return null;
+  const identity = replaces["identity"];
+  const afterSeq = parseAfterSeq(replaces["after_seq"]);
+  const mailRead = parseMailRead(replaces["mail_read"]);
+  if (!isEd25519PublicKey(identity) || afterSeq === undefined || mailRead === undefined) return null;
+  return { identity, afterSeq, mailRead };
+}
+
+/** replacementOf, for the `admission` beside a guest entry; the caller has judged the admission itself. */
+export function replacementOfBody(admission: Json | undefined): Replacement | undefined {
+  const doc = signedDocumentOf(admission);
+  return doc === undefined ? undefined : (replacementOf(doc.value) ?? undefined);
+}
+
 /**
  * The release signer set the admission fold judges dinners by, and the release keys revoked so far.
  * It starts from a set the folder trusts (a relay's build's release-signers.json) and changes only
@@ -237,8 +296,19 @@ export class SignerSet {
     if (doc === undefined) return false;
     const { value } = doc;
     if (value["format"] !== "digestif-admission-v0" || value["circle"] !== circle || value["invite_key"] !== inviteKey) return false;
+    const replaces = replacementOf(value);
+    if (replaces === null) return false;
     const valid = validSigners(ADMISSION_DOMAIN, doc);
-    return this.keys.every((k) => valid.has(k));
+    // A re-invite needs no signature by the identity it replaces, who cannot sign; a set those are
+    // the whole of keeps them all.
+    const others = replaces === undefined ? this.keys : this.keys.filter((k) => this.identities.get(k) !== replaces.identity);
+    return (others.length === 0 ? this.keys : others).every((k) => valid.has(k));
+  }
+
+  /** Takes out every key bound to this identity, which a re-invite replaced and nobody can sign with. */
+  drop(identity: string): void {
+    this.keys = this.keys.filter((k) => this.identities.get(k) !== identity);
+    for (const [key, bound] of this.identities) if (bound === identity) this.identities.delete(key);
   }
 }
 

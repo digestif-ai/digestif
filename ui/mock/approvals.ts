@@ -236,7 +236,14 @@ export class MockApprovals {
       if (!/^[^<>]*<[^@\s<>]+@[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+$/.test(to))
         return err(422, 'invalid', 'Write the name and address, such as Priya Raman <priya@raman.dev>.', 'to');
       const role = str(body, 'role') === MemberRole.Admin ? MemberRole.Admin : MemberRole.Member;
-      const fields = { guest: to, role, email_subject: str(body, 'email_subject') ?? '', email_body: str(body, 'email_body') ?? '' };
+      const replaced = this.circle.members().find((x) => x.identity === str(body, 'replaces'));
+      const fields = {
+        guest: to,
+        role,
+        email_subject: str(body, 'email_subject') ?? '',
+        email_body: str(body, 'email_body') ?? '',
+        ...(replaced === undefined ? {} : { replaces: this.ref(replaced) })
+      };
       return ok(this.start({ kind, started_by: self, created_at: now, fields }), 201);
     }
     if (kind === CircleApprovalKind.Promotion || kind === CircleApprovalKind.Removal) {

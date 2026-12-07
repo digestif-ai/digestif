@@ -370,8 +370,11 @@ export class MockNode {
 
   private member(m: Member): Member {
     const recent = this.store.messages.filter((x) => x.author.identity === m.identity).map(item);
+    const self = this.self();
+    const reinvite = self.role === 'admin' && !m.is_self && m.status !== 'revoked';
     return {
       ...m,
+      ...(reinvite ? { reinvite: { to: m.name, release_signer: m.role === 'admin' } } : {}),
       recent,
       ...(m.last_status_note === undefined ? {} : { last_status_note_words: statusNoteWords(m.last_status_note, m) })
     };
