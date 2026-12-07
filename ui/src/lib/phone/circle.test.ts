@@ -274,6 +274,21 @@ describe("the phone's writers name recipients as the member's node does (docs/pr
     expect((await view(e, log.all, now)).byDigest).toBeUndefined();
   });
 
+  it('names by key from a relay joining until the node writes again, and not on a known relay written again', async () => {
+    const c = await circle();
+    const { me, log, e } = c;
+    const now = Date.parse('2026-10-27T12:00:05Z');
+    const relay = (url: string, created_at: string) => log.write(me, 'relay', { url, mailer: false }, created_at);
+    await relay('https://a.test', '2026-10-27T12:00:00Z');
+    await nodeItem(c, 'Then', true, '2026-10-27T12:00:01Z');
+    await relay('https://a.test', '2026-10-27T12:00:02Z');
+    expect((await view(e, log.all, now)).byDigest).toBe(true);
+    await relay('https://b.test', '2026-10-27T12:00:03Z');
+    expect((await view(e, log.all, now)).byDigest).toBeUndefined();
+    await nodeItem(c, 'Since', true, '2026-10-27T12:00:04Z');
+    expect((await view(e, log.all, now)).byDigest).toBe(true);
+  });
+
   it("names by key once the node's newest sealed write is too old to stand for its relays now", async () => {
     const c = await circle();
     const { log, e } = c;

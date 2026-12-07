@@ -753,6 +753,22 @@ function entryByDigest(entry: Json): boolean | undefined {
 export const NAMING_EVIDENCE_MS = 48 * 3600 * 1000;
 
 /**
+ * Whether the log names a relay first after [since]: a `relay` message by an admitted member for a
+ * url no earlier one names. A message written again for a relay already named (a new operator or
+ * key) joins none.
+ */
+function relayJoined(envelopes: Stored[], keys: Keys, since: { at: string; hash: string }): boolean {
+  const known = new Set<string>();
+  const joined = new Set<string>();
+  for (const s of envelopes) {
+    const url = s.envelope.kind === Kind.Relay ? str(obj(s.body)?.['url']) : undefined;
+    if (url === undefined || speaker(keys, s) === undefined) continue;
+    (foldOrder({ at: s.envelope.created_at, hash: s.hash }, since) < 0 ? known : joined).add(url);
+  }
+  return [...joined].some((url) => !known.has(url));
+}
+
+/**
  * Whether the phone's writers name each X-Wing recipient by its key's digest (docs/protocol.md,
  * Naming a recipient by its digest): as the member's node last named one. A body the phone writes
  * is read by every relay of the circle, whose app is each reader's phone, so it may name by digest
@@ -761,9 +777,10 @@ export const NAMING_EVIDENCE_MS = 48 * 3600 * 1000;
  * again while one does not. The phone reaches its mailing relay alone, so it reads that decision
  * off the newest sealed body a node of the member wrote: an item or a digest, which no phone
  * writes, or a decision by a mail key, which only a node holds. That body is the node's reading
- * when it wrote it and says nothing of a relay that has fallen behind or joined since, so it counts
- * only while it is newer than [NAMING_EVIDENCE_MS] before [now]. By key until the node has written
- * one, and once its newest is older than that.
+ * when it wrote it, so it counts for nothing once a relay has joined since (relayJoined), and,
+ * since it says nothing of a relay that has fallen behind since, only while it is newer than
+ * [NAMING_EVIDENCE_MS] before [now]. By key until the node has written one, once its newest is
+ * older than that, and from a relay joining until the node writes again.
  */
 function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys, now: number): boolean {
   const mine = by(keys, e.identity);
@@ -779,7 +796,7 @@ function namesByDigest(e: Enrollment, envelopes: Stored[], keys: Keys, now: numb
     const at = { at: s.envelope.created_at, hash: s.hash };
     if (newest === undefined || foldOrder(newest, at) < 0) newest = { ...at, byDigest };
   }
-  if (newest === undefined || !newest.byDigest) return false;
+  if (newest === undefined || !newest.byDigest || relayJoined(envelopes, keys, newest)) return false;
   const at = Date.parse(newest.at);
   return Number.isFinite(at) && now - at < NAMING_EVIDENCE_MS;
 }

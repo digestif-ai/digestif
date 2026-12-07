@@ -1090,9 +1090,10 @@ like the construction did, readers first:
    so its writers take the node's reading: they name by digest when the newest sealed body a node of
    the member wrote (an item, a digest, or a decision by a mail key) names its X-Wing recipients by
    digest and was written within the last 48 hours, and by key otherwise, including before the node
-   has written one. A body is the node's reading when it was written, so an older one stands for
-   nothing about a relay that has fallen behind or joined since; a running node writes its digest
-   each day it has anything to say.
+   has written one. A body is the node's reading when it was written, so it stands for nothing once
+   a `relay` message has since named a url no earlier one names (a relay joined), and the 48 hours
+   bound what it says of a relay that has fallen behind; a running node writes its digest each day
+   it has anything to say.
 
 ## The mail key
 
