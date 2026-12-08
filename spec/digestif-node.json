@@ -619,6 +619,10 @@
           "description": "A pause coming for a note that has waited: the node's notice."
         },
         {
+          "name": "mail_stopped",
+          "description": "The mailing relay has no hybrid key, so no digest or mail saying why can be sealed: the node's notice, settled once a digest can be sealed."
+        },
+        {
           "name": "repositories",
           "description": "New repositories wait on the machine: the node's notice. Local: never sent, mailed or shown off the machine."
         },

@@ -37,6 +37,7 @@ let subjects =
     "send_invite";
     "review";
     "adoption";
+    "mail_stopped";
   ]
 
 (* Local is a property of the subject, fixed here and never set per item: a local item is never on

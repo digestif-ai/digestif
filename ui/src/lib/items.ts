@@ -105,6 +105,7 @@ const SUBJECT: Record<ItemSubject, string> = {
   [ItemSubject.NoteReady]: 'Notice',
   [ItemSubject.CouldNotRun]: 'Notice',
   [ItemSubject.PauseComing]: 'Notice',
+  [ItemSubject.MailStopped]: 'Notice',
   [ItemSubject.Repositories]: 'Notice',
   [ItemSubject.FolderAccess]: 'Notice',
   [ItemSubject.SkippedProjects]: 'Notice',

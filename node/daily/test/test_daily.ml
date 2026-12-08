@@ -606,6 +606,11 @@ let stopped_mail_names_the_relay () =
   Alcotest.(check bool)
     "nothing to seal to" true
     (Result.is_error p.digest && p.sent = []);
+  (* DIG-848: kept for the node's own notice until a digest can be sealed. *)
+  let unsealable () = Mail_stopped.unsealable c.host.node.log in
+  Alcotest.(check (option string))
+    "kept for the Inbox" (Some mailing)
+    (Option.map (fun s -> List.hd (String.split_on_char ' ' s)) (unsealable ()));
   let key = Keys.encode_xwing c.mailer_hybrid.hybrid_public in
   let p = pass (reporting [ ("hybrid_key", `String key) ]) in
   let w = Option.get (ok p.digest) in
@@ -614,7 +619,19 @@ let stopped_mail_names_the_relay () =
     "naming the relay" true
     (Astring_contains.contains
        (Yojson.Safe.to_string (email_of c w.digest))
-       ("The relay that mails your digest, " ^ mailing))
+       ("The relay that mails your digest, " ^ mailing));
+  ignore
+    (ok
+       (Node.write c.host.node
+          ~created_at:(Time_fmt.of_unix (Unix.gettimeofday () +. 120.))
+          ~kind:"relay"
+          (Bodies.make_relay ~url:mailing ~mailer:true ~encryption_key:x25519
+             ~hybrid_key:key ())));
+  queue c (ask "Lunch?");
+  let p = pass (reporting []) in
+  Alcotest.(check (option string))
+    "a digest again" None (Option.get (ok p.digest)).stopped;
+  Alcotest.(check (option string)) "nothing to say" None (unsealable ())
 
 let digest_end_to_end () =
   let c = make_circle () in

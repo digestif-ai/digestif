@@ -3,7 +3,12 @@
    with no Inbox part and no answer links, sealed to the mailing relay's X-Wing key and to the
    member's when this machine holds it, so it goes out through the mail route every digest takes. A
    machine with no hybrid key of its own still writes it, since the relay is the only reader it
-   needs. One goes out for each cause until a digest is written again. DIG-841 *)
+   needs. One goes out for each cause until a digest is written again. DIG-841
+
+   A mailing relay with no hybrid key anywhere leaves nothing to seal that email to, so the node
+   keeps which relay it is ([unsealable]) and raises the reason as a notice from the node, sealed to
+   the member's own key, which their Inbox and phone show (Digest_lines in the web library).
+   DIG-848 *)
 
 open Digestif_core
 open Digestif_mail
@@ -14,6 +19,18 @@ type cause = No_hybrid_here | No_hybrid_at_relay
 let k_cause = "mail_stopped_cause"
 let k_at = "mail_stopped_at"
 let k_digest = "mail_stopped_digest"
+let title = "Your mail has stopped"
+
+(* The mailing relay no mail could be sealed to and the time of the last digest before it, which
+   name one stop; kept until a digest can be sealed to a relay again. *)
+let k_unsealable = "mail_stopped_unsealable"
+
+let set_unsealable (node : Node.t) ~relay ~last =
+  Log.set_config node.log k_unsealable
+    (relay ^ " " ^ Option.value last ~default:"")
+
+let sealable (node : Node.t) = Log.unset_config node.log k_unsealable
+let unsealable (log : Log.t) = Log.get_config log k_unsealable
 
 let cause_name = function
   | No_hybrid_here -> "here"
@@ -56,6 +73,11 @@ let lines ~host ~relay = function
         "Your mail then starts again by itself.";
       ]
 
+(* The words of the node's notice for the stop [stop] ([unsealable]): why, naming its relay. *)
+let relay_detail stop =
+  let relay = List.hd (String.split_on_char ' ' stop) in
+  String.concat " " (lines ~host:"" ~relay No_hybrid_at_relay)
+
 (* The mail request of [digest] was given up unsent: if it was the notice's, the member was told
    nothing, so the next pass writes it again. *)
 let unsent (node : Node.t) digest =
@@ -74,7 +96,7 @@ let write (node : Node.t) ~cause ~now ~date ~subject ~to_ ~relay ~mailer_key
   let naming = Seal_naming.of_log node.log in
   let section =
     {
-      Digest.title = "Your mail has stopped";
+      Digest.title;
       lines = lines ~host:(Unix.gethostname ()) ~relay cause;
       urls = [];
     }

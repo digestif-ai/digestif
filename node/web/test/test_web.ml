@@ -1197,6 +1197,39 @@ let pause () =
     "Pause while Onboarding" 422
     (fst (call n c ~meth:"POST" "paused"))
 
+(* DIG-848: a stop no mail can tell of is a notice from the node: signed, so the phone reads it,
+   raised once per stop and settled once a digest can be sealed. *)
+let mail_stopped_notice () =
+  let module M = Digestif_daily.Mail_stopped in
+  let n = demo () in
+  let c = session n in
+  let relay = "https://mail.example" in
+  let raise () = Digest_lines.raise_notices n ~now:(Unix.gettimeofday ()) in
+  let notices () =
+    list (snd (call n c "items?limit=200"))
+    |> List.filter (fun i -> s "subject" i = "mail_stopped")
+  in
+  M.set_unsealable n ~relay ~last:None;
+  raise ();
+  raise ();
+  let id =
+    match notices () with
+    | [ i ] -> s "id" i
+    | l -> Alcotest.failf "one notice, not %d" (List.length l)
+  in
+  let _, j = call n c ("items/" ^ id) in
+  Alcotest.(check string) "its title" "Your mail has stopped" (s "title" j);
+  Alcotest.(check bool)
+    "signed and sealed, not local" true
+    (String.starts_with ~prefix:"sha256:" id);
+  Alcotest.(check bool)
+    "its detail names the relay" true
+    (contains (s "detail" j) relay);
+  M.sealable n;
+  raise ();
+  let _, j = call n c ("items/" ^ id) in
+  Alcotest.(check string) "settled" "resolved" (s "done" j)
+
 (* ISS-88004 (DES-85466, an invite takes effect): an invite every admin signed is put in front of the
    admin whose node wrote its dinner, as a local notice carrying the email to send, raised once,
    settled once marked sent, and settled by itself once the guest joined or it ran out. *)
@@ -20767,6 +20800,8 @@ let () =
           Alcotest.test_case "the digest's lines without an ask" `Quick
             digest_lines;
           Alcotest.test_case "the Send invite notice" `Quick send_invite_notice;
+          Alcotest.test_case "the Your mail has stopped notice" `Quick
+            mail_stopped_notice;
           Alcotest.test_case "previews skip the note's headings" `Quick previews;
           Alcotest.test_case "the digest previews past the headings" `Quick
             digest_gist;

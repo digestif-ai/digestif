@@ -666,8 +666,8 @@ let fit ?page ~sections ~inbox write =
   go ~lines:max_section_lines ~entries:max_inbox_entries ~before:None
 
 (* No digest can be sealed, for [reason]: write the notice saying so, once for [cause]
-   (Mail_stopped), and answer it as written. Once told, or when the mailing relay has no hybrid key
-   to seal it to, answer [reason]. A relay message that names none yet is sealed to by the key the
+   (Mail_stopped), and answer it as written. Once told, answer [reason]; when the mailing relay has
+   no hybrid key to seal it to, answer [reason] and keep that for the node's own notice. A relay message that names none yet is sealed to by the key the
    relay itself reports, since the notice holds nothing the relay does not read to mail it. The day
    is not done, so the digest goes out as soon as it can be sealed. *)
 let stopped ?(transport = Relay_client.curl) (node : Node.t) ~now ~to_ ~cause
@@ -682,7 +682,12 @@ let stopped ?(transport = Relay_client.curl) (node : Node.t) ~now ~to_ ~cause
           Hybrid_relay.reported transport ~url ~encryption_key:(Some x25519)
     in
     match Seal.published hybrid with
-    | None -> Error reason
+    | None ->
+        (* A machine with no hybrid key can seal the member no notice either; its pages and
+           health already say so (DIG-689). *)
+        if cause = Mail_stopped.No_hybrid_at_relay then
+          Mail_stopped.set_unsealable node ~relay:url ~last;
+        Error reason
     | Some mailer_key ->
         let* digest =
           Mail_stopped.write node ~cause ~now ~date:(local_date now)
@@ -717,6 +722,7 @@ let rec write ?transport ?machine (node : Node.t) ~now =
       stopped ~cause:Mail_stopped.No_hybrid_at_relay ~member_key
         (no_hybrid_at url)
   | Ok member_key, Some mailer_key ->
+      Mail_stopped.sealable node;
       write_sealed ?machine node ~now ~identity ~to_ ~device_key ~mail_key ~fold
         ~relay:url ~member_key ~mailer_key
 

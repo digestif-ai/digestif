@@ -279,6 +279,23 @@ let invites_halted (node : Node.t) =
         }
   | _ -> None
 
+(* DIG-848: the mailing relay has no hybrid key to seal any mail to, so the reason the member would
+   be mailed is a notice from their node: one per stop, settled once a digest can be sealed. *)
+let mail_stopped_subject = "mail_stopped"
+let k_mail_stopped = "digest_told_mail_stopped"
+
+let mail_stopped (log : Log.t) =
+  let module M = Digestif_daily.Mail_stopped in
+  match M.unsealable log with
+  | Some stop when Store.config log k_mail_stopped <> Some stop ->
+      Some
+        {
+          text = M.title;
+          about = stop;
+          tell = (fun () -> Store.set_config log k_mail_stopped stop);
+        }
+  | _ -> None
+
 let notices (log : Log.t) ~now =
   List.filter_map
     (fun (subject, line) -> Option.map (fun l -> (subject, l)) line)
@@ -288,6 +305,7 @@ let notices (log : Log.t) ~now =
       ("could_not_run", could_not_run log);
       (agent_failed_subject, agent_failed log);
       ("pause_coming", pause_coming log ~now);
+      (mail_stopped_subject, mail_stopped log);
     ]
   @ folder_access log
 
@@ -366,6 +384,7 @@ let resolved ?halt (log : Log.t) ~now subject about =
           | None -> false))
   | "repositories", None -> undecided ~after:None ~latest:None = Some 0
   | "inbox_agent_failed", _ -> reading_problems log = []
+  | "mail_stopped", about -> Digestif_daily.Mail_stopped.unsealable log <> about
   | "folder_access", Some dir -> Folder_access.resolved log dir
   | "folder_access", None -> Folder_access.refused_folders log = []
   | "invites_halted", about -> (
@@ -562,6 +581,8 @@ let raise_notices (node : Node.t) ~now =
           agent_failed_detail (reading_problems node.log)
         else if subject = "could_not_run" then
           could_not_run_detail node.log l.about
+        else if subject = mail_stopped_subject then
+          Some (Digestif_daily.Mail_stopped.relay_detail l.about)
         else Item.notice_instruction subject
       in
       match Api.Inbox.raise_notice c ~subject ~title:l.text ?detail () with

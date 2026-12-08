@@ -697,6 +697,7 @@ wire carries only what was sent, so words the member took out never reach a read
 | `join` | choice: confirm or revoke, default revoke (Invites) | the node | the member alone |
 | `paused` | choice: Unpause or Stay paused, default Stay paused | the node | the member alone |
 | `note_ready`, `pause_coming` | notice, each saying only what the digest line it replaces says | the node | the member alone |
+| `mail_stopped` | notice: "Your mail has stopped", its detail naming the mailing relay and what lifts it; raised when no mail can be sealed to that relay (The digest, When the digest stops), settled once a digest can be | the node | the member alone |
 | `could_not_run` | notice: "Digestif could not run today.", its detail why in the member's words and then where it happened; raised once the date is over with no note, its last try failed, or when a note could not be checked or sent, told once for each problem and settled once the problems it told of close; its `path` the nightly note's log, `/settings/note-log` | the node | the member alone, and local |
 | `repositories` | notice | the node | the member alone, and local |
 | `folder_access` | notice: "Digestif cannot open <folder>, where <n> of your session projects are", one per folder (Folder access, docs/design.md) | the node | the member alone, and local |
@@ -1196,6 +1197,12 @@ no key, the node seals the notice to the `hybrid_key` `GET /v0/relay` reports be
 `encryption_key`; when that reports none either, no mail can be sealed and none goes. One goes out
 per cause until a digest is written again, and it takes nothing as read and does not mark the day
 done.
+
+When no mail can be sealed to the mailing relay, a node that holds a hybrid key raises the reason on
+its next pass as a notice from the node, subject `mail_stopped` (Items), sealed to the member's own
+key, so their Inbox shows it on the node and the phone (DIG-848). It is raised once per stop and
+settles once the `relay` message names a key a digest is sealed to. A node with no hybrid key of its
+own can seal no item; its pages and `health.json` say that (Sealing).
 
 **The Inbox part**, `"inbox"`, lists every Draft and New item of the
 member's, the count the Inbox tab shows, Draft first and then the newest. An item they have opened
