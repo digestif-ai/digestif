@@ -146,9 +146,10 @@ let entry_json (e : entry) (links : (string * Link.t) list) =
 (* Write the digest. [device_key], [seq], [prev] and [epoch] place it on the member's chain;
    [inbox] is its Inbox part; [member_key] and [mailer_key] are the member and the mailing relay as
    the email is sealed to them, each by the keys it publishes (Seal.seal_published), every sealed
-   value naming its recipients by [naming]. *)
+   value naming its recipients by [naming]. Without [member_key] the email is sealed to the mailing
+   relay alone, as the notice of a machine that holds no hybrid key is (Mail_stopped). *)
 let write ?naming ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
-    ~sections ?(inbox = []) ~mail_key ~next_mail_seq ~mailer_key ~member_key ()
+    ~sections ?(inbox = []) ~mail_key ~next_mail_seq ~mailer_key ?member_key ()
     =
   let per_entry =
     List.map
@@ -176,7 +177,8 @@ let write ?naming ~device_key ~seq ?prev ~epoch ~created_at ~date ~to_ ~subject
       [
         ("date", `String date);
         ( "sealed",
-          Seal.seal_published ?naming ~recipients:[ member_key; mailer_key ]
+          Seal.seal_published ?naming
+            ~recipients:(Option.to_list member_key @ [ mailer_key ])
             email );
         ("links", `List (List.map Link.record links));
       ]

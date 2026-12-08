@@ -33,19 +33,25 @@ let lacking (node : Node.t) =
       |> List.sort compare
   | _ -> []
 
+(* The hybrid key [url] reports, when it reports that it mails under the X25519 key
+   [encryption_key]. *)
+let reported transport ~url ~encryption_key =
+  match Relay_client.relay_info transport ~base:url with
+  | Ok (i : Relay_client.relay_info)
+    when i.mailer && i.encryption_key = encryption_key -> (
+      match i.hybrid_key with
+      | Some k when Result.is_ok (Keys.decode_xwing k) -> Some k
+      | _ -> None)
+  | _ -> None
+
 (* The relay message to write for [r] at [url], when the relay reports a hybrid key beside the same
    X25519 key its message names. *)
 let wanted transport ~url (r : Bodies.relay) =
-  match Relay_client.relay_info transport ~base:url with
-  | Ok (i : Relay_client.relay_info)
-    when i.mailer && i.encryption_key = r.relay_encryption_key -> (
-      match i.hybrid_key with
-      | Some k when Result.is_ok (Keys.decode_xwing k) ->
-          Some
-            (Bodies.make_relay ~url ~mailer:true
-               ?encryption_key:r.relay_encryption_key ~hybrid_key:k ())
-      | _ -> None)
-  | _ -> None
+  Option.map
+    (fun k ->
+      Bodies.make_relay ~url ~mailer:true ?encryption_key:r.relay_encryption_key
+        ~hybrid_key:k ())
+    (reported transport ~url ~encryption_key:r.relay_encryption_key)
 
 (* Write each relay message [wanted] says to, asking each relay once on a given UTC day and stamping
    it [now], so the fold orders it after the relay message it replaces. Answers the hashes written. *)

@@ -186,8 +186,13 @@ let reopen_since (node : Node.t) (r : Log.row) =
     match
       List.filter_map
         (fun (d : Log.row) ->
-          if d.signed.envelope.author = e.author && d.hash <> r.hash then
-            Some d.signed.envelope.created_at
+          if
+            d.signed.envelope.author = e.author
+            && d.hash <> r.hash
+            && not
+                 (Mail_stopped.is_notice node
+                    ~created_at:d.signed.envelope.created_at)
+          then Some d.signed.envelope.created_at
           else None)
         (Log.of_kind node.log "digest")
       |> List.sort (fun a b -> compare b a)
@@ -238,10 +243,9 @@ let register_resign_check () =
 
 let () = register_resign_check ()
 
-(* The relay whose relay body says mailer: true and carries its encryption key, with the hybrid key
-   the digest and the mail request are sealed to. A mailing relay that publishes none is named, since
-   its operator has to upgrade it before it mails again. *)
-let mailer (node : Node.t) (fold : Fold.t) =
+(* The relay whose relay body says mailer: true and carries its encryption key: its url, that key
+   and the hybrid key its message names, if any. *)
+let mailing_relay (node : Node.t) (fold : Fold.t) =
   let ours =
     List.map (fun (r : Log.relay_row) -> r.url) (Log.relays node.log)
   in
@@ -263,14 +267,14 @@ let mailer (node : Node.t) (fold : Fold.t) =
             ("the mailing relay "
             ^ fst (List.hd candidates)
             ^ " is not one of this node's relays")
-      | Some (url, (_, hybrid)) -> (
-          match Seal.published hybrid with
-          | Some k -> Ok (url, k)
-          | None ->
-              Error
-                ("the mailing relay " ^ url
-               ^ " publishes no hybrid key; its operator upgrades it and \
-                  writes its relay message again")))
+      | Some (url, (x25519, hybrid)) -> Ok (url, x25519, hybrid))
+
+(* A mailing relay that publishes no hybrid key is named, since its operator has to upgrade it
+   before it mails again. *)
+let no_hybrid_at url =
+  "the mailing relay " ^ url
+  ^ " publishes no hybrid key; its operator upgrades it and writes its relay \
+     message again"
 
 let card_of (fold : Fold.t) author =
   Option.bind (Fold.identity_of fold author) (fun id ->
@@ -513,7 +517,14 @@ let asks_inbox (node : Node.t) ~now ~member_key =
       | _ -> None)
     (Asks.list node.log)
 
-type written = { digest : string; asks : string list; relay : string }
+type written = {
+  digest : string;
+  asks : string list;
+  relay : string;
+  stopped : string option;
+      (** why no digest could be written, when this is the notice saying so
+          (Mail_stopped) *)
+}
 
 (* DIG-202: a digest fits one append (Digest.max_bytes). A section shows at most [lines] lines and
    then says how many more are on the member's machine; the Inbox part shows at most [entries]
@@ -654,10 +665,37 @@ let fit ?page ~sections ~inbox write =
   in
   go ~lines:max_section_lines ~entries:max_inbox_entries ~before:None
 
+(* No digest can be sealed, for [reason]: write the notice saying so, once for [cause]
+   (Mail_stopped), and answer it as written. Once told, or when the mailing relay has no hybrid key
+   to seal it to, answer [reason]. A relay message that names none yet is sealed to by the key the
+   relay itself reports, since the notice holds nothing the relay does not read to mail it. The day
+   is not done, so the digest goes out as soon as it can be sealed. *)
+let stopped ?(transport = Relay_client.curl) (node : Node.t) ~now ~to_ ~cause
+    ?member_key ~relay:(url, x25519, hybrid) reason =
+  let last = Log.get_config node.log k_last_at in
+  if Mail_stopped.told node ~last cause then Error reason
+  else
+    let hybrid =
+      match hybrid with
+      | Some _ -> hybrid
+      | None ->
+          Hybrid_relay.reported transport ~url ~encryption_key:(Some x25519)
+    in
+    match Seal.published hybrid with
+    | None -> Error reason
+    | Some mailer_key ->
+        let* digest =
+          Mail_stopped.write node ~cause ~now ~date:(local_date now)
+            ~subject:(subject ~now ^ ": your mail has stopped")
+            ~to_ ~relay:url ~mailer_key ?member_key ()
+        in
+        Ok (Some { digest; asks = []; relay = url; stopped = Some reason })
+
 (* Write today's digest into the log and keep its mail request. One transaction: the node's open
    choices are appended, the mail key's counter moves and the digest lands together or not at all.
-   A day with an empty Inbox part and no section writes nothing and answers None. *)
-let write ?machine (node : Node.t) ~now =
+   A day with an empty Inbox part and no section writes nothing and answers None. A digest that
+   cannot be sealed for want of a hybrid key is told to the member instead ([stopped]). *)
+let rec write ?transport ?machine (node : Node.t) ~now =
   Store.ensure node.log;
   let* identity =
     Option.to_result ~none:"no identity; run digestif init"
@@ -671,13 +709,25 @@ let write ?machine (node : Node.t) ~now =
   let* mail_key = Node.mail_key node in
   let* encryption = Node.encryption_key node in
   let fold = Node.fold node in
-  let* relay, mailer_key = mailer node fold in
+  let* ((url, _, hybrid) as mailing) = mailing_relay node fold in
+  let stopped = stopped ?transport node ~now ~to_ ~relay:mailing in
+  match (Seal.published_of_key encryption, Seal.published hybrid) with
+  | Error e, _ -> stopped ~cause:Mail_stopped.No_hybrid_here e
+  | Ok member_key, None ->
+      stopped ~cause:Mail_stopped.No_hybrid_at_relay ~member_key
+        (no_hybrid_at url)
+  | Ok member_key, Some mailer_key ->
+      write_sealed ?machine node ~now ~identity ~to_ ~device_key ~mail_key ~fold
+        ~relay:url ~member_key ~mailer_key
+
+(* The digest itself, once both its readers have a key to seal to. *)
+and write_sealed ?machine (node : Node.t) ~now ~identity ~to_ ~device_key
+    ~mail_key ~fold ~relay ~member_key ~mailer_key =
   let* () =
     match Fold.find fold (Keys.public mail_key) with
     | Some { role = Mail; revoked_by = None; _ } -> Ok ()
     | _ -> Error "this machine's mail key is not admitted yet"
   in
-  let* member_key = Seal.published_of_key encryption in
   let report_path = Digestif_update.Schedule.report_path node.dir in
   let updates =
     Digestif_update.Report.digest_section
@@ -794,6 +844,7 @@ let write ?machine (node : Node.t) ~now =
                        match e.action with Page _ -> None | _ -> e.hash)
                      inbox;
                  relay;
+                 stopped = None;
                }))
   in
   Option.iter
@@ -831,6 +882,7 @@ let send ?(transport = Relay_client.curl) ?now (node : Node.t) =
              in
              let give_up m =
                Store.drop_mail_request node.log r.digest;
+               Mail_stopped.unsent node r.digest;
                Some
                  {
                    digest = r.digest;

@@ -69,7 +69,8 @@ let pass ?transport ?machine ?(now = Unix.gettimeofday ()) (node : Node.t) =
   let* settled = Decisions.settle node fold ~now in
   let needs_phrase = Decisions.needs_phrase node ~now in
   let digest =
-    if Daily_digest.due node ~now then Daily_digest.write ?machine node ~now
+    if Daily_digest.due node ~now then
+      Daily_digest.write ?transport ?machine node ~now
     else Ok None
   in
   let* sent = Daily_digest.send ?transport node in

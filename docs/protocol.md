@@ -1032,7 +1032,7 @@ under `xwing-hkdf-sha256-a256gcm`. A recipient that publishes no hybrid key is r
 sealed to by no other key: a member whose newest card names no `hybrid_key` updates Digestif (its node
 writes the card again), a mailing relay whose newest `relay` message names none is upgraded by its
 operator, a machine that holds none yet takes it from the phrase (`digestif hybrid-key`; until it does, its
-pages and its `health.json` say so), and a phone
+pages and its `health.json` say so, and its member is mailed once: The digest, When the digest stops), and a phone
 paired with a `p1` code pairs again. A body names at most 16 recipients by key and 32 by digest
 (Naming a recipient by its digest): an X-Wing entry is about 3.2 KB of JSON naming its recipient by
 key and about 1.6 KB by digest, and a relay takes 64 KiB of envelope and body (Relay limits), so a
@@ -1179,6 +1179,16 @@ carried with `page`, its page on the member's machine (`Pick on your machine` fo
 on your machine` for a notice), where it is answered. Its ask stays open, since no link of it went
 out. Of fifty open asks named by key, a digest lists twenty entries, four of them with answer
 links. DIG-746
+
+**When the digest stops** (DIG-841). A node that cannot seal a digest, because it holds no hybrid
+key or because the mailing relay's `relay` message names none, mails the member one notice saying
+why and what to do (`digestif hybrid-key`, or that the relay's operator upgrades it). It is a digest
+with a subject ending `your mail has stopped`, one section, no Inbox part and no links, sealed to the
+mailing relay's X-Wing key and to the member's when the node holds it. When the `relay` message names
+no key, the node seals the notice to the `hybrid_key` `GET /v0/relay` reports beside the same
+`encryption_key`; when that reports none either, no mail can be sealed and none goes. One goes out
+per cause until a digest is written again, and it takes nothing as read and does not mark the day
+done.
 
 **The Inbox part**, `"inbox"`, lists every Draft and New item of the
 member's, the count the Inbox tab shows, Draft first and then the newest. An item they have opened

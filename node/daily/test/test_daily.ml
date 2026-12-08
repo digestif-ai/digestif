@@ -527,6 +527,95 @@ let hybrid_relay_republished () =
           c.host.node));
   Alcotest.(check int) "and nothing asked" 2 !asked
 
+let sent_ok (p : Daily.report) =
+  List.filter_map
+    (fun (s : Daily_digest.sent) ->
+      if s.result = Ok Sent then Some s.digest else None)
+    p.sent
+
+(* DIG-841: a machine with no hybrid key mails the member the command to run, once, and the digest
+   goes out the pass after the key is held. *)
+let stopped_mail_tells_the_member_once () =
+  let c = make_circle () in
+  ready c;
+  queue c (ask "Lunch?");
+  let log = c.host.node.log in
+  let held = Option.get (Log.get_config log Node.k_hybrid) in
+  Log.unset_config log Node.k_hybrid;
+  let _, p = run c c.host in
+  let w = Option.get (ok p.digest) in
+  Alcotest.(check (option string))
+    "the notice says why" (Some Seal.no_hybrid_here) w.stopped;
+  Alcotest.(check (list string)) "mailed" [ w.digest ] (sent_ok p);
+  (* One the mailer never took is written again. *)
+  (relay c mailing).mailer <- false;
+  Log.unset_config log "mail_stopped_cause";
+  let _, p = run c c.host in
+  ignore (Option.get (ok p.digest));
+  let later = Unix.gettimeofday () +. Daily_digest.mail_max_age +. 60. in
+  ignore (ok (Daily_digest.send ~transport:c.net ~now:later c.host.node));
+  (relay c mailing).mailer <- true;
+  let _, p = run c c.host in
+  Alcotest.(check bool) "written again" true (sent_ok p <> []);
+  let email = Yojson.Safe.to_string (email_of c w.digest) in
+  Alcotest.(check bool)
+    "with the command" true
+    (Astring_contains.contains email "run: digestif hybrid-key");
+  let _, p = run c c.host in
+  Alcotest.(check bool)
+    "told once" true
+    (p.digest = Error Seal.no_hybrid_here && p.sent = []);
+  Log.set_config log Node.k_hybrid held;
+  let _, p = run c c.host in
+  let w = Option.get (ok p.digest) in
+  Alcotest.(check (option string)) "a digest again" None w.stopped;
+  Alcotest.(check (list string)) "mailed that day" [ w.digest ] (sent_ok p)
+
+(* DIG-841: a relay message naming no hybrid key is told to the member, sealed to the key the relay
+   itself reports; a relay reporting none can be sent nothing. *)
+let stopped_mail_names_the_relay () =
+  let c = make_circle () in
+  ready c;
+  let x25519 = Keys.encode_x25519 (Mail_crypto.X25519.public c.mailer_priv) in
+  ignore
+    (ok
+       (Node.write c.host.node
+          ~created_at:(Time_fmt.of_unix (Unix.gettimeofday () +. 60.))
+          ~kind:"relay"
+          (Bodies.make_relay ~url:mailing ~mailer:true ~encryption_key:x25519 ())));
+  let reporting hybrid : Relay_client.transport =
+   fun ~meth ~url ~headers ~body ->
+    if meth = "GET" && url = mailing ^ "/v0/relay" then
+      Ok
+        {
+          Relay_client.status = 200;
+          body =
+            Yojson.Safe.to_string
+              (`Assoc
+                 ([
+                    ("hosting", `Bool true);
+                    ("mailer", `Bool true);
+                    ("encryption_key", `String x25519);
+                  ]
+                 @ hybrid));
+        }
+    else c.net ~meth ~url ~headers ~body
+  in
+  let pass transport = snd (ok (Daily.run ~transport c.host.node)) in
+  let p = pass (reporting []) in
+  Alcotest.(check bool)
+    "nothing to seal to" true
+    (Result.is_error p.digest && p.sent = []);
+  let key = Keys.encode_xwing c.mailer_hybrid.hybrid_public in
+  let p = pass (reporting [ ("hybrid_key", `String key) ]) in
+  let w = Option.get (ok p.digest) in
+  Alcotest.(check (list string)) "mailed" [ w.digest ] (sent_ok p);
+  Alcotest.(check bool)
+    "naming the relay" true
+    (Astring_contains.contains
+       (Yojson.Safe.to_string (email_of c w.digest))
+       ("The relay that mails your digest, " ^ mailing))
+
 let digest_end_to_end () =
   let c = make_circle () in
   ready c;
@@ -2217,6 +2306,10 @@ let () =
       ( "digest",
         [
           Alcotest.test_case "end to end" `Quick digest_end_to_end;
+          Alcotest.test_case "no hybrid key mails the command once" `Quick
+            stopped_mail_tells_the_member_once;
+          Alcotest.test_case "a relay with no hybrid key is named" `Quick
+            stopped_mail_names_the_relay;
           Alcotest.test_case "a relay's hybrid key is republished" `Quick
             hybrid_relay_republished;
           Alcotest.test_case "a note's line is its content" `Quick

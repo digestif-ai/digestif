@@ -1957,6 +1957,9 @@ let report_daily (p : Daily.report) =
         a.key a.key)
     p.needs_phrase;
   (match p.digest with
+  | Ok (Some { stopped = Some why; digest; relay; _ }) ->
+      Printf.printf "digest %s\tmail stopped notice\tmail via %s\t%s\n" digest
+        relay why
   | Ok (Some w) ->
       Printf.printf "digest %s\t%d asks\tmail via %s\n" w.digest
         (List.length w.asks) w.relay
