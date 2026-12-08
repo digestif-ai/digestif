@@ -21,7 +21,9 @@ export default defineConfig({
   ...(AGAINST_NODE ? { globalSetup: './playwright/node-session.ts' } : {}),
   use: {
     baseURL: 'http://127.0.0.1:' + String(PORT),
-    trace: 'retain-on-failure',
+    // A trace is recorded for every test, whether or not it is kept, and slows each one. A CI run publishes nothing
+    // from `test-results`, so only a run by hand, where someone can open the trace, records one.
+    trace: process.env['CI'] ? 'off' : 'retain-on-failure',
     ...(AGAINST_NODE ? { storageState: 'playwright/.auth/node.json' } : {})
   },
   projects: [

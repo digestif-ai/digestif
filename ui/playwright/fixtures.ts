@@ -1,6 +1,6 @@
 // The suite's `test`: Playwright's own, whose page records what it loaded so a failed test's report
 // says why the page never showed what the test waited for. A shard runs on a cloud runner that is gone
-// by the time anyone reads its red, and its trace.zip with it, so the evidence has to be in the log.
+// by the time anyone reads its red, and CI records no trace, so the evidence has to be in the log.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, type Page, type Request, type TestInfo } from '@playwright/test';
