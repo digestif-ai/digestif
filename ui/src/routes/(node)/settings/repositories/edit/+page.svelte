@@ -17,6 +17,7 @@
   import Button from '#lib/components/Button.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
+  import SearchInput from '#lib/components/SearchInput.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { href } from '#lib/href.ts';
   import {
@@ -168,14 +169,10 @@
     void walkRest(reloads);
   });
 
-  let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function handleSearch(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      counts = undefined;
-      void reloadAll();
-      void loadCounts();
-    }, 250);
+    counts = undefined;
+    void reloadAll();
+    void loadCounts();
   }
 
   function handleStatus(s: RepositoryStatus | undefined): void {
@@ -345,14 +342,7 @@
 <PageHeader title="Repositories" crumbs={[{ label: 'Settings', href: back }]} />
 <ErrorBanner errors={[...loadErrors, ...saveErrors]} />
 
-<input
-  class="dg-input"
-  type="search"
-  placeholder="Search repositories"
-  aria-label="Search repositories"
-  bind:value={q}
-  oninput={handleSearch}
-/>
+<SearchInput class="dg-input" placeholder="Search repositories" aria-label="Search repositories" bind:value={q} onsearch={handleSearch} />
 <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Status">
   {#each CHIPS as [label, value] (label)}
     <button

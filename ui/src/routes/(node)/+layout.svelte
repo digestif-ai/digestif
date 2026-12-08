@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { Stage, type NodeStatus } from '#generated/ai-digestif-digestif-node.ts';
   import BrandVersion from '#lib/components/BrandVersion.svelte';
+  import SearchInput from '#lib/components/SearchInput.svelte';
   import { href } from '#lib/href.ts';
   import { pauseWarningWords } from '#lib/pause.ts';
   import { searchHref } from '#lib/search.ts';
@@ -58,8 +59,10 @@
   ]);
 
   // The search box shows the query of the result page it is on, and is empty elsewhere.
-  // Writable: the box binds it, and the next navigation derives it afresh.
-  let query = $derived(page.url.pathname === '/search' ? (page.url.searchParams.get('q') ?? '') : '');
+  let query = $state('');
+  // The words the box last sent, until the page for them arrives: that arrival leaves the box
+  // alone, so what the member typed since (a trailing space included) stays.
+  let sent: string | undefined;
 
   // On a narrow screen the box is closed behind a magnifier and takes the header's row when open.
   let searchOpen = $state(false);
@@ -67,7 +70,11 @@
 
   // The box stays open only on the result page; a phone keyboard has no Escape to close it.
   afterNavigate(({ to }) => {
-    if (to?.url.pathname !== '/search') searchOpen = false;
+    const onResults = to?.url.pathname === '/search';
+    const asked = onResults ? (to?.url.searchParams.get('q') ?? '') : '';
+    if (!onResults || asked !== sent) query = asked;
+    sent = undefined;
+    if (!onResults) searchOpen = false;
   });
 
   async function openSearch(): Promise<void> {
@@ -76,9 +83,13 @@
     searchBox?.focus();
   }
 
-  function handleSearch(event: SubmitEvent): void {
-    event.preventDefault();
-    void goto(searchHref(query));
+  // Searching from another page adds the result page to history once; a search on it replaces it.
+  function handleSearch(entered: boolean): void {
+    const onResults = page.url.pathname === '/search';
+    // an emptied box on another page asks nothing, unless a search is still on its way
+    if (!entered && !onResults && sent === undefined && query.trim() === '') return;
+    sent = query.trim();
+    void goto(searchHref(query), { replace: onResults, reset: false });
   }
 
   function handleTheme(): void {
@@ -103,7 +114,6 @@
         role="search"
         class="ml-auto flex min-w-0 items-center {searchOpen ? 'flex-1 sm:flex-none' : ''}"
         action="/search"
-        onsubmit={handleSearch}
         data-testid="search-form"
       >
         <label class="sr-only" for="search-box">Search</label>
@@ -129,15 +139,13 @@
             </svg>
           </button>
         {/if}
-        <input
+        <SearchInput
           id="search-box"
           name="q"
-          type="search"
-          enterkeyhint="search"
-          autocomplete="off"
           placeholder="Search"
           bind:value={query}
-          bind:this={searchBox}
+          bind:element={searchBox}
+          onsearch={handleSearch}
           onkeydown={(e) => {
             if (e.key === 'Escape') searchOpen = false;
           }}

@@ -38,6 +38,25 @@ test('the box is on every page and a query lists items, members and settings pag
   await expect(page).toHaveURL(/\/members\//);
 });
 
+test('typing applies itself, keeps the box focused and adds one history entry (ISS-293282)', async ({ page }) => {
+  await page.goto('/members');
+  await openBox(page);
+  const box = page.getByTestId('search-box');
+  await box.pressSequentially('eval');
+  await expect(page).toHaveURL(/\/search\?q=eval$/);
+  await expect(box).toBeFocused();
+  // a trailing space survives the search it is part of
+  await box.pressSequentially(' ');
+  await box.pressSequentially('sets', { delay: 400 });
+  await expect(page).toHaveURL(/\/search\?q=eval%20sets$/);
+  await expect(box).toHaveValue('eval sets');
+  await box.fill('');
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(box).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/members$/);
+});
+
 test('a settings page is found by what it holds, and a query with no match says so', async ({ page }) => {
   await page.goto('/search?q=quiet');
   const settings = page.getByTestId('search-group-settings');
