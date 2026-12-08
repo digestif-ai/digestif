@@ -1572,8 +1572,10 @@ whose tables pass a day's allowance drains over more than one day.
 | Request clock skew | 1 hour |
 
 The relay reports its limits in `GET /v0/circle`. An append whose `Content-Length` is over the
-envelope limit is refused (`422 too_large`) before its body is read, and one with no length is
-refused as soon as the bytes read pass it. `POST /v0/mail` reads its body under the same limit,
+envelope limit is refused (`422 too_large`) on that length, none of its body kept, and one with no
+length is refused as soon as the bytes read pass it. The relay reads and discards up to 1 MiB of a
+refused body before it answers, so a caller still sending reads the refusal; past that it cancels the
+body, and the caller may see the connection close instead. `POST /v0/mail` reads its body under the same limit,
 before the request is authenticated, and answers `422 too_large` past it; `POST /v0/links/<id>`
 reads at most 4 KiB of form and renders the refused page past it. A deployed relay also caps `POST /v0/envelopes` per client
 address (120 a minute), answering `429 rate_limited` past it; a node retries a 429 later.

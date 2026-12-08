@@ -1,6 +1,6 @@
 // The capped body reader every route that reads a caller's or a channel's body shares (src/body.ts).
 import { describe, expect, it } from "vitest";
-import { readCapped } from "../src/body.ts";
+import { MAX_DISCARDED_BYTES, readCapped, readRequest } from "../src/body.ts";
 
 class Over extends Error {
   constructor(readonly max: number, readonly bytes: number | undefined) {
@@ -53,5 +53,43 @@ describe("readCapped", () => {
       expect(seen.pulled).toBeLessThan(10);
       expect(seen.cancelled).toBe(true);
     }
+  });
+
+  it("reads a refused body it may discard to its end, declared or not", async () => {
+    for (const declared of ["200", null]) {
+      const { body, seen } = stream(8, 25);
+      const refused = await readCapped(body, declared, 100, tooLarge, 200).catch((e: unknown) => e);
+      expect(refused, String(declared)).toBeInstanceOf(Over);
+      expect(seen, String(declared)).toEqual({ pulled: 8, cancelled: false });
+    }
+  });
+
+  it("cancels a refused body longer than it may discard", async () => {
+    for (const declared of ["25000", null]) {
+      const { body, seen } = stream(1000, 25);
+      await expect(readCapped(body, declared, 100, tooLarge, 500)).rejects.toBeInstanceOf(Over);
+      expect(seen.pulled, String(declared)).toBeLessThan(25);
+      expect(seen.cancelled).toBe(true);
+    }
+  });
+
+  it("refuses a body whose caller stops sending while the rest is discarded", async () => {
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 6) return controller.error(new Error("gone"));
+        controller.enqueue(new Uint8Array(25));
+      },
+    });
+    await expect(readCapped(body, null, 100, tooLarge, 1000)).rejects.toBeInstanceOf(Over);
+  });
+
+  it("discards a request's refused body", async () => {
+    const { body, seen } = stream(8, 25);
+    const request = new Request("https://relay.test/", { method: "POST", body, headers: { "content-length": "200" } });
+    expect(200).toBeLessThan(MAX_DISCARDED_BYTES);
+    await expect(readRequest(request, 100, tooLarge)).rejects.toBeInstanceOf(Over);
+    expect(seen).toEqual({ pulled: 8, cancelled: false });
   });
 });

@@ -8,7 +8,7 @@
 // script at that domain's /install.sh (src/install.ts).
 import { bodyMatches, envelopeHash, verifyEnvelope, type SignedEnvelope } from "../../conformance/src/envelope.ts";
 import { Fold } from "../../conformance/src/fold.ts";
-import { append, appendRaw, parseSigned, readBody, throttle } from "./append.ts";
+import { appendRaw, parseSigned, readBody, throttle } from "./append.ts";
 import { app, APP_PREFIX, appFor } from "./app.ts";
 import { addressOf, baseOf, checkState, circlePath, databaseFor, forgetFounding, found, homeRow, hostedRow, inviteCircle, recordUnprefixed, reopen, unfound, type HostedRow } from "./circles.ts";
 import { ensureCircle } from "./db.ts";
@@ -38,10 +38,10 @@ export function decodePath(segment: string): string {
   }
 }
 
-/** One circle's routes, [path] being the part after its address. */
-async function route(relay: Relay, request: Request, url: URL, path: string): Promise<Response> {
+/** One circle's routes, [path] being the part after its address; [raw] is an append's body, already read. */
+async function route(relay: Relay, request: Request, url: URL, path: string, raw: string | undefined): Promise<Response> {
   const { method } = request;
-  if (method === "POST" && path === "/v0/envelopes") return append(relay, request, url);
+  if (raw !== undefined) return appendRaw(relay, request, url, raw);
   if (method === "GET" && path === "/v0/envelopes") return page(relay, request, url);
   if (method === "GET" && path === "/v0/circle") return circle(relay, request, url);
   if (method === "GET" && path.startsWith(INVITES) && path.length > INVITES.length) {
@@ -100,10 +100,11 @@ async function circleRequest(context: Context, root: string, path: string): Prom
     throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}`);
   }
   checkState(row, context.request.method === "POST");
-  // An append keeps its body for a founding, should the store turn out closed after the route read it.
-  const again = context.request.method === "POST" && path === "/v0/envelopes" ? context.request.clone() : undefined;
+  // An append's body is read here, once, and kept for a founding should the store turn out closed. A
+  // clone of the request would instead buffer whatever of a refused body is read and thrown away.
+  const raw = context.request.method === "POST" && path === "/v0/envelopes" ? await readBody({ limits: limitsOf(context.env) }, context.request) : undefined;
   try {
-    return await route(await relayFor(context, row), context.request, context.url, path);
+    return await route(await relayFor(context, row), context.request, context.url, path, raw);
   } catch (error) {
     // The row was read before a failed founding's undoing deleted it, and the store is closed: the
     // circle is not hosted. The row goes now if its own delete has not run, and an append is taken as
@@ -111,7 +112,7 @@ async function circleRequest(context: Context, root: string, path: string): Prom
     const mark = closedFounding(error);
     if (mark === undefined) throw error;
     await forgetFounding(context.env, root, mark);
-    if (again !== undefined) return foundCircle({ ...context, request: again }, root, false);
+    if (raw !== undefined) return foundWith(context, root, raw, false);
     throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}: its founding was undone`);
   }
 }
@@ -123,10 +124,13 @@ async function circleRequest(context: Context, root: string, path: string): Prom
  * log, so a root the store would refuse costs no registry row and no store. A store that still
  * refuses it closes the circle again, when this request opened it.
  */
-async function foundCircle(context: Context, root: string, retry = true): Promise<Response> {
-  const { env, request, now } = context;
-  const limits = limitsOf(env);
-  const raw = await readBody({ limits }, request);
+async function foundCircle(context: Context, root: string): Promise<Response> {
+  return foundWith(context, root, await readBody({ limits: limitsOf(context.env) }, context.request), true);
+}
+
+/** [foundCircle] of a body already read. */
+async function foundWith(context: Context, root: string, raw: string, retry: boolean): Promise<Response> {
+  const { env, now } = context;
   const signed = parseSigned(raw);
   // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and every relay refusal names its wire code as a string (src/errors.ts)
   if (envelopeHash(signed.envelope) !== root) throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}; only its root may open it`);

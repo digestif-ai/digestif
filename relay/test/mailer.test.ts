@@ -166,7 +166,8 @@ describe("POST /v0/mail", () => {
     const streamed = await SELF.fetch(`${ADDRESS}/v0/mail`, { method: "POST", body });
     expect(streamed.status).toBe(422);
     expect(await streamed.json()).toEqual([expect.objectContaining({ code: "too_large" })]);
-    expect(sent).toBeLessThan(limit * 4);
+    // The rest is read and thrown away before the answer, so the caller can read it (src/body.ts). ISS-296752
+    expect(sent).toBeGreaterThan(limit * 4);
     expect(resend.sent).toHaveLength(0);
   });
 
