@@ -633,6 +633,48 @@ let stopped_mail_names_the_relay () =
     "a digest again" None (Option.get (ok p.digest)).stopped;
   Alcotest.(check (option string)) "nothing to say" None (unsealable ())
 
+(* DIG-858: a stop that ends in a pass with nothing to send, which writes no digest, and then comes
+   back is a second stop with its own name; later passes of one stop keep its name. *)
+let a_second_relay_stop_is_its_own () =
+  let c = make_circle () in
+  ready c;
+  let node = c.host.node in
+  let x25519 = Keys.encode_x25519 (Mail_crypto.X25519.public c.mailer_priv) in
+  let start = Unix.gettimeofday () in
+  let relay_names ~after ?hybrid_key () =
+    ignore
+      (ok
+         (Node.write node
+            ~created_at:(Time_fmt.of_unix (start +. after))
+            ~kind:"relay"
+            (Bodies.make_relay ~url:mailing ~mailer:true ~encryption_key:x25519
+               ?hybrid_key ())))
+  in
+  let silent : Relay_client.transport =
+   fun ~meth ~url ~headers ~body ->
+    if meth = "GET" && url = mailing ^ "/v0/relay" then
+      Error "the relay reports no key"
+    else c.net ~meth ~url ~headers ~body
+  in
+  let write ~after =
+    Daily_digest.write ~transport:silent node ~now:(start +. after)
+  in
+  let stop ~after =
+    Alcotest.(check bool) "no digest" true (Result.is_error (write ~after));
+    Option.get (Mail_stopped.unsealable node.log)
+  in
+  relay_names ~after:60. ();
+  let first = stop ~after:61. in
+  Alcotest.(check string) "one stop, one name" first (stop ~after:62.);
+  relay_names ~after:120.
+    ~hybrid_key:(Keys.encode_xwing c.mailer_hybrid.hybrid_public)
+    ();
+  Alcotest.(check bool)
+    "nothing to send" true
+    (Option.is_none (ok (write ~after:121.)));
+  relay_names ~after:180. ();
+  Alcotest.(check bool) "a new name" true (first <> stop ~after:181.)
+
 let digest_end_to_end () =
   let c = make_circle () in
   ready c;
@@ -2327,6 +2369,8 @@ let () =
             stopped_mail_tells_the_member_once;
           Alcotest.test_case "a relay with no hybrid key is named" `Quick
             stopped_mail_names_the_relay;
+          Alcotest.test_case "a second relay stop is its own" `Quick
+            a_second_relay_stop_is_its_own;
           Alcotest.test_case "a relay's hybrid key is republished" `Quick
             hybrid_relay_republished;
           Alcotest.test_case "a note's line is its content" `Quick

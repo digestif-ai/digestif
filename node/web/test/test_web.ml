@@ -1209,7 +1209,8 @@ let mail_stopped_notice () =
     list (snd (call n c "items?limit=200"))
     |> List.filter (fun i -> s "subject" i = "mail_stopped")
   in
-  M.set_unsealable n ~relay ~last:None;
+  let now = Unix.gettimeofday () in
+  M.set_unsealable n ~relay ~now;
   raise ();
   raise ();
   let id =
@@ -1228,7 +1229,13 @@ let mail_stopped_notice () =
   M.sealable n;
   raise ();
   let _, j = call n c ("items/" ^ id) in
-  Alcotest.(check string) "settled" "resolved" (s "done" j)
+  Alcotest.(check string) "settled" "resolved" (s "done" j);
+  (* DIG-858: the next stop is told too, with no digest written in between. *)
+  M.set_unsealable n ~relay ~now:(now +. 60.);
+  raise ();
+  Alcotest.(check int)
+    "a notice for the second stop" 1
+    (List.length (List.filter (fun i -> s "id" i <> id) (notices ())))
 
 (* ISS-88004 (DES-85466, an invite takes effect): an invite every admin signed is put in front of the
    admin whose node wrote its dinner, as a local notice carrying the email to send, raised once,

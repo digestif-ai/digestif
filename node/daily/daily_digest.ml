@@ -686,7 +686,7 @@ let stopped ?(transport = Relay_client.curl) (node : Node.t) ~now ~to_ ~cause
         (* A machine with no hybrid key can seal the member no notice either; its pages and
            health already say so (DIG-689). *)
         if cause = Mail_stopped.No_hybrid_at_relay then
-          Mail_stopped.set_unsealable node ~relay:url ~last;
+          Mail_stopped.set_unsealable node ~relay:url ~now;
         Error reason
     | Some mailer_key ->
         let* digest =

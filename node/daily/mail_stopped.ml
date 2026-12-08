@@ -21,13 +21,17 @@ let k_at = "mail_stopped_at"
 let k_digest = "mail_stopped_digest"
 let title = "Your mail has stopped"
 
-(* The mailing relay no mail could be sealed to and the time of the last digest before it, which
-   name one stop; kept until a digest can be sealed to a relay again. *)
+(* The mailing relay no mail could be sealed to and the time of the first pass that found it so,
+   which name one stop; kept until a digest can be sealed to a relay again. A stop after that is
+   named by its own time, whether or not a digest was written in between. DIG-858 *)
 let k_unsealable = "mail_stopped_unsealable"
+let relay_of stop = List.hd (String.split_on_char ' ' stop)
 
-let set_unsealable (node : Node.t) ~relay ~last =
-  Log.set_config node.log k_unsealable
-    (relay ^ " " ^ Option.value last ~default:"")
+let set_unsealable (node : Node.t) ~relay ~now =
+  match Log.get_config node.log k_unsealable with
+  | Some stop when relay_of stop = relay -> ()
+  | _ ->
+      Log.set_config node.log k_unsealable (relay ^ " " ^ Time_fmt.of_unix now)
 
 let sealable (node : Node.t) = Log.unset_config node.log k_unsealable
 let unsealable (log : Log.t) = Log.get_config log k_unsealable
@@ -75,8 +79,7 @@ let lines ~host ~relay = function
 
 (* The words of the node's notice for the stop [stop] ([unsealable]): why, naming its relay. *)
 let relay_detail stop =
-  let relay = List.hd (String.split_on_char ' ' stop) in
-  String.concat " " (lines ~host:"" ~relay No_hybrid_at_relay)
+  String.concat " " (lines ~host:"" ~relay:(relay_of stop) No_hybrid_at_relay)
 
 (* The mail request of [digest] was given up unsent: if it was the notice's, the member was told
    nothing, so the next pass writes it again. *)
