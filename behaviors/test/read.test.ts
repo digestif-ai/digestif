@@ -71,6 +71,8 @@ let posted: { reviews: { hash: string; review: string }[]; answers: { item: stri
 let nodeRecords: boolean;
 /** Every POST /inbox_agent/retries body: one press's reply (DIG-825). */
 let retryReplies: { request: number; text: string }[];
+/** Every POST /inbox_agent/work body (DIG-851). */
+let workPosts: { work: { link: string; status: string }[] }[];
 /** The HTTP status each next POST /inbox_agent/retries is answered with; 200 once it is empty. */
 let retryStatuses: number[];
 
@@ -119,6 +121,7 @@ beforeEach(async () => {
   posted = [];
   retryReplies = [];
   retryStatuses = [];
+  workPosts = [];
   nodeRecords = true;
   quiet = null;
   messages = {};
@@ -189,6 +192,13 @@ beforeEach(async () => {
       req.on("end", () => {
         retryReplies.push(JSON.parse(body) as { request: number; text: string });
         res.statusCode = retryStatuses.shift() ?? 200;
+        res.end("{}");
+      });
+    } else if (u.pathname === "/api/v0/inbox_agent/work" && req.method === "POST") {
+      let body = "";
+      req.on("data", (b: Buffer) => (body += b));
+      req.on("end", () => {
+        workPosts.push(JSON.parse(body) as (typeof workPosts)[number]);
         res.end("{}");
       });
     } else if (u.pathname === "/api/v0/brief") {
@@ -780,6 +790,18 @@ test("a draft reply asked for to the member's own note, or one gone, runs no age
   assert.equal(await runRead({ ctx, log: () => {} }), 0);
   assert.equal(inboxRuns().length, 0);
   assert.equal(posted.length, 0);
+});
+
+test("filed work the node asks about is read by one run with the shell and reported, and what it cannot read is not (DIG-851)", async () => {
+  const work_links = ["acme/digestif#12", "KEY-7", "https://evil.example/1"];
+  const ctx = parseReadContext(JSON.stringify({ ...context(), work_links, read_circle: false }));
+  writeFileSync(answerFile, JSON.stringify({ work: [{ link: "acme/digestif#12", status: "merged" }, { link: "KEY-7", status: "shipped" }, { link: "other#1", status: "open" }] }));
+  assert.equal(await runRead({ ctx, log: () => {} }), 0);
+  assert.deepEqual(workPosts, [{ work: [{ link: "acme/digestif#12", status: "merged" }] }]);
+  const runs = inboxRuns();
+  assert.equal(runs.length, 1, "one status run, no reading of the circle");
+  assert.equal(runs[0]!.args[runs[0]!.args.indexOf("--tools") + 1], "Bash");
+  assert.ok(!runs[0]!.stdin.includes("evil.example"), "a link off the Inbox prompt's trackers is never asked about");
 });
 
 test("draft_replies must be a list of hashes", () => {

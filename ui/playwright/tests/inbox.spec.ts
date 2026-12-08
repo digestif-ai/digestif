@@ -477,7 +477,13 @@ test('a credit is one row per idea, linking the work, with one link to its messa
         path: undefined,
         address: undefined,
         ideas: [
-          { title: 'Back off retries', link: 'acme/digestif#12', quote: 'the loader retries in a tight loop' },
+          {
+            title: 'Back off retries',
+            link: 'acme/digestif#12',
+            quote: 'the loader retries in a tight loop',
+            work_status: 'merged',
+            work_status_at: '2026-11-03T12:00:00.000Z'
+          },
           { title: 'Test the read ceiling', link: 'KEY-7', taken: 'The ceiling is untested.' }
         ]
       }
@@ -498,5 +504,8 @@ test('a credit is one row per idea, linking the work, with one link to its messa
   await expect(ideas.first().getByTestId('credit-idea-quote')).toHaveText('the loader retries in a tight loop');
   await expect(ideas.nth(1)).toContainText('KEY-7');
   await expect(ideas.nth(1).getByTestId('credit-idea-taken')).toHaveText('The ceiling is untested.');
+  // DIG-851: where each idea's work stands, and, with nothing reported, no status at all.
+  await expect(ideas.first().getByTestId('credit-idea-status')).toHaveText(/^Merged\s*since Nov 3$/);
+  await expect(ideas.nth(1).getByTestId('credit-idea-status')).toHaveText('Status not reported');
   await expect(page.getByTestId('item-detail')).toHaveCount(0);
 });

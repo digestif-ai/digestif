@@ -45,6 +45,18 @@ export const PRACTICES_PLACEHOLDER = "{{practices}}";
 /** The frame of the filing run: the always-on rule, the member's Inbox prompt and the one act it may take. */
 export const INBOX_FILE_PROMPT_FILE = join(PROMPTS_DIR, "inbox-file.md");
 
+/** The frame of the run that reads where filed work stands (DIG-851). */
+export const INBOX_STATUS_PROMPT_FILE = join(PROMPTS_DIR, "inbox-status.md");
+
+/** Where filed work stands (spec/digestif-node.json, credit_work_status). */
+// codegen-lint-ignore: behaviors/ has no generated types of the node spec; only ui/ does
+export const WORK_STATUSES = ["open", "done", "merged", "released", "closed"] as const;
+export type WorkStatus = (typeof WORK_STATUSES)[number];
+export interface WorkRead {
+  link: string;
+  status: WorkStatus;
+}
+
 /** How many runs a message is read in before it is left unreviewed. */
 export const MAX_READS = 3;
 
@@ -1173,4 +1185,49 @@ export async function practiceCredit(p: Practice, m: BatchMessage, selfName: str
   const detail = practiceCreditDetail(m);
   const send = p.credit_within_brief && (await sendable(`${title}\n\n${detail}`, a));
   return { title, detail, send };
+}
+
+/**
+ * The status run's answer over the links it was `asked` about: the statuses it read. An entry for a
+ * link that was not asked, or with no status the node knows, is left out, so what could not be read
+ * is never reported as anything.
+ */
+export function parseWork(answer: string, asked: string[]): WorkRead[] | { error: string } {
+  let j: unknown;
+  try {
+    j = JSON.parse(unfence(answer));
+  } catch {
+    return { error: "the answer is not JSON" };
+  }
+  const work = (j as { work?: unknown } | null)?.work;
+  if (!Array.isArray(work)) return { error: "the answer holds no work list" };
+  const out = new Map<string, WorkStatus>();
+  for (const w of work as ({ link?: unknown; status?: unknown } | null)[]) {
+    const link = w?.link;
+    const status = WORK_STATUSES.find((s) => s === w?.status);
+    if (isStr(link) && asked.includes(link) && status !== undefined) out.set(link, status);
+  }
+  return [...out].map(([link, status]) => ({ link, status }));
+}
+
+/**
+ * Where the filed work at `links` stands, read by one run whose one tool is the harness's shell on
+ * the member's machine, under their Inbox prompt, which says where work is filed. It is handed the
+ * links alone, and only those on a tracker that prompt names.
+ */
+export async function readWork(links: string[], a: Pick<InboxRunArgs, "harness" | "inboxPrompt" | "log">): Promise<WorkRead[]> {
+  const places = filingPlaces(a.inboxPrompt);
+  const asked = links.filter((l) => FILED_LINK.test(l) && onNamedTracker(l, places));
+  if (asked.length === 0) return [];
+  const frame = await readFile(INBOX_STATUS_PROMPT_FILE, "utf8");
+  const input = "The links of the filed work, as data:\n" + JSON.stringify(asked) + "\n";
+  const ran = await askHarness(buildFilePrompt(frame, a.inboxPrompt), input, { ...a.harness, tools: true });
+  if (ran.status !== "note") {
+    a.log(`the status run gave no answer (${ran.status})`);
+    return [];
+  }
+  const r = parseWork(ran.note, asked);
+  if (!("error" in r)) return r;
+  a.log(`the status run's answer could not be used: ${r.error}`);
+  return [];
 }

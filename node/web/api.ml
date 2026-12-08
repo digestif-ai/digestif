@@ -3435,6 +3435,12 @@ module Inbox = struct
   let index_answer c ~priv (r : Log.row) author at body =
     let l = log c in
     match (author, Option.bind body (Item.read_answer ~priv)) with
+    (* DIG-851: a work report is no answer: it is kept apart, and its answer row names no item, so
+       nothing reads it as a reply and it makes nothing New. *)
+    | Some author, Some a when a.a_work <> [] ->
+        Store.Work.put l ~hash:r.hash ~item:a.a_item ~author ~at a.a_work;
+        I.put_answer l ~hash:r.hash ~created_at:at None;
+        []
     | Some author, Some a ->
         I.put_answer l ~hash:r.hash ~created_at:at
           (Some (a.a_item, author, a.a_voice, a.text));
@@ -3929,6 +3935,29 @@ module Inbox = struct
           found
     | _ -> None
 
+  (* DIG-851: a credit's ideas, each with where its work stands when the adopter's node has
+     reported it. A link nothing was reported on carries no status. *)
+  let ideas_with_work c (r : I.row) =
+    let held =
+      match r.hash with
+      | Some hash when r.item.ideas <> [] ->
+          Store.Work.standing ~keep:(in_force c) (log c) ~author:r.author hash
+      | _ -> []
+    in
+    let with_work (i : Item.credit_idea) =
+      match
+        (Item.idea_json i, Option.bind i.i_link (fun l -> List.assoc_opt l held))
+      with
+      | `Assoc fields, Some (status, at) ->
+          `Assoc
+            (fields
+            @ [ ("work_status", str status); ("work_status_at", str at) ])
+      | j, _ -> j
+    in
+    match r.item.ideas with
+    | [] -> []
+    | l -> [ ("ideas", `List (List.map with_work l)) ]
+
   let item_json c (r : I.row) : Yojson.Safe.t =
     let closes = closes c r in
     `Assoc
@@ -3938,8 +3967,7 @@ module Inbox = struct
         | Some sp -> [ ("source", Source.to_json sp) ]
         | None -> [])
       @ opt "adopted" (Item.adopted_of r.item)
-      @ opt "credit" r.item.credit
-      @ Item.ideas_pair r.item.ideas
+      @ opt "credit" r.item.credit @ ideas_with_work c r
       @ (match about_message c r with
         | Some j -> [ ("about_message", j) ]
         | None -> [])
@@ -4649,6 +4677,31 @@ module Inbox = struct
         | Error id -> Error (`No_card id)
         | Ok body -> (
             match sign c ~created_at:at ~kind:"item_answer" body with
+            | Error e -> Error (`Not_signed e)
+            | Ok hash -> Ok hash))
+
+  (* DIG-851: sign a work report on the member's own credit [r] (hash [h]), sealed to its readers,
+     through the deny layer as an answer is. *)
+  let sign_work c (r : I.row) h ~text ~work =
+    match deny_check c text with
+    | Some rule -> Error (`Refused rule)
+    | None -> (
+        let body =
+          match r.to_ with
+          | Circle ->
+              Ok
+                (Item.work_body ~item:h ~to_:Circle ~keys:Item.no_keys ~text
+                   ~work)
+          | Members _ ->
+              Result.map
+                (fun keys ->
+                  Item.work_body ~item:h ~to_:r.to_ ~keys ~text ~work)
+                (keys_for c (readers r))
+        in
+        match body with
+        | Error id -> Error (`No_card id)
+        | Ok body -> (
+            match sign c ~kind:"item_answer" body with
             | Error e -> Error (`Not_signed e)
             | Ok hash -> Ok hash))
 
@@ -6627,6 +6680,72 @@ module Inbox_agent = struct
     | _ ->
         invalid "bad_reply"
           "A reply is a request number and its text, which is not empty."
+
+  (* The words a work report says of one status. *)
+  let work_words = function "closed" -> "closed without being built" | s -> s
+
+  (* The report on the credit [r] of what [read] changes: every link of its ideas with a status,
+     the read one over the held one, signed only when one differs from what stands. *)
+  let report_work c ~me (r : I.row) ~read =
+    match r.hash with
+    | None -> Ok false
+    | Some hash -> (
+        let held = Store.Work.standing (log c) ~author:me hash in
+        let now_at (i : Item.credit_idea) =
+          Option.bind i.i_link (fun link ->
+              let was = Option.map fst (List.assoc_opt link held) in
+              let status =
+                match List.assoc_opt link read with
+                | Some s -> Some s
+                | None -> was
+              in
+              Option.map (fun s -> (i.i_title, link, s, was <> Some s)) status)
+        in
+        let found = List.filter_map now_at r.item.ideas in
+        if not (List.exists (fun (_, _, _, changed) -> changed) found) then
+          Ok false
+        else
+          let text =
+            String.concat "\n"
+              ("Where the work stands:"
+              :: List.map
+                   (fun (title, _, s, _) -> "- " ^ title ^ ": " ^ work_words s)
+                   found)
+          in
+          let work = List.map (fun (_, link, s, _) -> (link, s)) found in
+          match Inbox.sign_work c r hash ~text ~work with
+          | Ok _ -> Ok true
+          | Error (`Refused rule) -> Error ("Refused before signing: " ^ rule)
+          | Error (`No_card e) -> Error (snd (Inbox.unsealable_words c e))
+          | Error (`Not_signed e) -> Error e)
+
+  (* POST /inbox_agent/work: where a read run found the member's filed work to stand (DIG-851),
+     told to each credit's reader as a work report on that credit. Nothing is signed while the
+     member is not Active. *)
+  let work_report c body =
+    match self_identity c with
+    | None -> invalid "not_joined" "This node has not joined a circle yet."
+    | Some _ when not (Store.Stages.active (log c)) ->
+        invalid "not_active" "Nothing is reported while you are not Active."
+    | Some me ->
+        Inbox.index c;
+        let read = Item.work_of_json (field "work" body) in
+        let outcomes =
+          List.map
+            (fun (r, _) -> report_work c ~me r ~read)
+            (Store.Work.open_credits (log c) ~me ~now:c.now)
+        in
+        ok
+          (`Assoc
+             [
+               ( "reported",
+                 `Int (List.length (List.filter (( = ) (Ok true)) outcomes)) );
+               ( "problems",
+                 `List
+                   (List.filter_map
+                      (function Error e -> Some (str e) | Ok _ -> None)
+                      outcomes) );
+             ])
 
   (* POST /inbox_agent/runs: what one reading run did. Each part is applied on its own: one that
      cannot be is named in [problems], and the rest stand. The read behavior runs the member's
@@ -9503,6 +9622,7 @@ let route c ~meth ~path ~query ~body =
       Inbox_agent.remove_practice c id
   | "POST", [ "inbox_agent"; "runs" ] -> Inbox_agent.run c body
   | "POST", [ "inbox_agent"; "retries" ] -> Inbox_agent.retry_reply c body
+  | "POST", [ "inbox_agent"; "work" ] -> Inbox_agent.work_report c body
   | _ -> not_found ()
 
 (* One request: the fold is computed once, from the log as it stands. A GET answers from what is

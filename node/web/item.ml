@@ -116,6 +116,16 @@ type credit_idea = {
   i_quote : string option;
 }
 
+(* DIG-851: where the work filed for a credit's idea stands, as the adopter's tracker says it.
+   [done] is finished work on a tracker that knows no merge, [closed] work that will not be done;
+   [released] is said only by a tracker or repository that has releases. *)
+(* codegen-lint-ignore: the wire's values, which node/ reads as strings; it generates no types of
+   the node spec *)
+let work_statuses = [ "open"; "done"; "merged"; "released"; "closed" ]
+
+(* The statuses nothing follows, so the work is read no more. *)
+let work_final status = status = "released" || status = "closed"
+
 type t = {
   kind : string;
   subject : string option;
@@ -224,6 +234,27 @@ let ideas_of_json = function
 let ideas_pair = function
   | [] -> []
   | l -> [ ("ideas", `List (List.map idea_json l)) ]
+
+(* The [(link, status)] pairs of a work report; an entry with no link or a status this node does
+   not know is left out. *)
+let work_of_json = function
+  | Some (`List l) ->
+      List.filter_map
+        (fun j ->
+          match (str_field "link" j, str_field "status" j) with
+          | Some link, Some status
+            when String.trim link <> "" && List.mem status work_statuses ->
+              Some (String.trim link, status)
+          | _ -> None)
+        l
+  | _ -> []
+
+let work_json l : Yojson.Safe.t =
+  `List
+    (List.map
+       (fun (link, status) ->
+         `Assoc [ ("link", `String link); ("status", `String status) ])
+       l)
 
 let to_json t : Yojson.Safe.t =
   `Assoc
@@ -416,6 +447,16 @@ let answer_body ~item ~to_ ~keys ~text ~voice =
   follow_body ~item ~to_ ~keys
     [ ("text", `String text); ("voice", `String voice) ]
 
+(* DIG-851: a work report on a credit: an item_answer whose [work] says where each filed link
+   stands, with the same said in [text] for a node that does not read the field. *)
+let work_body ~item ~to_ ~keys ~text ~work =
+  follow_body ~item ~to_ ~keys
+    [
+      ("text", `String text);
+      ("voice", `String "agent");
+      ("work", work_json work);
+    ]
+
 let close_body ~item ~to_ ~keys ~closed ?answer ~voice () =
   follow_body ~item ~to_ ~keys
     ([ ("closed", `Bool closed) ]
@@ -456,7 +497,13 @@ let read_follow ~priv body =
       | None -> Some (item, body)
       | Some _ -> Option.map (fun j -> (item, j)) (open_sealed ~priv body))
 
-type answer = { a_item : string; text : string; a_voice : string }
+type answer = {
+  a_item : string;
+  text : string;
+  a_voice : string;
+  a_work : (string * string) list;
+      (** a work report's statuses (DIG-851); empty on a reply *)
+}
 
 let read_answer ~priv body =
   Option.bind (read_follow ~priv body) (fun (item, j) ->
@@ -467,6 +514,7 @@ let read_answer ~priv body =
               a_item = item;
               text;
               a_voice = voice_of ~allowed:[ "person"; "agent" ] j;
+              a_work = work_of_json (get "work" j);
             }
       | None -> None)
 

@@ -273,8 +273,8 @@ let edits_json (log : Log.t) (vs : Store.Notes.version list) : Yojson.Safe.t =
            ])
        vs)
 
-let context ?log ?(edits = `Null) ?drafts ?(retries = []) ?revise ~hook ~dir
-    ~digestif ~api ~sources ~now ~deadline () : Yojson.Safe.t =
+let context ?log ?(edits = `Null) ?drafts ?(retries = []) ?(work = []) ?revise
+    ~hook ~dir ~digestif ~api ~sources ~now ~deadline () : Yojson.Safe.t =
   let strings l = `List (List.map (fun s -> `String s) l) in
   let record_fields (s : Store.source) =
     match log with
@@ -307,6 +307,8 @@ let context ?log ?(edits = `Null) ?drafts ?(retries = []) ?revise ~hook ~dir
                        ])
                    l) );
           ])
+    (* DIG-851: the filed links whose work the run reads where it stands, once a day. *)
+    @ (if work = [] then [] else [ ("work_links", strings work) ])
     (* DIG-133: the waiting note a revise run may hand a revised version to, and the command
        sources whose failure it waits on. *)
     @ (match revise with
@@ -597,8 +599,14 @@ let spawn ?(now = Unix.gettimeofday ()) ?(read_circle = true) ?revise t h =
             (Store.Retries.hand t.node.log ~at:(Time_fmt.of_unix now))
         else []
       in
+      let work =
+        match (h, Log.get_config t.node.log Node.k_identity) with
+        | Read, Some me when Store.Stages.active t.node.log ->
+            Store.Work.hand t.node.log ~me ~now
+        | _ -> []
+      in
       let ctx =
-        context ~log:t.node.log ~edits ?drafts ~retries ?revise ~hook:h
+        context ~log:t.node.log ~edits ?drafts ~retries ~work ?revise ~hook:h
           ~dir:t.node.dir ~digestif:t.digestif ~api
           ~sources:(chosen_sources t.node.log)
           ~now ~deadline ()
@@ -1032,6 +1040,14 @@ let nightly_can_start t =
 let nightly_run_wanted t =
   Store.nightly_run_requested t.node.log && nightly_can_start t
 
+(* DIG-851: whether filed work is due to be read, which starts a read run of its own. *)
+let work_due (log : Log.t) ~now =
+  Store.Stages.active log
+  &&
+  match Log.get_config log Node.k_identity with
+  | Some me -> Store.Work.due log ~me ~now <> []
+  | None -> false
+
 (* What a pass of `digestif run` spawns: the nightly behavior when it is due and no note waits (a
    note is written once and waits, and while it waits note time writes nothing), the revise
    behavior when the waiting note's source retry is due (revise_due), the check behavior
@@ -1075,8 +1091,10 @@ let spawn_due ~now t =
         Store.Stages.set_read_more log false;
         [ (Read, true) ]
       end
-      else if Store.Reviews.drafts_waiting log || Store.Retries.waiting log then
-        [ (Read, false) ]
+      else if
+        Store.Reviews.drafts_waiting log
+        || Store.Retries.waiting log || work_due log ~now
+      then [ (Read, false) ]
       else []
     else []
   in

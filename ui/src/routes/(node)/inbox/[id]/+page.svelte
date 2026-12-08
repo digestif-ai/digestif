@@ -377,7 +377,7 @@
   </form>
 {:else if heading}
   {#if item.adopted === CreditAdopted.AsHowAgentWorks}<p class="mb-3 text-sm">Taken into how their agent works.</p>{/if}
-  <CreditIdeas {ideas} />
+  <CreditIdeas {ideas} sent={item.status !== ItemStatus.Draft} />
 {:else if item.detail !== '' || item.closed || (item.about && !item.source) || item.deadline_at || item.link}
   <article class="dg-card p-4">
     {#if item.detail !== ''}<p

@@ -775,6 +775,27 @@ item the member wrote to themselves alone with `to_self`. A reply signed by an e
 in `GET /items/:id` and shows it on no page. It fails nothing. On the member's own notice or choice
 it marks the item New and counts the reply as an answer, so once they open it the item is Done.
 
+### Work reports
+
+A **work report** says where the work filed for an `as_work` credit's ideas stands. It is an
+`item_answer` on the credit by the credit's own author, whose plaintext carries `work` beside `text`
+and `voice` `agent`: `{ "text": "Where the work stands:\n- <title>: merged", "voice": "agent",
+"work": [ { "link": "<an idea's link>", "status": "merged" } ] }`. `status` is `open`, `done`
+(finished, on a tracker that shows no merged change), `merged`, `released` (a release holds it; never
+said where there are no releases) or `closed` (closed without being built); an entry with any other
+status is ignored. A report lists every idea link with a known status, and for each link the newest
+report stands.
+
+A node reads an answer carrying `work` as a report and never as a reply: it is listed in no
+conversation, makes nothing New and counts as no activity. Only reports by the item's author count,
+and a link nothing was reported on has no status: a reader says so and shows none. A node that does
+not read `work` shows `text` as a reply.
+
+The adopter's node writes them, since only it can read the adopter's tracker. Once a day while
+Active it asks its read behavior about the links of the credits it sent in the last 60 days that are
+not `released` or `closed`, and signs a report on a credit only when a status differs from the last
+one it signed.
+
 ### Picks
 
 A pick on a choice is a **decision** whose body names the choice:

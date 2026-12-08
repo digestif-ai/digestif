@@ -356,6 +356,14 @@ Inbox agent, Log as its page, where the run's log reads on the member's own mach
 since its words carry the error; a later failure of the same streak rewords it in place, and the
 run that next succeeds closes the problem and with it the notice. ISS-85467
 
+The author comes back to ask what became of the work, and their node cannot read the member's
+tracker. So the member's node, once a day, asks one agent run with the shell, under their Inbox
+prompt and handed the links alone, where each filed piece stands, and tells the author what changed
+as a work report on the credit (protocol.md, Work reports). Each idea's row then reads Open, Done,
+Merged, Released or Closed unbuilt, and since when, or says the status was not reported. Nothing
+reaches the member to decide: the report carries statuses of links the credit already told, nothing
+is sent while they are not Active, and a link that cannot be read is reported as nothing.
+
 **A nightly that could not run.** A failed try is a problem in writing the note the moment it fails,
 and a try with another to come tells the member nothing. Once the date is over with no note, after
 its last try, at once when the try failed in a way no other mends (the agent signed out), or when

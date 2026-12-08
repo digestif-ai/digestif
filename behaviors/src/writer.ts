@@ -77,7 +77,7 @@ export interface WriterOptions {
   /**
    * Run with the harness's shell as its one tool, under the member's own permissions and sandbox,
    * rather than with none: the Inbox agent's filing run (docs/design.md, The Inbox agent), which runs
-   * the one command that files work. No file, web, MCP or sub-agent tool is offered, and the run
+   * the one command that files work, and its status run, which reads where filed work stands. No file, web, MCP or sub-agent tool is offered, and the run
    * starts in an empty directory like every other. Every other run has no tools.
    */
   tools?: boolean;

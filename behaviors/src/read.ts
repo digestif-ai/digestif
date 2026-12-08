@@ -15,7 +15,7 @@ import { AwakeClock } from "./awake.ts";
 import { readMembers, resolveContext } from "./context.ts";
 import { endNow } from "./end.ts";
 import { harnessOf, readConfig } from "./hook.ts";
-import { INBOX_PROMPT_FILE, MAX_READS, noticeTitles, practicesOf, retryFiling, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
+import { INBOX_PROMPT_FILE, MAX_READS, noticeTitles, practicesOf, readWork, retryFiling, runInbox, type BatchMessage, type Member, type OwnNote } from "./inbox.ts";
 import { hookStateDir, reportProblem, resolveProblem, USAGE_LIMIT_MARGIN_MS, usageLimitNext } from "./nightly.ts";
 import { agentOf, ALWAYS_ON_FILE, ALWAYS_ON_PLACEHOLDER, nodeApi, usageLimitDetail, type ApiAccess } from "./writer.ts";
 
@@ -29,6 +29,8 @@ export interface ReadContext {
   draftReplies: string[];
   /** The retries the member pressed on "Could not file" notices (DIG-825): each filed again, and its reply written back. */
   filingRetries: FilingRetry[];
+  /** The filed links whose work the node asks where it stands, once a day (DIG-851). */
+  workLinks: string[];
   /** False when the node ran this only for the draft replies: the circle is not read. */
   readCircle: boolean;
 }
@@ -72,6 +74,8 @@ export function parseReadContext(text: string): ReadContext {
     return typeof r === "object" && r !== null && Number.isInteger(r["request"]) && isStr(r["item"]) && r["item"] !== "" && isStr(r["hash"]) && r["hash"] !== "";
   };
   if (!Array.isArray(retries) || !retries.every(isRetry)) throw new ReadContextError("filing_retries must be a list of { request, item, hash }");
+  const workLinks = o["work_links"] ?? [];
+  if (!Array.isArray(workLinks) || !workLinks.every(isStr)) throw new ReadContextError("work_links must be a list of links");
   const readCircle = o["read_circle"] !== false;
   return {
     dataDir: o["data_dir"],
@@ -80,6 +84,7 @@ export function parseReadContext(text: string): ReadContext {
     deadline,
     draftReplies: drafts,
     filingRetries: retries.map((r) => ({ request: r.request, item: r.item, hash: r.hash })),
+    workLinks,
     readCircle,
   };
 }
@@ -425,7 +430,7 @@ export async function runRead(options: ReadOptions): Promise<number> {
     const known = new Set(state.seen.map((s) => s.hash));
     const pendingHashes = new Set(state.pending.map((p) => p.hash));
     const items = (await unreviewedItems(self)).filter((i) => i.hash !== undefined && !pendingHashes.has(i.hash));
-    if (ctx.draftReplies.length === 0 && ctx.filingRetries.length === 0 && fresh.length === 0 && items.every((i) => known.has(i.hash!)) && state.pending.length === 0) {
+    if (ctx.draftReplies.length === 0 && ctx.filingRetries.length === 0 && ctx.workLinks.length === 0 && fresh.length === 0 && items.every((i) => known.has(i.hash!)) && state.pending.length === 0) {
       await settle();
       say("nothing new");
       return 0;
@@ -600,6 +605,23 @@ export async function runRead(options: ReadOptions): Promise<number> {
       } catch (e) {
         if (e instanceof DeadlinePassed) throw e;
         log(`${press.item}: the retry failed: ${(e as Error).message}`);
+      }
+    }
+    // DIG-851: where the work filed for the circle's ideas stands, once a day when the node asks: one
+    // run reads every link and the node tells each credit's reader what changed. It counts against the
+    // day's budget and waits for a day with budget left; what cannot be read is reported as nothing.
+    if (ctx.workLinks.length > 0 && options.plan) (options.out ?? console.log)(`${ctx.workLinks.length} filed links to read where they stand`);
+    else if (ctx.workLinks.length > 0 && !over) {
+      try {
+        state.counters["agent_runs"] = (state.counters["agent_runs"] ?? 0) + 1;
+        saveState(stateDir, state);
+        const work = await readWork(ctx.workLinks, await agentArgs());
+        const told = work.length === 0 ? {} : ((await request("POST", "inbox_agent/work", {}, { work })) as { problems?: string[] });
+        for (const p of told.problems ?? []) log(`the node did not report: ${p}`);
+        log(`read where ${work.length} of ${ctx.workLinks.length} filed links stand`);
+      } catch (e) {
+        if (e instanceof DeadlinePassed) throw e;
+        log(`the filed work could not be read: ${(e as Error).message}`);
       }
     }
     if (!ctx.readCircle) {

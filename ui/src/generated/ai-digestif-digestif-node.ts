@@ -58,6 +58,14 @@ export enum CreditAdopted {
   AsHowAgentWorks = 'as_how_agent_works'
 }
 
+export enum CreditWorkStatus {
+  Open = 'open',
+  Done = 'done',
+  Merged = 'merged',
+  Released = 'released',
+  Closed = 'closed'
+}
+
 export enum DenyEntryKind {
   Name = 'name',
   Domain = 'domain',
@@ -519,6 +527,10 @@ export interface CreditIdea {
   taken?: string;
   /** The words of the message the idea is in, on one line. */
   quote?: string;
+  /** Where the work filed at link stands, as the adopter's node last reported it from their tracker. Absent when nothing was reported. */
+  work_status?: CreditWorkStatus;
+  /** When it was first reported at work_status. */
+  work_status_at?: ISODateTimeString;
 }
 
 export interface DenyEntry {

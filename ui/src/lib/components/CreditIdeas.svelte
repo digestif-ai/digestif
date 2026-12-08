@@ -1,16 +1,21 @@
 <script lang="ts">
   import type { CreditIdea } from '#generated/ai-digestif-digestif-node.ts';
-  import { reviewParts } from '#lib/items.ts';
+  import { noteDate } from '#lib/format.ts';
+  import { reviewParts, workStatus } from '#lib/items.ts';
   import Marked from './Marked.svelte';
+  import StatusBadge from './StatusBadge.svelte';
 
   // DIG-842: a credit's ideas, one row each: the idea, which opens the work filed for it, then the
   // message's words it came from, and what was taken when that says more. A tracker key opens
   // nowhere, so it stands beside the title as text.
+  // DIG-851: on a sent credit each filed idea ends with where its work stands, as the adopter's node
+  // last reported it; with nothing reported it says that, never a status.
   interface Props {
     ideas: CreditIdea[];
+    sent: boolean;
   }
 
-  let { ideas }: Props = $props();
+  let { ideas, sent }: Props = $props();
 
   const target = (link: string | undefined): string | undefined => {
     const parts = link === undefined ? [] : reviewParts(link);
@@ -29,6 +34,13 @@
       </p>
       {#if idea.quote}<p class="dg-muted mt-1" data-testid="credit-idea-quote"><Marked text={idea.quote} /></p>{/if}
       {#if idea.taken}<p class="mt-1" data-testid="credit-idea-taken"><Marked text={idea.taken} /></p>{/if}
+      {#if sent && idea.link}
+        {@const work = idea.work_status === undefined ? undefined : workStatus(idea.work_status)}
+        <p class="dg-muted mt-1 flex items-center gap-2 text-xs" data-testid="credit-idea-status">
+          {#if work && idea.work_status_at}<StatusBadge status={work} /><span>since {noteDate(idea.work_status_at)}</span>{:else}Status not
+            reported{/if}
+        </p>
+      {/if}
     </li>
   {/each}
 </ul>

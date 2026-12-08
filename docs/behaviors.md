@@ -99,6 +99,7 @@ The behavior is run with no arguments. Its stdin is one JSON object:
 | `first_note` | No note has been approved yet: every source reads the first note's reach. |
 | `draft_replies` | `read` only: the notes the member asked a draft reply to. Each the run does not answer is recorded failed when it exits. |
 | `filing_retries` | `read` only, when there is one: the presses of Try again on a "Could not file" notice (`POST /api/v0/items/:id/retry-filing`), each `{ request, item, hash }`: the request's number, the notice's item id and the note it is about. The run files the notice's failed ideas again (one filing lock with the read pass's own filing) and writes one reply for each press with `POST /api/v0/inbox_agent/retries` (`{ request, text }`); the node keeps it on this machine as one of the item's `retry.replies`, never signed. A press the run does not answer is recorded failed when it exits. |
+| `work_links` | `read` only, when there is one: the links of filed work the node asks about, at most once a day (protocol.md, Work reports). The run reads each where it stands with one agent run whose one tool is the shell, and posts what it could read with `POST /api/v0/inbox_agent/work` (`{ work: [{ link, status }] }`); the node signs a work report on each credit whose status changed. It counts against the day's budget, and a link it cannot read is left out. |
 | `read_circle` | `read` only: false when the node spawned it for `draft_replies` alone, and the circle is not read. |
 | `deadline` | When the node ends the run (below). |
 

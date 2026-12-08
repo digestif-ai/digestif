@@ -4058,6 +4058,140 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     |> List.filter_map row_of
 end
 
+(* DIG-851: where the work filed for a credit's ideas stands. One row per work report envelope (an
+   item_answer carrying [work]), kept apart from the answers so a report is never a reply: it makes
+   nothing New and is listed in no conversation. What stands is read from the reports by the
+   credit's own author. Which of this member's credits still have work to read, and when it was
+   last handed to a read run, decide the daily read. *)
+module Work = struct
+  let schema =
+    {|
+CREATE TABLE IF NOT EXISTS ui_item_work (
+  hash TEXT PRIMARY KEY,
+  item TEXT NOT NULL,
+  author TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  work TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ui_item_work_item ON ui_item_work (item, created_at);
+|}
+
+  let init (log : Log.t) = Log.check log.db (Sqlite3.exec log.db schema)
+
+  (* How often the work is read, how long after a credit it is read at all, and how many links one
+     read takes. *)
+  let every = 86_400.0
+  let within = 60.0 *. 86_400.0
+  let max_links = 30
+  let k_handed = "inbox_agent_work_handed_at"
+  let k_from = "inbox_agent_work_from"
+
+  let put (log : Log.t) ~hash ~item ~author ~at work =
+    Log.exec log
+      "INSERT OR REPLACE INTO ui_item_work (hash, item, author, created_at, \
+       work) VALUES (?, ?, ?, ?, ?)"
+      [
+        Log.s hash;
+        Log.s item;
+        Log.s author;
+        Log.s at;
+        Log.s (Yojson.Safe.to_string (Item.work_json work));
+      ]
+
+  (* What stands on the item [hash] by the reports of [author] that [keep] and no retract took
+     back: each link's newest status, and when it was first reported as that. *)
+  let standing ?(keep = fun (_ : Log.row) -> true) (log : Log.t) ~author hash =
+    Log.rows log
+      "SELECT hash, created_at, work FROM ui_item_work WHERE item = ? AND \
+       author = ? ORDER BY created_at, hash"
+      [ Log.s hash; Log.s author ]
+    |> List.fold_left
+         (fun held row ->
+           match row with
+           | [| h; at; work |]
+             when match Log.find log (Log.text h) with
+                  | Some r -> r.retracted_by = None && keep r
+                  | None -> false ->
+               Item.work_of_json
+                 (Some (Yojson.Safe.from_string (Log.text work)))
+               |> List.fold_left
+                    (fun held (link, status) ->
+                      match List.assoc_opt link held with
+                      | Some (s, _) when s = status -> held
+                      | _ ->
+                          (link, (status, Log.text at))
+                          :: List.remove_assoc link held)
+                    held
+           | _ -> held)
+         []
+
+  (* The member [me]'s sent as_work credits of the last [within] that name a link whose work is not
+     at a final status, newest first, each with those links. *)
+  let open_credits (log : Log.t) ~me ~now =
+    Items.select log ~now
+      "WHERE author = ?2 AND subject = 'credit' AND COALESCE(adopted, \
+       'as_work') = 'as_work' AND sent_at IS NOT NULL ORDER BY sent_at DESC"
+      [ Log.s me ]
+    |> List.filter_map (fun (r : Items.row) ->
+        match (r.hash, r.sent_at) with
+        | Some hash, Some sent
+          when match Time_fmt.to_unix sent with
+               | Some t -> now -. t <= within
+               | None -> false -> (
+            let held = standing log ~author:me hash in
+            let final link =
+              match List.assoc_opt link held with
+              | Some (status, _) -> Item.work_final status
+              | None -> false
+            in
+            match
+              List.filter_map
+                (fun (i : Item.credit_idea) -> i.i_link)
+                r.item.ideas
+              |> List.filter (fun l -> not (final l))
+            with
+            | [] -> None
+            | links -> Some (r, links))
+        | _ -> None)
+
+  (* The links a read run is owed at [now]: none while one was handed within [every]. Past
+     [max_links] each read starts where the last one stopped, so every link is read in turn. *)
+  let due (log : Log.t) ~me ~now =
+    match Option.bind (config log k_handed) float_of_string_opt with
+    | Some t when now -. t < every -> []
+    | _ ->
+        let all =
+          open_credits log ~me ~now |> List.concat_map snd
+          |> List.fold_left
+               (fun acc l -> if List.mem l acc then acc else l :: acc)
+               []
+          |> List.rev
+        in
+        let n = List.length all in
+        if n <= max_links then all
+        else
+          let from =
+            Option.value
+              (Option.bind (config log k_from) int_of_string_opt)
+              ~default:0
+          in
+          List.init max_links (fun i -> List.nth all ((from + i) mod n))
+
+  (* [due], marked handed. *)
+  let hand (log : Log.t) ~me ~now =
+    let links = due log ~me ~now in
+    if links <> [] then begin
+      set_config log k_handed (Printf.sprintf "%.3f" now);
+      let from =
+        Option.value
+          (Option.bind (config log k_from) int_of_string_opt)
+          ~default:0
+      in
+      set_config log k_from (string_of_int (from + List.length links))
+    end;
+    links
+end
+
 (* ISS-87806: the approvals this node reads (docs/protocol.md, approval), indexed from the log once
    each with every answer to them, so a page reads two queries. An approval or an answer this node
    cannot open is kept as unreadable, and opened again only when the fold's reading of the keys
@@ -4784,6 +4918,8 @@ let register_hash_columns () =
       ("ui_items", "hash", `Keep);
       ("ui_item_answers", "hash", `Delete);
       ("ui_item_answers", "item", `Keep);
+      ("ui_item_work", "hash", `Delete);
+      ("ui_item_work", "item", `Keep);
       ("ui_item_closes", "hash", `Delete);
       ("ui_item_closes", "item", `Keep);
       ("ui_item_closes", "answer", `Keep);
@@ -4812,6 +4948,7 @@ let init (log : Log.t) =
   Pause.init log;
   Index_mark.init log;
   Items.init log;
+  Work.init log;
   Suggestion_picks.init log;
   Approvals.init log;
   Reviews.init log;

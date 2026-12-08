@@ -3,6 +3,7 @@ import {
   ItemKind,
   ItemRetryStatus,
   ItemState,
+  CreditWorkStatus,
   ItemStatus,
   ItemSubject,
   ItemWaitingOn,
@@ -27,6 +28,16 @@ const STATUS: Record<ItemStatus, StatusLabel> = {
   [ItemStatus.Done]: { label: 'Read', tone: 'neutral' }
 };
 export const itemStatus = (s: ItemStatus): StatusLabel => STATUS[s];
+
+const WORK: Record<CreditWorkStatus, StatusLabel> = {
+  [CreditWorkStatus.Open]: { label: 'Open', tone: 'neutral' },
+  [CreditWorkStatus.Done]: { label: 'Done', tone: 'good' },
+  [CreditWorkStatus.Merged]: { label: 'Merged', tone: 'info' },
+  [CreditWorkStatus.Released]: { label: 'Released', tone: 'good' },
+  [CreditWorkStatus.Closed]: { label: 'Closed unbuilt', tone: 'neutral' }
+};
+/** DIG-851: where the work filed for a credit's idea stands; undefined for a status this build does not know. */
+export const workStatus = (s: CreditWorkStatus): StatusLabel | undefined => WORK[s];
 
 /** Every status an item has, in the order the Inbox lists them. */
 export const ITEM_STATUSES: ItemStatus[] = [ItemStatus.Draft, ItemStatus.New, ItemStatus.Read];

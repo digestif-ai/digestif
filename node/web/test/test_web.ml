@@ -17708,6 +17708,116 @@ let credit_ideas_follow_the_words () =
   Alcotest.(check string) "edited" "My own words" (row ()).item.detail;
   Alcotest.(check bool) "dropped" true ((row ()).item.ideas = [])
 
+(* DIG-851: a credit's author hears where its work stands from a work report by the adopter: it
+   shows on the idea, is no reply and makes nothing New, and only the credit's own author's counts. *)
+let credit_work_reports_read () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = adoption_me n in
+  let my_key = raw_key (Keys.encryption_public (enc_of n)) in
+  let pia = join_peer n "Pia Gale" in
+  let quinn = join_peer n "Quinn Ross" in
+  let idea link : Item.credit_idea =
+    { i_title = link; i_link = Some link; i_taken = None; i_quote = None }
+  in
+  let credit =
+    peer_item n pia
+      ~to_:(`Members ([ me ], [ my_key ]))
+      {
+        (question "Pia Gale is adopting 2 of your ideas") with
+        kind = "notice";
+        subject = Some "credit";
+        adopted = Some "as_work";
+        ideas = [ idea "acme/x#1"; idea "KEY-2" ];
+      }
+  in
+  let report ?(by = pia) ~at work =
+    ignore
+      (peer_write n by ~created_at:at "item_answer"
+         (Item.work_body ~item:credit ~to_:(Members [ me ])
+            ~keys:(sealed_to [ my_key; by.p_enc.public ])
+            ~text:"Where the work stands:" ~work))
+  in
+  let get () = snd (call ("items/" ^ credit)) in
+  let stands () =
+    List.map
+      (fun i -> (s "work_status" i, s "work_status_at" i))
+      (list (member "ideas" (get ())))
+  in
+  let check = Alcotest.(check (list (pair string string))) in
+  check "nothing reported, no status" [ ("", ""); ("", "") ] (stands ());
+  ignore (call ~meth:"POST" ("items/" ^ credit ^ "/read"));
+  let t1 = hours_ago 3. and t2 = hours_ago 2. in
+  report ~at:t1 [ ("acme/x#1", "open") ];
+  report ~at:t2 [ ("acme/x#1", "open"); ("KEY-2", "merged") ];
+  report ~by:quinn ~at:(hours_ago 1.) [ ("acme/x#1", "released") ];
+  check "each link's own, since it was first said"
+    [ ("open", t1); ("merged", t2) ]
+    (stands ());
+  Alcotest.(check int)
+    "no reply" 0
+    (List.length (list (member "answers" (get ()))));
+  Alcotest.(check string) "nothing New" "read" (s "status" (get ()))
+
+(* DIG-851: the adopter's node asks a read run about the links of its sent credits once a day, signs
+   a work report only when a status changed, and asks no more once the work is released. *)
+let credit_work_reports_written () =
+  let n = demo () in
+  let c = session n in
+  let call = call n c in
+  let me = adoption_me n in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  let item : Item.t =
+    {
+      (question "Ada is adopting your idea: One") with
+      kind = "notice";
+      subject = Some "credit";
+      about = Some note;
+      adopted = Some "as_work";
+      ideas =
+        [
+          {
+            i_title = "One";
+            i_link = Some "acme/x#1";
+            i_taken = None;
+            i_quote = None;
+          };
+        ];
+    }
+  in
+  let id =
+    Api.Inbox.add_draft (Api.ctx_of n) ~author:me ~item
+      ~to_:(Members [ Keys.public pia.p_identity ])
+  in
+  let now = Unix.gettimeofday () in
+  let due at = Store.Work.due n.log ~me ~now:at in
+  let check = Alcotest.(check (list string)) in
+  check "a draft is not read" [] (due now);
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  check "handed" [ "acme/x#1" ] (Store.Work.hand n.log ~me ~now);
+  check "once a day" [] (due (now +. 3600.));
+  check "again the next day" [ "acme/x#1" ] (due (now +. 90_000.));
+  let report status =
+    let body =
+      `Assoc
+        [
+          ("work", Item.work_json [ ("acme/x#1", status); ("no/t#9", "open") ]);
+        ]
+    in
+    let st, r = call ~meth:"POST" ~body "inbox_agent/work" in
+    Alcotest.(check int) "taken" 200 st;
+    member "reported" r
+  in
+  let signed () = envelopes_of n "item_answer" in
+  let before = signed () in
+  Alcotest.(check bool) "the first" true (report "merged" = `Int 1);
+  Alcotest.(check bool) "unchanged" true (report "merged" = `Int 0);
+  Alcotest.(check int) "one envelope" (before + 1) (signed ());
+  Alcotest.(check bool) "released" true (report "released" = `Int 1);
+  check "final: read no more" [] (due (now +. 90_000.))
+
 let adoption_readers_still_admitted () =
   let n = demo () in
   let seeded = adoption_seeded n in
@@ -20741,6 +20851,10 @@ let () =
           Alcotest.test_case "a credit's typed ideas" `Quick credit_typed_ideas;
           Alcotest.test_case "credit ideas follow the words" `Quick
             credit_ideas_follow_the_words;
+          Alcotest.test_case "credit work reports: read" `Quick
+            credit_work_reports_read;
+          Alcotest.test_case "credit work reports: written" `Quick
+            credit_work_reports_written;
           Alcotest.test_case "grouped and single credit same key" `Quick
             adoption_grouped_and_single_credit_same_key;
           Alcotest.test_case "adoption records: still admitted readers" `Quick

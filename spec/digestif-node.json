@@ -8,6 +8,16 @@
     }
   },
   "enums": {
+    "credit_work_status": {
+      "description": "Where filed work stands (docs/protocol.md, Work reports).",
+      "values": [
+        { "name": "open", "description": "Not finished." },
+        { "name": "done", "description": "Finished, on a tracker that knows no merge." },
+        { "name": "merged", "description": "Its change is merged." },
+        { "name": "released", "description": "A release holds it; said only where there are releases." },
+        { "name": "closed", "description": "Closed without being built." }
+      ]
+    },
     "voice": {
       "values": [
         {
@@ -3502,6 +3512,18 @@
           "type": "string",
           "required": false,
           "description": "The words of the message the idea is in, on one line."
+        },
+        {
+          "name": "work_status",
+          "type": "credit_work_status",
+          "required": false,
+          "description": "Where the work filed at link stands, as the adopter's node last reported it from their tracker. Absent when nothing was reported."
+        },
+        {
+          "name": "work_status_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "When it was first reported at work_status."
         }
       ]
     },
