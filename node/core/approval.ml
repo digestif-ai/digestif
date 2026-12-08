@@ -267,10 +267,12 @@ let verifies ~kind ~document ~key ~signature =
 let check_set_change ~kind ~(current : signer list) ?removed ?added doc =
   let* signers = parse_signers doc in
   let keys = List.map (fun s -> s.key) signers in
-  let cur = List.sort compare (List.map (fun s -> s.key) current) in
+  let cur = List.map (fun (s : signer) -> s.key) current in
   let sorted = List.sort compare keys in
   let minus k l = List.filter (( <> ) k) l in
   let same a b = List.sort compare a = List.sort compare b in
+  (* A change starts from [current], or from it less its lost keys, which it drops. *)
+  let from f = List.exists f [ cur; Signed_document.held cur ] in
   if List.length (List.sort_uniq compare keys) <> List.length keys then
     Error "the set names a key twice"
   else if List.length keys < 2 then Error "a signer set keeps at least two keys"
@@ -278,15 +280,16 @@ let check_set_change ~kind ~(current : signer list) ?removed ?added doc =
     match (kind, removed, added) with
     | Promotion, _, _ -> (
         match List.filter (fun k -> not (List.mem k cur)) sorted with
-        | [ k ] when same (minus k sorted) cur -> Ok (Some k)
+        | [ k ] when from (same (minus k sorted)) -> Ok (Some k)
         | _ -> Error "a promotion is the current set plus one key")
-    | Removal, Some r, _ when List.mem r cur && same sorted (minus r cur) ->
+    | Removal, Some r, _
+      when List.mem r cur && from (fun l -> same sorted (minus r l)) ->
         Ok None
     | Removal, _, _ -> Error "a removal is the current set less one key"
     | Replacement, Some r, Some a
       when List.mem r cur
            && (not (List.mem a cur))
-           && same sorted (a :: minus r cur) ->
+           && from (fun l -> same sorted (a :: minus r l)) ->
         Ok (Some a)
     | Replacement, _, _ ->
         Error
@@ -360,7 +363,9 @@ let fold (r : request) ~readers ~(current : signer list) ~first_author ~now
     | _ -> (
         match parse_signers doc with
         | Ok s ->
-            List.sort_uniq compare (cur @ List.map (fun (s : signer) -> s.key) s)
+            let next = List.map (fun (s : signer) -> s.key) s in
+            List.sort_uniq compare
+              (Signed_document.needed_of_current ~current:cur next @ next)
         | Error _ -> cur)
   in
   let first_key = match r.kind with Replacement -> r.added_key | _ -> None in
@@ -368,7 +373,10 @@ let fold (r : request) ~readers ~(current : signer list) ~first_author ~now
     {
       state = Waiting;
       document = r.document;
-      needed = (match r.document with Some d -> needed_for d | None -> cur);
+      needed =
+        (match r.document with
+        | Some d -> needed_for d
+        | None -> Signed_document.held cur);
       first = first_key;
       counted = [];
       ended_at = None;

@@ -186,6 +186,46 @@ let revocation_honoured ~current bytes sigs =
   let valid = valid_signers ~domain:revocation_domain bytes sigs in
   List.exists (fun k -> List.mem k valid) current
 
+(* ---- lost keys ---- *)
+
+(* The optional [lost] of a release-signers.json: the release keys nobody holds any more
+   (docs/releases.md, A lost release key). Absent is none; anything but a list of ed25519 keys is an
+   error. *)
+let parse_lost bytes =
+  let* j = Jcs.parse_unique bytes in
+  match field "lost" j with
+  | None -> Ok []
+  | Some (`List l) ->
+      all
+        (function
+          | `String k -> Keys.parse_ed25519 k
+          | _ -> Error "every lost key is an ed25519 key")
+        l
+  | Some _ -> Error "field \"lost\" must be a list"
+
+(* The lost keys this build names. Only the build says so, never a message or the channel: a build
+   arrives by hand or signed by every key. A test sets its own. *)
+let lost_keys =
+  ref
+    (match parse_lost Release_signers_data.json with
+    | Ok l -> l
+    | Error e -> failwith ("node/update/release-signers.json: " ^ e))
+
+let is_lost key = List.mem key !lost_keys
+
+(* [current] less its lost keys: what a new set carries over. A set lost whole keeps every key, so
+   no change ever needs nobody's signature. *)
+let held current =
+  match List.filter (fun k -> not (is_lost k)) current with
+  | [] -> current
+  | l -> l
+
+(* The keys of [current] whose signature a change naming [next] needs: all of them but the lost
+   keys it drops. *)
+let needed_of_current ~current next =
+  let kept = held current in
+  List.filter (fun k -> List.mem k kept || List.mem k next) current
+
 (* ---- the rule of a signer-set change ---- *)
 
 type change_refusal =
@@ -213,7 +253,7 @@ let check_set_shape ~revoked keys =
    (docs/releases.md, Changing the signer set): no document in [adopted] is adopted again (a removal
    followed by a replay of the promotion it undid would otherwise verify again against the smaller
    set); every key of [current] signed it, a revoked one included since a leaked key is still held
-   by its owner; the new set keeps its shape; and every key it names signed it, which proves each is
+   by its owner, save a lost key the change drops ([needed_of_current]); the new set keeps its shape; and every key it names signed it, which proves each is
    held. A fold that starts from no set adopts nothing. *)
 let check_change ?(adopted = []) ~current ~revoked ~bytes ~signatures next =
   let missing valid = List.filter (fun k -> not (List.mem k valid)) in
@@ -221,7 +261,7 @@ let check_change ?(adopted = []) ~current ~revoked ~bytes ~signatures next =
   else if List.mem bytes adopted then Error Already_adopted
   else
     let valid = valid_signers ~domain:signers_domain bytes signatures in
-    match missing valid current with
+    match missing valid (needed_of_current ~current next) with
     | _ :: _ as m -> Error (Unsigned_by_current m)
     | [] -> (
         match check_set_shape ~revoked next with

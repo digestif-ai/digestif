@@ -112,6 +112,16 @@ export function signerKeysOf(value: Json | undefined): string[] | undefined {
 }
 
 /**
+ * The optional `lost` of a release-signers.json, as node/core/signed_document.ml's parse_lost reads
+ * it: absent is none, and undefined when it is anything but a list of ed25519 public keys.
+ */
+export function lostKeysOf(value: Json | undefined): string[] | undefined {
+  const lost = isObject(value) ? value["lost"] : undefined;
+  if (lost === undefined) return [];
+  return Array.isArray(lost) && lost.every(isEd25519PublicKey) ? (lost as string[]) : undefined;
+}
+
+/**
  * The identity each entry of a digestif-signers-v0 (or a circle root's `admins`) binds its key to
  * (docs/protocol.md, circle): key to identity, for every entry naming an ed25519 public `identity` (isEd25519PublicKey). An
  * entry without one leaves its key unbound; undefined when an `identity` is present and not an
@@ -205,7 +215,11 @@ export class SignerSet {
    */
   readonly adopted = new Set<string>();
 
-  constructor(keys: string[], identities: ReadonlyMap<string, string> = new Map()) {
+  /** The keys the folder's build names lost (docs/protocol.md, The admission fold, A lost key). */
+  readonly lost: ReadonlySet<string>;
+
+  constructor(keys: string[], identities: ReadonlyMap<string, string> = new Map(), lost: Iterable<string> = []) {
+    this.lost = new Set(lost);
     this.keys = [...keys];
     this.identities = new Map([...identities].filter(([key]) => keys.includes(key)));
   }
@@ -237,11 +251,22 @@ export class SignerSet {
     const identities = signerIdentitiesOf(doc.value["signers"]);
     if (next === undefined || identities === undefined || next.some((k) => this.revoked.has(k))) return false;
     const valid = validSigners(SIGNERS_DOMAIN, doc);
-    if (!this.keys.every((k) => valid.has(k)) || !next.every((k) => valid.has(k))) return false;
+    if (!this.neededFor(next).every((k) => valid.has(k)) || !next.every((k) => valid.has(k))) return false;
     this.keys = next;
     this.identities = identities;
     this.adopted.add(seen);
     return true;
+  }
+
+  /** The keys of this set whose signature a change naming `next` needs: all but the lost keys it drops. A set lost whole needs them all, as node/core/signed_document.ml's needed_of_current. */
+  private neededFor(next: string[]): string[] {
+    const allLost = this.keys.every((k) => this.lost.has(k));
+    return this.keys.filter((k) => allLost || !this.lost.has(k) || next.includes(k));
+  }
+
+  /** True when the folder's build names a key of the set lost. */
+  get holdsLost(): boolean {
+    return this.keys.some((k) => this.lost.has(k));
   }
 
   /**

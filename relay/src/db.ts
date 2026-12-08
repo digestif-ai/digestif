@@ -4,7 +4,7 @@
 // and the request checks. That set grows with members, devices, dinners, releases and prompt
 // changes, so an isolate keeps the fold it last built (foldCache) and an append folds only the
 // circle-state envelopes committed since: one read of the ids, no replay (DIG-217).
-import { builtIdentities } from "./signers.ts";
+import { builtIdentities, builtLost } from "./signers.ts";
 import type { Json } from "../../conformance/src/encoding.ts";
 import { CIRCLE_STATE_KINDS, isCircleState, type Envelope, type StoredEnvelope } from "../../conformance/src/envelope.ts";
 import { Fold, type KeyState } from "../../conformance/src/fold.ts";
@@ -297,7 +297,7 @@ export function keepFold(fold: Fold, row: EnvelopeRow): void {
 }
 
 function newFold(root: string, scope: FoldScope, cutover: number): Fold {
-  return new Fold(root, scope.signers === undefined ? {} : { admission: { cutover, signers: scope.signers, identities: builtIdentities } });
+  return new Fold(root, scope.signers === undefined ? {} : { admission: { cutover, signers: scope.signers, identities: builtIdentities, lost: builtLost } });
 }
 
 function replay(fold: Fold, rows: EnvelopeRow[]): Fold {

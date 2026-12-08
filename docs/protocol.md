@@ -445,7 +445,8 @@ A relay and every node compute the admitted set the same way, in relay order:
    record each stopped device key's cutoff from `after_seq` and each stopped mail key's from
    `mail_read`.
 
-6. `signer_set` from an admitted device, verified against the signer set the fold holds: the set it
+6. `signer_set` from an admitted device, verified against the signer set the fold holds (less a
+   lost key it drops, below): the set it
    names is the one later dinners are judged by. The fold keeps the bytes of every signers document
    it adopted and never adopts one twice, as a node's release signer set does (docs/releases.md,
    Changing the signer set): a removal followed by a replay of the promotion it undid verifies
@@ -475,6 +476,12 @@ that verifies so: the node checks the signatures itself, since any member writes
 `admins`, the keys bound to `identity` also leave the signer set, and later admissions and signer-set
 changes need no signature by them. A circle judged by the release signer set keeps its set, which
 changes only as [releases.md](releases.md) says.
+
+**A lost key.** The `release-signers.json` a node or relay was built with may name keys under
+`lost`, a list of ed25519 keys ([releases.md](releases.md), A lost release key). A `signer_set`
+whose document drops a lost key of the set held needs no signature by it; one that keeps it needs
+the signature as ever, and a set whose keys are all lost needs them all. Nothing else in the fold
+reads the list: admissions and revokes are judged by the set as it stands.
 
 This takes the revocation of a sitting admin out of that admin's hands: every *other* admin together
 can replace them, and in a set of two that is one person.

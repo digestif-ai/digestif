@@ -60,7 +60,7 @@ not, or whose `identity` is not an ed25519 key, is refused by every reader ([pro
 
 Each signature is over `DIGESTIF-SIGNERS-V0\n<document bytes>`. It is accepted only when:
 
-1. every key in the current set signed it,
+1. every key in the current set signed it, save a lost key it drops (A lost release key),
 2. every key in the new set signed it, which proves each new key is held by someone,
 3. the new set has at least two keys, no key twice, and no revoked key.
 
@@ -137,10 +137,6 @@ key out first, by a removal approval.
 
 ## Revoking a release key
 
-A re-invite of a member who lost their machine ([protocol.md](protocol.md), A re-invite) leaves the
-release signer set as it is, so a release key lost with the machine is still in the set and every
-release and signer-set change still needs its signature.
-
 A revocation names one key and is signed by any key in the current set. From then on:
 
 - no ordinary release installs while a revoked key is in the set: updates halt, and so do
@@ -168,8 +164,49 @@ that message's body from the published document and its `.sig.json`. Either way 
 signatures against its own signer set and records the revoked key in its update state.
 
 A revocation grants nobody anything: whoever holds a leaked key can at worst halt updates, which
-withholding a signature already does. A key that is lost rather than leaked cannot sign the change,
-so recovery from it is a fresh install of a build carrying the new set, announced in the repo.
+withholding a signature already does. A key that is lost rather than leaked cannot sign the change:
+that is the next section.
+
+## A lost release key
+
+A key nobody holds can sign no release and no change, so only a build can take it out of the set.
+[`release-signers.json`](../node/update/release-signers.json) names it under `lost`, beside
+`signers`:
+
+```json
+{ "format": "digestif-signers-v0", "signers": [ ... ], "lost": [ "ed25519:..." ] }
+```
+
+`signers` stays as it is: a circle founded at a dinner folds its past admissions from that set, so
+editing a key out of it would stop counting members already admitted. A build with the list changes
+four things:
+
+- a signer-set change that drops a lost key needs no signature by it. Every other key of the current
+  set signs it, and every key of the new set, which still has at least two. A change that keeps the
+  key needs its signature as before, so the changes already made fold as they did. A set lost whole
+  keeps every requirement;
+- a promotion, a removal and a replacement drop the lost key from the set they name;
+- no release installs while a lost key is in the set: only a release from before the loss carries
+  its signature, and installing one would undo this build;
+- the lost key's holder is asked for nothing.
+
+No message, channel file or single signature declares a key lost. The build that does is one a
+member installs by hand, or one every key signed, so no one person changes what a node installs.
+The list is permanent: every later build folds the same change from `signers`.
+
+Recovery, once the entry is on main:
+
+1. Each admin who still holds a key, and whoever takes the lost key's place, builds from main
+   (`git pull && ./install.sh`).
+2. The set changes by an approval. A holder who lost their machine too is re-invited as Admin
+   (Re-invite on their member page), and the promotion their join files takes the lost key out; one
+   who rejoined already is given Promote to Admin on their member page. A holder who still has their
+   node runs `digestif-update signers propose --replace <old key> --with <new key>`.
+3. The admins sign and publish a release and a relay release as usual (`sign --next` publishes the
+   change to the channel first).
+4. Every other member installs once by hand (`https://digestif.io/install.sh`, or `git pull &&
+   ./install.sh`), announced on this repo and on the circle: a node on an older build refuses the
+   change.
 
 ## The channel
 

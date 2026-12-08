@@ -15423,6 +15423,94 @@ let member_review_notice () =
         "the notice" "Your membership is in review" (s "title" i)
   | l -> Alcotest.failf "one review notice, got %d" (List.length l)
 
+(* DIG-846 (docs/releases.md, A lost release key): Pia holds one of two release keys and has lost
+   it. Under a build that names it, a promotion drops it: Bo and Ada sign, and nobody asks Pia. *)
+let a_promotion_drops_a_lost_key () =
+  let n = demo () in
+  let call = call n (session n) in
+  let my_raw = raw_key (Keys.encryption_public (enc_of n)) in
+  let _pia = join_peer n "Pia Gale" in
+  let bo = join_peer n "Bo Finch" in
+  let rk_ada = Crypto.generate_signing_key ()
+  and rk_pia = Crypto.generate_signing_key ()
+  and rk_bo = Crypto.generate_signing_key () in
+  let signer name k : Digestif_update.Release.signer =
+    { name; key = Keys.public k }
+  in
+  let path = Digestif_update.Schedule.state_path n.Node.dir in
+  Digestif_update.State.save path
+    {
+      (Digestif_update.State.initial ()) with
+      trust =
+        {
+          signers = [ signer "Ada Park" rk_ada; signer "Pia Gale" rk_pia ];
+          revoked = [];
+        };
+    };
+  let was = !Signed_document.lost_keys in
+  Signed_document.lost_keys := [ Keys.public rk_pia ];
+  Fun.protect ~finally:(fun () -> Signed_document.lost_keys := was) @@ fun () ->
+  let st, pro =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("kind", `String "promotion");
+             ("member", `String (Keys.public bo.p_identity));
+           ])
+      "approvals"
+  in
+  Alcotest.(check int) "started" 201 st;
+  let pid = s "id" pro in
+  let set =
+    Approval.signers_document ~created_at:(Time_fmt.now ())
+      [
+        {
+          Approval.name = "Ada Park";
+          key = Keys.public rk_ada;
+          identity = None;
+        };
+        { name = "Bo Finch"; key = Keys.public rk_bo; identity = None };
+      ]
+  in
+  let sig_by k = Keys.sign k (Approval.domain Promotion ^ set) in
+  ignore
+    (peer_write n bo "approval_answer"
+       (`Assoc
+          [
+            ("approval", `String pid);
+            ( "sealed",
+              Item.seal
+                ~keys:(sealed_to [ my_raw; bo.p_enc.public ])
+                (Approval.reply_to_json
+                   (Signature
+                      {
+                        key = Keys.public rk_bo;
+                        signature = sig_by rk_bo;
+                        completes = Some set;
+                      })) );
+          ]));
+  let st, signed =
+    call ~meth:"POST"
+      ~body:
+        (`Assoc
+           [
+             ("key", `String (Keys.public rk_ada));
+             ("signature", `String (sig_by rk_ada));
+           ])
+      ("approvals/" ^ pid ^ "/signatures")
+  in
+  Alcotest.(check (pair int string))
+    "signed without Pia" (200, "signed")
+    (st, s "state" signed);
+  Alcotest.(check int) "2 of 2" 2 (int_of "needed_count" signed);
+  Alcotest.(check (list string))
+    "the lost key left the set" [ "Ada Park"; "Bo Finch" ]
+    (List.sort compare
+       (List.map
+          (fun (x : Digestif_update.Release.signer) -> x.name)
+          (Result.get_ok (Digestif_update.State.load path)).trust.signers))
+
 (* ISS-87806 (docs/protocol.md, approval): the node folds each approval it reads into its state,
    files the reader's Inbox item, answers the approval operations, and posts the signer_set where
    it recorded the last signature of a set change. The signer set is the test's own: Ada and Pia
@@ -20480,6 +20568,8 @@ let () =
           Alcotest.test_case "the Inbox: a read racing a send" `Quick
             inbox_send_raced_by_a_read;
           Alcotest.test_case "approvals" `Quick approvals;
+          Alcotest.test_case "a promotion drops a lost key" `Quick
+            a_promotion_drops_a_lost_key;
           Alcotest.test_case "an item read leaves approval effects" `Quick
             item_read_leaves_approval_effects;
           Alcotest.test_case "the Inbox: delivery and statuses" `Quick

@@ -18,6 +18,9 @@ type refusal =
       (** Names of current signers whose signature is absent. *)
   | Halted_by_revocation of string list
       (** Current signers revoked; only a signer-set change goes. *)
+  | Halted_by_loss of string list
+      (** Current signers whose key the build names lost; only a signer-set
+          change goes. *)
   | Bad_signer_set of string
   | Unproven_new_signers of string list
       (** New signers whose signature is absent. *)
@@ -35,6 +38,10 @@ let refusal_to_string = function
       ^ String.concat " and " names
       ^ " is revoked, and only a release replacing the signer set can be \
          installed"
+  | Halted_by_loss names ->
+      "updates are halted: the release key of "
+      ^ String.concat " and " names
+      ^ " is lost, and only a signer-set change dropping it lets one install"
   | Bad_signer_set why -> "the signer set it names is refused: " ^ why
   | Unproven_new_signers names ->
       "the new signer set is not signed by its own new keys: "
@@ -89,8 +96,24 @@ let check_signer_set trust (signers : signer list) =
     (Signed_document.check_set_shape ~revoked:(is_revoked trust)
        (List.map (fun (s : signer) -> s.key) signers))
 
+(* Why nothing may be released under [trust] whoever signed it: a key of the set is revoked, or
+   lost, in which case only releases from before the loss carry every signature and installing one
+   could undo the build that names it. *)
+let halt trust =
+  let names keep =
+    List.filter_map
+      (fun (s : signer) -> if keep s.key then Some s.name else None)
+      trust.signers
+  in
+  match
+    (names (is_revoked trust), names Digestif_core.Signed_document.is_lost)
+  with
+  | [], [] -> None
+  | [], lost -> Some (Halted_by_loss lost)
+  | revoked, _ -> Some (Halted_by_revocation revoked)
+
 (* Whether [release] may be installed under [trust]: every current signer signed it and no key of
-   the set is revoked. A release never changes the set; a signer-set change does
+   the set is revoked or lost. A release never changes the set; a signer-set change does
    ([check_set_change]). *)
 let check trust (release : manifest signed) =
   match trust.signers with
@@ -105,11 +128,7 @@ let check trust (release : manifest signed) =
       in
       if missing <> [] then
         Error (Missing_signatures (List.map (fun s -> s.name) missing))
-      else
-        match List.filter (fun s -> is_revoked trust s.key) trust.signers with
-        | [] -> Ok trust
-        | halted ->
-            Error (Halted_by_revocation (List.map (fun s -> s.name) halted)))
+      else match halt trust with None -> Ok trust | Some r -> Error r)
 
 (* Whether [change] replaces the set under [trust] (docs/releases.md, Changing the signer set):
    every key of the current set signed it, a revoked one included since a leaked key is still held
@@ -206,10 +225,9 @@ let check_relay trust (release : relay_manifest signed) =
   | [] -> Error No_signers
   | [ only ] -> Error (One_signer only.name)
   | _ -> (
-      match List.filter (fun s -> is_revoked trust s.key) trust.signers with
-      | _ :: _ as halted ->
-          Error (Halted_by_revocation (List.map (fun s -> s.name) halted))
-      | [] -> (
+      match halt trust with
+      | Some r -> Error r
+      | None -> (
           let valid =
             valid_signers ~domain:relay_release_domain release.bytes
               release.signatures

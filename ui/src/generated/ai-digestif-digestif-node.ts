@@ -1181,7 +1181,7 @@ export interface MemberRef {
 export interface MemberReinvite {
   /** Their name and the address they were invited at, Priya Raman <priya@raman.dev>, or the name alone when this node does not know the address. */
   to: string;
-  /** They hold a release key, which a re-invite does not restore (docs/releases.md, Revoking a release key). */
+  /** They hold a release key, which a re-invite does not restore (docs/releases.md, A lost release key). */
   release_signer: boolean;
   /** Why no re-invite of them could pass. */
   problem?: string;

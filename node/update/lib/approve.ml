@@ -300,6 +300,14 @@ let completed_set ~me ~set (a : approval) =
           : Approval.signer))
       set
   in
+  (* The keys a new set carries over: every one but the lost (Signed_document.held). *)
+  let kept =
+    Digestif_core.Signed_document.held
+      (List.map (fun (s : Approval.signer) -> s.key) current)
+  in
+  let carried =
+    List.filter (fun (s : Approval.signer) -> List.mem s.key kept)
+  in
   let* next =
     match a.kind with
     | Approval.Promotion -> (
@@ -307,7 +315,7 @@ let completed_set ~me ~set (a : approval) =
         | None -> Error "the promotion names no member"
         | Some m ->
             Ok
-              (current
+              (carried current
               @ [
                   {
                     Approval.name = m.name;
@@ -328,9 +336,11 @@ let completed_set ~me ~set (a : approval) =
                  "the key it replaces, %s, is not in the signer set" old)
         | Some old ->
             Ok
-              (List.map
+              (List.filter_map
                  (fun (s : Approval.signer) ->
-                   if s.key = old then { s with key = me } else s)
+                   if s.key = old then Some { s with key = me }
+                   else if List.mem s.key kept then Some s
+                   else None)
                  current))
     | Approval.Invite | Approval.Removal ->
         Error "only a promotion or a replacement is completed by its new key"
@@ -461,20 +471,27 @@ let set_change_lines ~set (a : approval) bytes =
   let current = List.map (fun k -> k.set_key) set in
   let added = List.filter (fun k -> not (List.mem k current)) (keys next) in
   let removed = List.filter (fun k -> not (List.mem k (keys next))) current in
+  (* A lost key a change drops along the way is not what the change is filed as. *)
+  let filed =
+    List.filter
+      (fun k ->
+        a.removed_key = Some k || not (Digestif_core.Signed_document.is_lost k))
+      removed
+  in
   let* () =
     let n = List.length in
     let ok =
       match a.kind with
-      | Approval.Promotion -> n added = 1 && n removed = 0
-      | Approval.Removal -> n added = 0 && n removed = 1
-      | Approval.Replacement -> n added = 1 && n removed = 1
+      | Approval.Promotion -> n added = 1 && n filed = 0
+      | Approval.Removal -> n added = 0 && n filed = 1
+      | Approval.Replacement -> n added = 1 && n filed = 1
       | Approval.Invite -> false
     in
     let named k = function None -> true | Some x -> x = k in
     let ok =
       ok
       && List.for_all (fun k -> named k a.added_key) added
-      && List.for_all (fun k -> named k a.removed_key) removed
+      && List.for_all (fun k -> named k a.removed_key) filed
     in
     if ok then Ok ()
     else

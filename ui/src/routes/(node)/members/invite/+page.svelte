@@ -33,7 +33,7 @@
   const client = createClient();
   const submission = new Submission();
   const FIELDS = ['to', 'role', 'email_subject', 'email_body'];
-  const RELEASE_KEYS = 'https://github.com/digestif-ai/digestif/blob/main/docs/releases.md#revoking-a-release-key';
+  const RELEASE_KEYS = 'https://github.com/digestif-ai/digestif/blob/main/docs/releases.md#a-lost-release-key';
 
   async function ask(): Promise<void> {
     await submission.run(
@@ -56,7 +56,7 @@
 {#if data.releaseSigner}
   <p class="dg-card mb-4 p-4 text-sm" data-testid="reinvite-release-signer">
     They hold a release key, which a re-invite does not restore:
-    <a class="dg-link" href={RELEASE_KEYS} target="_blank" rel="noreferrer">Revoking a release key</a>
+    <a class="dg-link" href={RELEASE_KEYS} target="_blank" rel="noreferrer">A lost release key</a>
   </p>
 {/if}
 

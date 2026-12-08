@@ -25,6 +25,7 @@ import { readCapped } from "./body.ts";
 import { Refusal } from "./errors.ts";
 import { manifestPage, renderInstall, RenderError } from "./install-render.ts";
 import { INSTALL_TEMPLATE } from "./install-template.ts";
+import { builtLost } from "./signers.ts";
 
 export const INSTALL_PATH = "/install.sh";
 
@@ -178,8 +179,9 @@ export async function channelSigners(
   index: { [key: string]: Json },
   start: string[],
   base: string = CHANNEL,
+  lost: readonly string[] = builtLost,
 ): Promise<SignerSet> {
-  const set = new SignerSet(start);
+  const set = new SignerSet(start, new Map(), lost);
   const revocations = await signedDocuments(index, "revocations", base);
   const revoke = () => {
     for (const r of revocations) set.revokeDocument(r);
@@ -305,16 +307,22 @@ export async function publishedChannel(): Promise<{
 
 /**
  * The newest published node version's install script, rendered only from a manifest every key of the
- * set the channel's signers/ chain leaves from [start] signed, and only while no key of that set is revoked.
+ * set the channel's signers/ chain leaves from [start] signed, and only while no key of that set is revoked
+ * or lost.
  */
-export async function renderedScript(start: string[]): Promise<string> {
+export async function renderedScript(
+  start: string[],
+  lost: readonly string[] = builtLost,
+): Promise<string> {
   const { index, base } = await publishedChannel();
-  const set = await channelSigners(index, start, base);
+  const set = await channelSigners(index, start, base, lost);
   const halted = set.keys.filter((k) => set.revoked.has(k));
   if (halted.length > 0)
     throw new Unverified(
       `the signer set holds the revoked ${halted.join(", ")}`,
     );
+  if (set.holdsLost)
+    throw new Unverified("the signer set holds a lost key");
   const keys = set.keys;
   const entry = newest(index, await recalled(index, keys, base));
   const version = entry["version"] as string;

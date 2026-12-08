@@ -8107,6 +8107,7 @@ module Approvals = struct
         | Some _ when List.length set < 3 ->
             Error (invalid "too_few" "A signer set keeps at least two keys.")
         | Some s ->
+            let kept = Signed_document.held (keys_of set) in
             Ok
               ( {
                   Approval.kind = Removal;
@@ -8116,7 +8117,8 @@ module Approvals = struct
                     Some
                       (Approval.signers_document ~created_at:at
                          (List.filter
-                            (fun (x : Approval.signer) -> x.key <> s.key)
+                            (fun (x : Approval.signer) ->
+                              x.key <> s.key && List.mem x.key kept)
                             set));
                   removed_key = Some s.key;
                   added_key = None;
@@ -8174,10 +8176,14 @@ module Approvals = struct
             Option.bind member (fun member -> reinvite_problem c ~member admins)
           in
           (* A re-invite is asked of, and read by, every admin but the one it replaces. *)
+          (* Nor is anything asked of the holder of a lost key (docs/releases.md, A lost release
+             key): there is nothing they can sign with it. *)
           let admins =
             Option.fold ~none:admins
               ~some:(fun member -> others ~member admins)
               member
+            |> List.filter (fun ((s : Approval.signer), _) ->
+                not (Signed_document.is_lost s.key))
           in
           match List.find_opt (fun (_, h) -> h = None) admins with
           | Some ((s : Approval.signer), _) ->

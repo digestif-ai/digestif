@@ -1412,7 +1412,7 @@
         {
           "name": "release_signer",
           "type": "boolean",
-          "description": "They hold a release key, which a re-invite does not restore (docs/releases.md, Revoking a release key)."
+          "description": "They hold a release key, which a re-invite does not restore (docs/releases.md, A lost release key)."
         },
         {
           "name": "problem",

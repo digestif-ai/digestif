@@ -489,7 +489,8 @@ the laptop and the phrase means rejoining with a new invite. An admin starts it 
 member's page: the invite page is filled with their name, the address they were invited at when this
 node knows it, and their role; the other admins sign it, never the lost key; and the join revokes the
 old identity, so Members shows one of them (protocol.md, The admission fold, A re-invite). A
-re-invite restores no release key. The Members page and the UI carry
+re-invite restores no release key: one lost with the laptop leaves the set once a build names it
+lost (releases.md, A lost release key). The Members page and the UI carry
 these flows; nobody edits a database by hand.
 
 **Retract.** A retract hides a note in every feed. Relays drop its body and nodes drop their stored

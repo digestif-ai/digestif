@@ -39,7 +39,8 @@ settled by the founding circle. Until it is settled, nodes stay on the last rele
 
 A signer is replaced by a signer-set change, a `digestif-signers-v0` naming the new set, signed by
 every current signer and by every key in the new set (docs/releases.md, Changing the signer set).
-The node accepts nothing else as a change of signers.
+The node accepts nothing else as a change of signers; the one signature it can go without is a lost
+key's (docs/releases.md, A lost release key).
 
 ## A compromised release key
 
@@ -51,8 +52,9 @@ The node accepts nothing else as a change of signers.
 3. Every current key, the revoked one included, signs a signer-set change naming a set without the
    revoked key; adopting it clears the halt, of updates and of admissions. A revoked key never returns to a signer set.
 
-A key that is lost rather than leaked cannot sign the replacement. Recovery is then a fresh install
-of a build carrying the new set, announced on this repo and on the circle.
+A key that is lost rather than leaked cannot sign the replacement. A build then names it lost, the
+remaining signers and the new keys sign the change without it, and members take it by a fresh install,
+announced on this repo and on the circle ([docs/releases.md](docs/releases.md), A lost release key).
 
 ## A recall
 

@@ -337,6 +337,78 @@ let test_change_to_one_signer () =
     "says why" true
     (List.exists (contains ~sub:"at least two") (refusals a))
 
+(* [f] under a build that names [keys] lost. *)
+let with_lost keys f =
+  let was = !Signed_document.lost_keys in
+  Signed_document.lost_keys := List.map Keys.public keys;
+  Fun.protect ~finally:(fun () -> Signed_document.lost_keys := was) f
+
+(* DIG-846 (docs/releases.md, A lost release key): a change that drops a key the build names lost
+   needs no signature by it, in the update state and in the admission fold alike. *)
+let test_lost_key_leaves () =
+  let replaced = [ signer "Mike" mike; signer "Roman" roman2 ] in
+  let change = signer_set ~by:[ mike; roman2 ] replaced in
+  let fold_keys () =
+    let s =
+      Fold.signer_set_of
+        (List.map
+           (fun (s : Release.signer) ->
+             { Approval.name = s.name; key = s.key; identity = None })
+           founders)
+    in
+    Fold.adopt_signer_set s
+      (Some (Signed_document.to_body change.bytes change.signatures));
+    s.s_keys
+  in
+  let adopted () = (adopt (trust founders) [ change ]).adopted <> [] in
+  Alcotest.(check bool) "refused while nothing is lost" false (adopted ());
+  with_lost [ roman ] @@ fun () ->
+  Alcotest.(check bool) "the update state takes it" true (adopted ());
+  Alcotest.(check (list string))
+    "and so does the fold"
+    [ Keys.public mike; Keys.public roman2 ]
+    (fold_keys ());
+  check_installs "the new set releases" (Some "0.3.0")
+    (plan (adopt (trust founders) [ change ]).adopted_trust
+       [ release ~by:[ mike; roman2 ] "0.3.0" ]);
+  Alcotest.(check bool)
+    "the surviving key still signs" false
+    ((adopt (trust founders)
+        [
+          signer_set ~by:[ roman2; carol ]
+            [ signer "Carol" carol; signer "Roman" roman2 ];
+        ])
+       .adopted <> [])
+
+let test_lost_key_keeps_the_rules () =
+  with_lost [ roman ] @@ fun () ->
+  let keeping =
+    founders @ [ signer "Carol" carol ] |> signer_set ~by:[ mike; carol ]
+  in
+  Alcotest.(check (list string))
+    "a change that keeps the lost key needs its signature"
+    [ "not signed by Roman" ]
+    (refusals (adopt (trust founders) [ keeping ]));
+  let signed_before =
+    signer_set ~by:[ mike; roman; carol ] (founders @ [ signer "Carol" carol ])
+  in
+  Alcotest.(check int)
+    "a change made before the loss folds as it did" 1
+    (List.length (adopt (trust founders) [ signed_before ]).adopted);
+  let p = plan (trust founders) [ release ~by:[ mike; roman ] "0.2.0" ] in
+  check_installs "nothing installs while the lost key is in the set" None p;
+  Alcotest.(check bool)
+    "says why" true
+    (List.exists (contains ~sub:"Roman is lost") (reasons p));
+  with_lost [ mike; roman ] @@ fun () ->
+  let takeover =
+    signer_set ~by:[ carol; roman2 ]
+      [ signer "Carol" carol; signer "Roman" roman2 ]
+  in
+  Alcotest.(check int)
+    "a set lost whole needs every key" 0
+    (List.length (adopt (trust founders) [ takeover ]).adopted)
+
 (* A node first started by an older build reaches the current set by folding the chain, in
    whatever order the circle or the channel lists it, and never adopts a link twice. *)
 (* ISS-188199: one signed document, fed to the admission fold (Fold) and to the update state
@@ -8245,6 +8317,8 @@ let () =
           t "needs both current" test_change_needs_both_current;
           t "needs new keys" test_change_needs_new_keys;
           t "set of one" test_change_to_one_signer;
+          t "a lost key leaves" test_lost_key_leaves;
+          t "a lost key keeps the rules" test_lost_key_keeps_the_rules;
           t "a chain in any order" test_chain_in_any_order;
           t "one document, both readers" test_one_document_both_readers;
           t "a manifest names no signers" test_manifest_signers_refused;

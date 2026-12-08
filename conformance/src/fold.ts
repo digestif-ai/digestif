@@ -112,7 +112,7 @@ export interface FoldOptions {
    * verifies against it. Absent: every dinner
    * admits by its guests' invite keys alone, the rule before the cutover.
    */
-  admission?: { cutover: number; signers: string[]; identities?: ReadonlyMap<string, string> };
+  admission?: { cutover: number; signers: string[]; identities?: ReadonlyMap<string, string>; lost?: Iterable<string> };
 }
 
 export class Fold {
@@ -148,7 +148,7 @@ export class Fold {
     this.breaks = new Set(options.breaks ?? []);
     this.readsCutoffs = options.readsCutoffs ?? false;
     this.admissionCutover = options.admission?.cutover;
-    this.signerSet = options.admission === undefined ? undefined : new SignerSet(options.admission.signers, options.admission.identities);
+    this.signerSet = options.admission === undefined ? undefined : new SignerSet(options.admission.signers, options.admission.identities, options.admission.lost);
   }
 
   /**
@@ -160,7 +160,7 @@ export class Fold {
     const copy = new Fold(this.root, {
       breaks: this.breaks,
       readsCutoffs: this.readsCutoffs,
-      ...(signers === undefined ? {} : { admission: { cutover: this.admissionCutover ?? 0, signers: signers.keys } }),
+      ...(signers === undefined ? {} : { admission: { cutover: this.admissionCutover ?? 0, signers: signers.keys, lost: signers.lost } }),
     });
     for (const key of signers?.revoked ?? []) copy.signerSet?.revoked.add(key);
     if (signers !== undefined && copy.signerSet !== undefined) {
@@ -381,7 +381,7 @@ export class Fold {
     this.rootFolded = true;
     // A circle is judged by its own admins, never by the release signers.
     this.ownAdmins = admins !== null;
-    if (admins !== null && this.signerSet !== undefined) this.signerSet = new SignerSet(admins, rootAdminIdentities(body, host) ?? new Map());
+    if (admins !== null && this.signerSet !== undefined) this.signerSet = new SignerSet(admins, rootAdminIdentities(body, host) ?? new Map(), this.signerSet.lost);
     this.dinners.set(input.hash, host);
     this.dinnerAuthors.set(input.hash, envelope.author);
     this.keys.set(host, { key: host, role: "identity", identity: host, admitted_at: input.position, join_epoch: 0 });

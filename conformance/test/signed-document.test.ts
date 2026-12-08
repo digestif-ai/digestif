@@ -102,3 +102,16 @@ test("a signature entry's key is read by its form alone: one that is no point co
   const body = signedBody(SIGNERS_DOMAIN, good, by);
   assert.equal(adopts({ ...body, signatures: [...body.signatures, { key: notAPoint, signature: "AAAA" }] }), true);
 });
+
+test("a change that drops a lost key needs no signature by it, and nothing else loosens", () => {
+  const roman2 = Signer.random();
+  const replaced = promotion([entry("Mike", mike), entry("Roman", roman2)]);
+  const set = (lost: string[]) => new SignerSet([mike.key, roman.key], new Map(), lost);
+  const body = signedBody(SIGNERS_DOMAIN, replaced, [mike, roman2]);
+  assert.equal(set([]).adopt(body), false);
+  assert.equal(set([roman.key]).adopt(body), true);
+  // The surviving key still signs, a change keeping the lost key still needs it, and a set lost whole needs every key.
+  assert.equal(set([roman.key]).adopt(signedBody(SIGNERS_DOMAIN, replaced, [roman2])), false);
+  assert.equal(set([roman.key]).adopt(signedBody(SIGNERS_DOMAIN, good, [mike, carol])), false);
+  assert.equal(set([mike.key, roman.key]).adopt(signedBody(SIGNERS_DOMAIN, promotion([entry("Carol", carol), entry("Roman", roman2)]), [carol, roman2])), false);
+});
