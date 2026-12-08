@@ -98,7 +98,7 @@ test('an admin re-invites a member from their page: the composer is theirs, and 
   await expect(page.getByRole('heading', { name: 'Re-invite' })).toBeVisible();
   await expect(page.getByLabel('To', { exact: true })).toHaveValue('Ben Ortiz');
   await expect(page.getByLabel('Role')).toHaveValue('admin');
-  await expect(page.getByTestId('reinvite-release-signer')).toContainText('Revoking a release key');
+  await expect(page.getByTestId('reinvite-release-signer')).toContainText('A lost release key');
   await page.getByLabel('To', { exact: true }).fill('Ben Ortiz <ben@ortiz.dev>');
   await page.getByRole('button', { name: 'Ask the admins' }).click();
   await expect(page.getByTestId('approval-replaces')).toContainText('Ben Ortiz');
