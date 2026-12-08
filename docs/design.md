@@ -305,8 +305,10 @@ and its author, with the link where it was filed, or already was, as a field of 
 page and its row show as a link, and the same outcome and link added to the message's review line.
 A batch read again after a run the node did not record files no idea twice: the member's node keeps
 the words each idea was filed under beside the link, and writes the notice and credit from those,
-for every idea filed then, however the second reading words, orders or counts them. An idea the
-second reading words anew takes the place of one not yet matched by title or quote.
+for every idea filed then, however the second reading words, orders or counts them. The reading
+run is shown the ideas already filed, or kept as failed, from each message it reads, and says of
+each filing which one it is or that it is new, so a new idea is filed and one worded anew is not
+filed twice. A filing it says nothing of takes the place of one not yet matched by title or quote.
 A filed idea also gets a `credit` to the author, "Mike is adopting your idea: <the idea's title>", whose
 detail names the author's message it came from, what was taken from it in a sentence or two
 the reading run wrote to the author (never handed to the filing run), and the filed link, sent

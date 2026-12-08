@@ -440,3 +440,40 @@ test("words kept for another link than the ledger's are not used", async () => {
   const r = await secondRead([], [idea("One")]);
   assert.deepEqual(r.rows, [["One", B, undefined]]);
 });
+
+// DIG-860: the reading run is shown what was taken before and says which each filing is.
+const shownRead = async (first: Filing[], second: Filing[], shown: number[], answers: Record<string, FiledOutcome> = { One: { link: A }, Two: { link: B } }) => {
+  await readPass(base(filer(answers)), first);
+  calls = [];
+  const earlier = shown.map((n) => ({ ref: m.ref, earlier: n, title: first[n]!.title }));
+  const n = await fileAll(second, new Map([[m.ref, m]]), "Ada", base(filer({ New: { link: C } })), [], new Map(), earlier);
+  return { n, filed: readFiled(dir) };
+};
+
+test("a new idea with neither the title nor the quote of an earlier one is filed in a place of its own", async () => {
+  const r = await shownRead([idea("One", { quote: "first words" })], [idea("New", { quote: "other words", earlier: "new" })], [0]);
+  assert.deepEqual(calls, ["New"]);
+  assert.deepEqual(r.filed, { "sha256:1 0": A, "sha256:1 1": C });
+});
+
+test("an idea the reading run names takes that one's place, whatever its order", async () => {
+  const r = await shownRead([idea("One"), idea("Two")], [idea("Second, reworded", { earlier: 1 }), idea("New", { earlier: "new" })], [0, 1]);
+  assert.deepEqual(calls, ["New"]);
+  assert.deepEqual(r.filed, { "sha256:1 0": A, "sha256:1 1": B, "sha256:1 2": C });
+});
+
+test("an idea called new that has a filed one's title is not filed twice", async () => {
+  await shownRead([idea("One")], [idea("one.", { earlier: "new" })], [0]);
+  assert.deepEqual(calls, []);
+});
+
+test("an idea called new takes a filed place the reading run was not shown, so it is not filed twice", async () => {
+  await shownRead([idea("One")], [idea("New", { earlier: "new" })], []);
+  assert.deepEqual(calls, []);
+});
+
+test("a new idea leaves a failed one its place, and both are tried", async () => {
+  const r = await shownRead([idea("Two")], [idea("New", { earlier: "new" })], [0], {});
+  assert.deepEqual(calls, ["Two", "New"]);
+  assert.deepEqual(r.filed, { "sha256:1 1": C });
+});

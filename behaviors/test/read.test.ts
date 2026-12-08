@@ -1353,6 +1353,23 @@ test("an idea filed in a run the node did not record is not filed again when the
   assert.equal(credit["detail"], "From your note of 2026-11-01. Filed as acme/digestif#12.", "the ledger's link");
 });
 
+test("a batch read again shows the reading run what was filed, and a new idea in it is filed (DIG-860)", async () => {
+  feed = [item(1)];
+  messages = { "sha256:1": { voice: "agent", kind: "summary", text: "NOTE TEXT" } };
+  setAnswer({ reviews: [], filings: [{ ref: "m1", title: "Back off retries", body: "", credit_within_brief: true }] });
+  writeFileSync(fileAnswerFile, '{"filed": "acme/digestif#12"}');
+  nodeRecords = false;
+  assert.equal(await go(), 0);
+  nodeRecords = true;
+  inbox = [inboxItem(1)];
+  setAnswer({ reviews: [], filings: [{ ref: "m1", title: "Test the read ceiling", body: "", credit_within_brief: true, earlier: "new" }] });
+  writeFileSync(fileAnswerFile, '{"filed": "acme/digestif#14"}');
+  const later = new Date(Date.now() + READ_RETRY_DELAYS_MS[0]!);
+  assert.equal(await runRead({ ctx: parseReadContext(JSON.stringify(context())), now: later, log: () => {} }), 0);
+  assert.match(inboxRuns().at(-1)!.stdin, /Ideas taken from these messages in an earlier run[^\n]*\n\{"ref":"m1","earlier":0,"title":"Back off retries"\}/);
+  assert.equal(filingRuns().length, 2);
+});
+
 test("an answer either check would cut is kept for the member, never sent", async () => {
   inbox = [inboxItem(1)];
   feed = [];

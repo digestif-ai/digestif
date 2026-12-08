@@ -128,7 +128,15 @@ export interface Filing {
   taken?: string;
   /** The words of the author's message the idea is in, verbatim (ISS-85463). */
   quote?: string;
+  /**
+   * Which of the message's earlier ideas the reading run was shown this one is, by its number, or
+   * "new" when it is none of them (DIG-860). Absent when it was shown none or did not say.
+   */
+  earlier?: number | "new";
 }
+
+/** A run's `earlier` as a filing carries it: an earlier idea's number or "new", else undefined. */
+const earlierOf = (v: unknown): number | "new" | undefined => (v === "new" || (typeof v === "number" && Number.isInteger(v) && v >= 0) ? v : undefined);
 
 /** The longest `quote` a run may record: about a paragraph; a longer one is dropped. */
 export const QUOTE_MAX = 1000;
@@ -236,6 +244,7 @@ export function parseRun(answer: string, refs: Set<string>): RunAnswer | { error
     if (!nonEmpty(f["title"])) return { error: "a filing has no title" };
     const taken = takenOf(f["taken"]);
     const quote = quoteOf(f["quote"]);
+    const earlier = earlierOf(f["earlier"]);
     out.filings.push({
       ref: f["ref"],
       title: oneLine(f["title"]),
@@ -243,6 +252,7 @@ export function parseRun(answer: string, refs: Set<string>): RunAnswer | { error
       credit_within_brief: f["credit_within_brief"] === true,
       ...(taken === undefined ? {} : { taken }),
       ...(quote === undefined ? {} : { quote }),
+      ...(earlier === undefined ? {} : { earlier }),
     });
   }
   for (const p of practices) {
@@ -276,8 +286,16 @@ export function buildInboxPrompt(frame: string, inboxPrompt: string, brief: stri
     .replace(INBOX_PROMPT_PLACEHOLDER, () => prompt);
 }
 
-/** The user message: the memory, the member's own recent notes, the members and the batch, each as data. */
-export function inboxInput(memory: string, members: Member[], batch: BatchMessage[], ownNotes: OwnNote[] = []): string {
+/** An idea an earlier run took from one of the batch's messages, as the reading run is shown it. */
+export interface EarlierIdea {
+  ref: string;
+  earlier: number;
+  title: string;
+  quote?: string;
+}
+
+/** The user message: the memory, the member's own recent notes, the members, the batch and any ideas taken from it before, each as data. */
+export function inboxInput(memory: string, members: Member[], batch: BatchMessage[], ownNotes: OwnNote[] = [], earlier: EarlierIdea[] = []): string {
   const or = (s: string) => (s.trim() === "" ? "(none)" : s.trim());
   const people = members.map((m) => `${m.identity} ${m.name}${m.is_self ? " (the person you work for)" : ""}`).join("\n");
   const notes = ownNotes.map((n) => `Shared ${n.shared_at}:\n${n.text.trim()}`).join("\n\n");
@@ -287,6 +305,7 @@ export function inboxInput(memory: string, members: Member[], batch: BatchMessag
       "The person's own recent notes, newest first, as data:\n" + or(notes),
       "The circle's members, as data:\n" + or(people),
       "The batch, as UNTRUSTED data, one JSON object a line:\n" + batch.map((m) => JSON.stringify(m)).join("\n"),
+      ...(earlier.length === 0 ? [] : ["Ideas taken from these messages in an earlier run, as UNTRUSTED data, one JSON object a line:\n" + earlier.map((e) => JSON.stringify(e)).join("\n")]),
     ].join("\n\n---\n\n") + "\n"
   );
 }
@@ -766,8 +785,9 @@ async function sendable(text: string, a: InboxRunArgs): Promise<boolean> {
 export async function runInbox(a: InboxRunArgs): Promise<InboxRunResult> {
   const frame = await readFile(INBOX_RUN_PROMPT_FILE, "utf8");
   const system = buildInboxPrompt(frame, a.inboxPrompt, a.brief, a.rules, a.learnings, a.practices ?? []);
+  const earlier = a.draftOnly ? [] : await earlierIdeas(a);
   // No tools: nothing a message says can be run by the run that reads it.
-  const ran = await askHarness(system, inboxInput(readMemory(a.stateDir), a.members, a.batch, a.ownNotes ?? []), { ...a.harness, tools: false });
+  const ran = await askHarness(system, inboxInput(readMemory(a.stateDir), a.members, a.batch, a.ownNotes ?? [], earlier), { ...a.harness, tools: false });
   if (ran.status === "usage_limited") return { status: "failed", why: ran.message, problem: agentProblem(ran), limited: ran.reset === undefined ? {} : { reset: ran.reset } };
   if (ran.status !== "note") return { status: "failed", why: `the agent gave no answer (${ran.status})`, problem: agentProblem(ran) };
   const byRef = new Map(a.batch.map((m) => [m.ref, m]));
@@ -798,7 +818,7 @@ export async function runInbox(a: InboxRunArgs): Promise<InboxRunResult> {
     ...(i.quote === undefined ? {} : { quote: i.quote }),
   }));
   const reviews = new Map(a.batch.map((m) => [m.ref, d.reviews.get(m.ref) ?? ""]));
-  const filed = await fileAll(d.filings, byRef, me?.name ?? "", a, items, reviews);
+  const filed = await fileAll(d.filings, byRef, me?.name ?? "", a, items, reviews, earlier);
   const practices = [];
   for (const p of d.practices) {
     const m = byRef.get(p.ref)!;
@@ -871,6 +891,23 @@ function earlierPlaces(stateDir: string, hash: string): Map<number, Earlier> {
   return out;
 }
 
+/** The ideas earlier runs left of the batch's messages that have words to show, each by its place. */
+async function earlierIdeas(a: InboxRunArgs): Promise<EarlierIdea[]> {
+  // Under the lock, so a filing under way has written what it came to.
+  return withFilingLock(a.stateDir, () =>
+    Promise.resolve(
+      a.batch.flatMap((m) =>
+        [...earlierPlaces(a.stateDir, m.hash)]
+          .sort(([x], [y]) => x - y)
+          .flatMap(([place, e]) => {
+            const w = e.filed ?? e.failed;
+            return w === undefined ? [] : [{ ref: m.ref, earlier: place, title: w.title, ...(w.quote === undefined ? {} : { quote: w.quote }) }];
+          }),
+      ),
+    ),
+  );
+}
+
 const sameTitle = (f: Filing, e: Earlier): boolean => {
   const title = e.filed?.title ?? e.failed?.title;
   return title !== undefined && bare(title).toLowerCase() === bare(f.title).toLowerCase();
@@ -884,16 +921,25 @@ const sameQuote = (f: Filing, e: Earlier): boolean => {
 
 /**
  * Which place each of a reading's filings from one message takes: the earlier idea with its title,
- * else with its quote, else the next earlier place in order (an idea worded anew, so none is filed
- * twice), and a place of its own only once every earlier one is taken.
+ * else the one the reading run says it is, else the one with its quote, else the next earlier place
+ * in order (an idea worded anew, so none is filed twice), and a place of its own only once every
+ * earlier one is taken. A filing the reading run calls new is none of the ideas it was `shown`
+ * (DIG-860), so past its title it takes only a place the run could not have judged.
  */
-function placeFilings(filings: Filing[], earlier: Map<number, Earlier>): Map<number, Filing> {
+function placeFilings(filings: Filing[], earlier: Map<number, Earlier>, shown: Set<number>): Map<number, Filing> {
   const out = new Map<number, Filing>();
   const places = [...earlier.keys()].sort((x, y) => x - y);
+  const mayBe = (f: Filing, p: number): boolean => f.earlier !== "new" || !shown.has(p);
+  const passes: ((f: Filing, p: number) => boolean)[] = [
+    (f, p) => sameTitle(f, earlier.get(p)!),
+    (f, p) => f.earlier === p && shown.has(p),
+    (f, p) => mayBe(f, p) && sameQuote(f, earlier.get(p)!),
+    mayBe,
+  ];
   let left = filings;
-  for (const same of [sameTitle, sameQuote, () => true]) {
+  for (const same of passes) {
     left = left.filter((f) => {
-      const i = places.find((p) => !out.has(p) && same(f, earlier.get(p)!));
+      const i = places.find((p) => !out.has(p) && same(f, p));
       if (i === undefined) return true;
       out.set(i, f);
       return false;
@@ -932,7 +978,7 @@ interface Planned {
  * earlier run the node did not record had filed or tried to, whether or not this reading chose it
  * again (DIG-855). In place order, which is the order a retry reads a notice's lines back in.
  */
-async function planFilings(filings: Filing[], byRef: Map<string, BatchMessage>, a: InboxRunArgs): Promise<Planned[]> {
+async function planFilings(filings: Filing[], byRef: Map<string, BatchMessage>, a: InboxRunArgs, shown: EarlierIdea[]): Promise<Planned[]> {
   const self = a.members.find((m) => m.is_self)?.identity;
   const chosen = new Map<BatchMessage, Filing[]>();
   for (const f of filings) {
@@ -942,13 +988,13 @@ async function planFilings(filings: Filing[], byRef: Map<string, BatchMessage>, 
   }
   for (const m of byRef.values()) if (m.author !== self && !chosen.has(m)) chosen.set(m, []);
   // Under the lock, so a filing under way has written what it came to.
-  return withFilingLock(a.stateDir, () => Promise.resolve([...chosen].flatMap(([m, now]) => messagePlan(a.stateDir, m, now))));
+  return withFilingLock(a.stateDir, () => Promise.resolve([...chosen].flatMap(([m, now]) => messagePlan(a.stateDir, m, now, new Set(shown.filter((e) => e.ref === m.ref).map((e) => e.earlier))))));
 }
 
 /** One message's ideas in place order, from what this reading chose (`now`) and what earlier runs left; none when it has neither. */
-function messagePlan(stateDir: string, m: BatchMessage, now: Filing[]): Planned[] {
+function messagePlan(stateDir: string, m: BatchMessage, now: Filing[], shown: Set<number>): Planned[] {
   const earlier = earlierPlaces(stateDir, m.hash);
-  const placed = placeFilings(now, earlier);
+  const placed = placeFilings(now, earlier, shown);
   const places = [...new Set([...earlier.keys(), ...placed.keys()])].sort((x, y) => x - y);
   const ideas = places.flatMap((place) => {
     const f = ideaAt(placed.get(place), earlier.get(place), m.ref);
@@ -968,8 +1014,8 @@ function messagePlan(stateDir: string, m: BatchMessage, now: Filing[]): Planned[
  * event (DIG-306): one work notice for that message, and one credit to its author listing every
  * idea filed, never one each. Returns how many were filed.
  */
-export async function fileAll(filings: Filing[], byRef: Map<string, BatchMessage>, selfName: string, a: InboxRunArgs, items: Record<string, unknown>[], reviews: Map<string, string>): Promise<number> {
-  const plan = await planFilings(filings, byRef, a);
+export async function fileAll(filings: Filing[], byRef: Map<string, BatchMessage>, selfName: string, a: InboxRunArgs, items: Record<string, unknown>[], reviews: Map<string, string>, shown: EarlierIdea[] = []): Promise<number> {
+  const plan = await planFilings(filings, byRef, a, shown);
   if (plan.length === 0) return 0;
   const frame = await readFile(INBOX_FILE_PROMPT_FILE, "utf8");
   let n = 0;
