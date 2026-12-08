@@ -793,8 +793,9 @@ not read `work` shows `text` as a reply.
 
 The adopter's node writes them, since only it can read the adopter's tracker. Once a day while
 Active it asks its read behavior about the links of the credits it sent in the last 60 days that are
-not `released` or `closed`, and signs a report on a credit only when a status differs from the last
-one it signed.
+not `released` or `closed`. A link last reported `merged` is read on past those 60 days, once a week,
+until the credit is 180 days old. It signs a report on a credit only when a status differs from the
+last one it signed.
 
 ### Picks
 

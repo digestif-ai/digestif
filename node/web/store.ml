@@ -4061,8 +4061,8 @@ end
 (* DIG-851: where the work filed for a credit's ideas stands. One row per work report envelope (an
    item_answer carrying [work]), kept apart from the answers so a report is never a reply: it makes
    nothing New and is listed in no conversation. What stands is read from the reports by the
-   credit's own author. Which of this member's credits still have work to read, and when it was
-   last handed to a read run, decide the daily read. *)
+   credit's own author. Which of this member's credits still have work to read, and when each link
+   was last handed to a read run, decide what a read takes. *)
 module Work = struct
   let schema =
     {|
@@ -4074,17 +4074,31 @@ CREATE TABLE IF NOT EXISTS ui_item_work (
   work TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ui_item_work_item ON ui_item_work (item, created_at);
+CREATE TABLE IF NOT EXISTS ui_item_work_handed (
+  link TEXT PRIMARY KEY,
+  at REAL NOT NULL
+);
 |}
 
   let init (log : Log.t) = Log.check log.db (Sqlite3.exec log.db schema)
 
-  (* How often the work is read, how long after a credit it is read at all, and how many links one
+  (* How often a read run is asked and how long after a credit its work is read; the slower pace
+     and later end of work that is merged and not yet released (DIG-856); and how many links one
      read takes. *)
   let every = 86_400.0
   let within = 60.0 *. 86_400.0
+  let merged_every = 7.0 *. 86_400.0
+  let merged_within = 180.0 *. 86_400.0
   let max_links = 30
   let k_handed = "inbox_agent_work_handed_at"
-  let k_from = "inbox_agent_work_from"
+
+  (* How often a link standing at [status] on a credit sent [age] ago is read; [None]: no more. *)
+  let pace ~age status =
+    match status with
+    | Some s when Item.work_final s -> None
+    | _ when age <= within -> Some every
+    | Some "merged" when age <= merged_within -> Some merged_every
+    | _ -> None
 
   let put (log : Log.t) ~hash ~item ~author ~at work =
     Log.exec log
@@ -4125,69 +4139,75 @@ CREATE INDEX IF NOT EXISTS ui_item_work_item ON ui_item_work (item, created_at);
            | _ -> held)
          []
 
-  (* The member [me]'s sent as_work credits of the last [within] that name a link whose work is not
-     at a final status, newest first, each with those links. *)
+  (* The member [me]'s sent as_work credits that name a link still to be read ([pace]), newest
+     first, each with those links and how often each is read. *)
   let open_credits (log : Log.t) ~me ~now =
     Items.select log ~now
       "WHERE author = ?2 AND subject = 'credit' AND COALESCE(adopted, \
        'as_work') = 'as_work' AND sent_at IS NOT NULL ORDER BY sent_at DESC"
       [ Log.s me ]
     |> List.filter_map (fun (r : Items.row) ->
-        match (r.hash, r.sent_at) with
-        | Some hash, Some sent
-          when match Time_fmt.to_unix sent with
-               | Some t -> now -. t <= within
-               | None -> false -> (
+        match (r.hash, Option.bind r.sent_at Time_fmt.to_unix) with
+        | Some hash, Some sent when now -. sent <= merged_within -> (
             let held = standing log ~author:me hash in
-            let final link =
-              match List.assoc_opt link held with
-              | Some (status, _) -> Item.work_final status
-              | None -> false
+            let paced (i : Item.credit_idea) =
+              Option.bind i.i_link (fun link ->
+                  Option.map
+                    (fun p -> (link, p))
+                    (pace ~age:(now -. sent)
+                       (Option.map fst (List.assoc_opt link held))))
             in
-            match
-              List.filter_map
-                (fun (i : Item.credit_idea) -> i.i_link)
-                r.item.ideas
-              |> List.filter (fun l -> not (final l))
-            with
+            match List.filter_map paced r.item.ideas with
             | [] -> None
             | links -> Some (r, links))
         | _ -> None)
 
-  (* The links a read run is owed at [now]: none while one was handed within [every]. Past
-     [max_links] each read starts where the last one stopped, so every link is read in turn. *)
+  let handed_at (log : Log.t) link =
+    match
+      Log.rows log "SELECT at FROM ui_item_work_handed WHERE link = ?"
+        [ Log.s link ]
+    with
+    | [ [| Sqlite3.Data.FLOAT at |] ] -> Some at
+    | _ -> None
+
+  (* The links a read run is owed at [now]: none while one was handed within [every]. A link is
+     owed once its own pace has passed since it was last handed, at the shortest pace any credit
+     naming it asks. Past [max_links] the longest unread go first, so every link is read in
+     turn. *)
   let due (log : Log.t) ~me ~now =
     match Option.bind (config log k_handed) float_of_string_opt with
     | Some t when now -. t < every -> []
     | _ ->
-        let all =
-          open_credits log ~me ~now |> List.concat_map snd
-          |> List.fold_left
-               (fun acc l -> if List.mem l acc then acc else l :: acc)
-               []
-          |> List.rev
-        in
-        let n = List.length all in
-        if n <= max_links then all
-        else
-          let from =
-            Option.value
-              (Option.bind (config log k_from) int_of_string_opt)
-              ~default:0
-          in
-          List.init max_links (fun i -> List.nth all ((from + i) mod n))
+        open_credits log ~me ~now |> List.concat_map snd
+        |> List.fold_left
+             (fun acc (link, p) ->
+               match List.assoc_opt link acc with
+               | None -> acc @ [ (link, p) ]
+               | Some q ->
+                   List.map
+                     (fun (l, v) -> (l, if l = link then Float.min p q else v))
+                     acc)
+             []
+        |> List.filter_map (fun (link, p) ->
+            match handed_at log link with
+            | Some at when now -. at < p -> None
+            | at -> Some (Option.value at ~default:0.0, link))
+        |> List.stable_sort (fun (a, _) (b, _) -> Float.compare a b)
+        |> List.filteri (fun i _ -> i < max_links)
+        |> List.map snd
 
   (* [due], marked handed. *)
   let hand (log : Log.t) ~me ~now =
     let links = due log ~me ~now in
     if links <> [] then begin
       set_config log k_handed (Printf.sprintf "%.3f" now);
-      let from =
-        Option.value
-          (Option.bind (config log k_from) int_of_string_opt)
-          ~default:0
-      in
-      set_config log k_from (string_of_int (from + List.length links))
+      List.iter
+        (fun link ->
+          Log.exec log
+            "INSERT OR REPLACE INTO ui_item_work_handed (link, at) VALUES (?, \
+             ?)"
+            [ Log.s link; Sqlite3.Data.FLOAT now ])
+        links
     end;
     links
 end

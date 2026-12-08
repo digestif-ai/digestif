@@ -17796,6 +17796,8 @@ let credit_work_reports_written () =
   let check = Alcotest.(check (list string)) in
   check "a draft is not read" [] (due now);
   Alcotest.(check int) "sent" 201 (adoption_send n id);
+  let days d = now +. (d *. 86_400.) in
+  check "unread work ends at 60 days" [] (due (days 61.));
   check "handed" [ "acme/x#1" ] (Store.Work.hand n.log ~me ~now);
   check "once a day" [] (due (now +. 3600.));
   check "again the next day" [ "acme/x#1" ] (due (now +. 90_000.));
@@ -17815,8 +17817,56 @@ let credit_work_reports_written () =
   Alcotest.(check bool) "the first" true (report "merged" = `Int 1);
   Alcotest.(check bool) "unchanged" true (report "merged" = `Int 0);
   Alcotest.(check int) "one envelope" (before + 1) (signed ());
+  (* DIG-856: merged work is read weekly past 60 days, until the credit is 180 days old. *)
+  check "merged: read past 60 days" [ "acme/x#1" ]
+    (Store.Work.hand n.log ~me ~now:(days 61.));
+  check "not the next day" [] (due (days 62.));
+  check "a week on" [ "acme/x#1" ] (due (days 68.1));
+  check "no more past 180 days" [] (due (days 181.));
+  Alcotest.(check bool)
+    "its credit still takes the report" true
+    (Store.Work.open_credits n.log ~me ~now:(days 90.) <> []);
   Alcotest.(check bool) "released" true (report "released" = `Int 1);
-  check "final: read no more" [] (due (now +. 90_000.))
+  check "final: read no more" [] (due (days 68.1))
+
+(* Past [Store.Work.max_links], the links not yet handed go first. *)
+let credit_work_links_in_turn () =
+  let n = demo () in
+  let me = adoption_me n in
+  let pia = join_peer n "Pia Gale" in
+  let link i = Printf.sprintf "acme/x#%d" i in
+  let item : Item.t =
+    {
+      (question "Ada is adopting your idea: Many") with
+      kind = "notice";
+      subject = Some "credit";
+      about = Some (adoption_note n pia);
+      adopted = Some "as_work";
+      ideas =
+        List.init (Store.Work.max_links + 2) (fun i ->
+            {
+              Item.i_title = link i;
+              i_link = Some (link i);
+              i_taken = None;
+              i_quote = None;
+            });
+    }
+  in
+  let id =
+    Api.Inbox.add_draft (Api.ctx_of n) ~author:me ~item
+      ~to_:(Members [ Keys.public pia.p_identity ])
+  in
+  Alcotest.(check int) "sent" 201 (adoption_send n id);
+  let now = Unix.gettimeofday () in
+  let check = Alcotest.(check (list string)) in
+  check "the first read"
+    (List.init Store.Work.max_links link)
+    (Store.Work.hand n.log ~me ~now);
+  check "the rest lead the next"
+    [ link 30; link 31; link 0 ]
+    (List.filteri
+       (fun i _ -> i < 3)
+       (Store.Work.due n.log ~me ~now:(now +. 90_000.)))
 
 let adoption_readers_still_admitted () =
   let n = demo () in
@@ -20855,6 +20905,8 @@ let () =
             credit_work_reports_read;
           Alcotest.test_case "credit work reports: written" `Quick
             credit_work_reports_written;
+          Alcotest.test_case "credit work reports: links in turn" `Quick
+            credit_work_links_in_turn;
           Alcotest.test_case "grouped and single credit same key" `Quick
             adoption_grouped_and_single_credit_same_key;
           Alcotest.test_case "adoption records: still admitted readers" `Quick
