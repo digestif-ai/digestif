@@ -4062,7 +4062,7 @@ end
    item_answer carrying [work]), kept apart from the answers so a report is never a reply: it makes
    nothing New and is listed in no conversation. What stands is read from the reports by the
    credit's own author. Which of this member's credits still have work to read, and when each link
-   was last handed to a read run, decide what a read takes. *)
+   was last read, decide what a read run is handed. *)
 module Work = struct
   let schema =
     {|
@@ -4082,15 +4082,19 @@ CREATE TABLE IF NOT EXISTS ui_item_work_handed (
 
   let init (log : Log.t) = Log.check log.db (Sqlite3.exec log.db schema)
 
-  (* How often a read run is asked and how long after a credit its work is read; the slower pace
+  (* How often a read run is asked, how soon again when it reported no read, and how long after a credit its work is read; the slower pace
      and later end of work that is merged and not yet released (DIG-856); and how many links one
      read takes. *)
   let every = 86_400.0
+  let retry = 6.0 *. 3600.0
   let within = 60.0 *. 86_400.0
   let merged_every = 7.0 *. 86_400.0
   let merged_within = 180.0 *. 86_400.0
   let max_links = 30
+
+  (* When the wait of [every] counts from, and what the last run was handed and has not reported. *)
   let k_handed = "inbox_agent_work_handed_at"
+  let k_pending = "inbox_agent_work_pending"
 
   (* How often a link standing at [status] on a credit sent [age] ago is read; [None]: no more. *)
   let pace ~age status =
@@ -4170,8 +4174,8 @@ CREATE TABLE IF NOT EXISTS ui_item_work_handed (
     | [ [| Sqlite3.Data.FLOAT at |] ] -> Some at
     | _ -> None
 
-  (* The links a read run is owed at [now]: none while one was handed within [every]. A link is
-     owed once its own pace has passed since it was last handed, at the shortest pace any credit
+  (* The links a read run is owed at [now]: none within [every] of a read, or within [retry] of a
+     run that reported none. A link is owed once its own pace has passed since it was last read, at the shortest pace any credit
      naming it asks. Past [max_links] the longest unread go first, so every link is read in
      turn. *)
   let due (log : Log.t) ~me ~now =
@@ -4196,20 +4200,38 @@ CREATE TABLE IF NOT EXISTS ui_item_work_handed (
         |> List.filteri (fun i _ -> i < max_links)
         |> List.map snd
 
-  (* [due], marked handed. *)
+  (* [due], kept as handed until [confirm]. A run that is skipped or fails confirms nothing, so the
+     same links are owed again after [retry]. *)
   let hand (log : Log.t) ~me ~now =
     let links = due log ~me ~now in
     if links <> [] then begin
-      set_config log k_handed (Printf.sprintf "%.3f" now);
-      List.iter
-        (fun link ->
-          Log.exec log
-            "INSERT OR REPLACE INTO ui_item_work_handed (link, at) VALUES (?, \
-             ?)"
-            [ Log.s link; Sqlite3.Data.FLOAT now ])
-        links
+      set_config log k_handed (Printf.sprintf "%.3f" (now -. every +. retry));
+      set_config log k_pending
+        (Yojson.Safe.to_string
+           (`Assoc
+              [
+                ("at", `Float now);
+                ("links", `List (List.map (fun l -> `String l) links));
+              ]))
     end;
     links
+
+  (* The run read what it was handed: each of those links counts as read when it was handed. *)
+  let confirm (log : Log.t) =
+    match Option.map Yojson.Safe.from_string (config log k_pending) with
+    | Some (`Assoc [ ("at", `Float at); ("links", `List links) ]) ->
+        set_config log k_handed (Printf.sprintf "%.3f" at);
+        List.iter
+          (function
+            | `String link ->
+                Log.exec log
+                  "INSERT OR REPLACE INTO ui_item_work_handed (link, at) \
+                   VALUES (?, ?)"
+                  [ Log.s link; Sqlite3.Data.FLOAT at ]
+            | _ -> ())
+          links;
+        set_config log k_pending "null"
+    | _ -> ()
 end
 
 (* ISS-87806: the approvals this node reads (docs/protocol.md, approval), indexed from the log once

@@ -804,6 +804,16 @@ test("filed work the node asks about is read by one run with the shell and repor
   assert.ok(!runs[0]!.stdin.includes("evil.example"), "a link off the Inbox prompt's trackers is never asked about");
 });
 
+test("a status run with no usable answer posts nothing, and one that read no status posts that it read (DIG-861)", async () => {
+  const ctx = () => parseReadContext(JSON.stringify({ ...context(), work_links: ["acme/digestif#12"], read_circle: false }));
+  writeFileSync(answerFile, "not JSON");
+  assert.equal(await runRead({ ctx: ctx(), log: () => {} }), 0);
+  assert.deepEqual(workPosts, []);
+  writeFileSync(answerFile, JSON.stringify({ work: [] }));
+  assert.equal(await runRead({ ctx: ctx(), log: () => {} }), 0);
+  assert.deepEqual(workPosts, [{ work: [] }]);
+});
+
 test("draft_replies must be a list of hashes", () => {
   assert.throws(() => parseReadContext(JSON.stringify({ ...context(), draft_replies: "sha256:9" })), /draft_replies/);
   assert.deepEqual(parseReadContext(JSON.stringify(context())).draftReplies, []);

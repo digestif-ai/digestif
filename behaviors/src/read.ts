@@ -610,15 +610,18 @@ export async function runRead(options: ReadOptions): Promise<number> {
     // DIG-851: where the work filed for the circle's ideas stands, once a day when the node asks: one
     // run reads every link and the node tells each credit's reader what changed. It counts against the
     // day's budget and waits for a day with budget left; what cannot be read is reported as nothing.
+    // The post tells the node the links were read: a run skipped or failed posts none, and the node asks again.
     if (ctx.workLinks.length > 0 && options.plan) (options.out ?? console.log)(`${ctx.workLinks.length} filed links to read where they stand`);
     else if (ctx.workLinks.length > 0 && !over) {
       try {
         state.counters["agent_runs"] = (state.counters["agent_runs"] ?? 0) + 1;
         saveState(stateDir, state);
         const work = await readWork(ctx.workLinks, await agentArgs());
-        const told = work.length === 0 ? {} : ((await request("POST", "inbox_agent/work", {}, { work })) as { problems?: string[] });
-        for (const p of told.problems ?? []) log(`the node did not report: ${p}`);
-        log(`read where ${work.length} of ${ctx.workLinks.length} filed links stand`);
+        if (work !== null) {
+          const told = (await request("POST", "inbox_agent/work", {}, { work })) as { problems?: string[] };
+          for (const p of told.problems ?? []) log(`the node did not report: ${p}`);
+          log(`read where ${work.length} of ${ctx.workLinks.length} filed links stand`);
+        }
       } catch (e) {
         if (e instanceof DeadlinePassed) throw e;
         log(`the filed work could not be read: ${(e as Error).message}`);

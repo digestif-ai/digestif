@@ -1418,9 +1418,10 @@ export function parseWork(answer: string, asked: string[]): WorkRead[] | { error
 /**
  * Where the filed work at `links` stands, read by one run whose one tool is the harness's shell on
  * the member's machine, under their Inbox prompt, which says where work is filed. It is handed the
- * links alone, and only those on a tracker that prompt names.
+ * links alone, and only those on a tracker that prompt names. `null` when the run gave no answer it
+ * could use, so nothing was read.
  */
-export async function readWork(links: string[], a: Pick<InboxRunArgs, "harness" | "inboxPrompt" | "log">): Promise<WorkRead[]> {
+export async function readWork(links: string[], a: Pick<InboxRunArgs, "harness" | "inboxPrompt" | "log">): Promise<WorkRead[] | null> {
   const places = filingPlaces(a.inboxPrompt);
   const asked = links.filter((l) => FILED_LINK.test(l) && onNamedTracker(l, places));
   if (asked.length === 0) return [];
@@ -1429,10 +1430,10 @@ export async function readWork(links: string[], a: Pick<InboxRunArgs, "harness" 
   const ran = await askHarness(buildFilePrompt(frame, a.inboxPrompt), input, { ...a.harness, tools: true });
   if (ran.status !== "note") {
     a.log(`the status run gave no answer (${ran.status})`);
-    return [];
+    return null;
   }
   const r = parseWork(ran.note, asked);
   if (!("error" in r)) return r;
   a.log(`the status run's answer could not be used: ${r.error}`);
-  return [];
+  return null;
 }

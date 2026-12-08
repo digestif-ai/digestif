@@ -6720,8 +6720,9 @@ module Inbox_agent = struct
           | Error (`Not_signed e) -> Error e)
 
   (* POST /inbox_agent/work: where a read run found the member's filed work to stand (DIG-851),
-     told to each credit's reader as a work report on that credit. Nothing is signed while the
-     member is not Active. *)
+     told to each credit's reader as a work report on that credit. A post, an empty one included,
+     says the handed links were read (Store.Work.confirm). Nothing is signed while the member is
+     not Active. *)
   let work_report c body =
     match self_identity c with
     | None -> invalid "not_joined" "This node has not joined a circle yet."
@@ -6729,6 +6730,7 @@ module Inbox_agent = struct
         invalid "not_active" "Nothing is reported while you are not Active."
     | Some me ->
         Inbox.index c;
+        Store.Work.confirm (log c);
         let read = Item.work_of_json (field "work" body) in
         let outcomes =
           List.map

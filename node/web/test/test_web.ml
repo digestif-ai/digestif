@@ -17806,7 +17806,12 @@ let credit_work_reports_written () =
   let days d = now +. (d *. 86_400.) in
   check "unread work ends at 60 days" [] (due (days 61.));
   check "handed" [ "acme/x#1" ] (Store.Work.hand n.log ~me ~now);
-  check "once a day" [] (due (now +. 3600.));
+  (* DIG-861: a run that reports no read leaves the link owed. *)
+  check "not at once after an unread run" [] (due (now +. 3600.));
+  check "an unread run is asked again" [ "acme/x#1" ]
+    (due (now +. Store.Work.retry +. 1.));
+  Store.Work.confirm n.log;
+  check "once a day" [] (due (now +. Store.Work.retry +. 1.));
   check "again the next day" [ "acme/x#1" ] (due (now +. 90_000.));
   let report status =
     let body =
@@ -17827,6 +17832,12 @@ let credit_work_reports_written () =
   (* DIG-856: merged work is read weekly past 60 days, until the credit is 180 days old. *)
   check "merged: read past 60 days" [ "acme/x#1" ]
     (Store.Work.hand n.log ~me ~now:(days 61.));
+  check "unread: not a week's wait" [ "acme/x#1" ] (due (days 62.));
+  (* The empty post of a run that found no status counts as the read. *)
+  let st, _ =
+    call ~meth:"POST" ~body:(`Assoc [ ("work", `List []) ]) "inbox_agent/work"
+  in
+  Alcotest.(check int) "an empty read taken" 200 st;
   check "not the next day" [] (due (days 62.));
   check "a week on" [ "acme/x#1" ] (due (days 68.1));
   check "no more past 180 days" [] (due (days 181.));
@@ -17869,6 +17880,7 @@ let credit_work_links_in_turn () =
   check "the first read"
     (List.init Store.Work.max_links link)
     (Store.Work.hand n.log ~me ~now);
+  Store.Work.confirm n.log;
   check "the rest lead the next"
     [ link 30; link 31; link 0 ]
     (List.filteri
