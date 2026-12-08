@@ -441,6 +441,43 @@ test("words kept for another link than the ledger's are not used", async () => {
   assert.deepEqual(r.rows, [["One", B, undefined]]);
 });
 
+test("ideas that share a title are placed by their quotes: the filed one is not filed again, the failed one is", async () => {
+  const filed = idea("Idea", { quote: "alpha words" });
+  const failed = idea("Idea", { quote: "beta words" });
+  await readPass(base(async (f) => (f.quote === filed.quote ? { link: A } : { error: "it filed nothing" })), [filed, failed]);
+  const tried: (string | undefined)[] = [];
+  await readPass(base(async (f) => (tried.push(f.quote), { link: B })), [failed, filed]);
+  assert.deepEqual(tried, ["beta words"]);
+  assert.deepEqual(readFiled(dir), { "sha256:1 0": A, "sha256:1 1": B });
+});
+
+test("a new idea sharing a filed one's title, found ahead of it, is the one filed", async () => {
+  const filed = idea("Idea", { quote: "alpha words" });
+  await readPass(base(filer({ Idea: { link: A } })), [filed]);
+  const tried: (string | undefined)[] = [];
+  await readPass(base(async (f) => (tried.push(f.quote), { link: B })), [idea("Idea", { quote: "beta words" }), filed]);
+  assert.deepEqual(tried, ["beta words"]);
+});
+
+test("a quote that is exactly an earlier one takes its place over a quote that holds it", async () => {
+  const long = idea("Idea", { quote: "dark mode on phones" });
+  const short = idea("Idea", { quote: "dark mode" });
+  await readPass(base(async (f) => (f.quote === long.quote ? { link: A } : { error: "it filed nothing" })), [long, short]);
+  const tried: (string | undefined)[] = [];
+  await readPass(base(async (f) => (tried.push(f.quote), { link: B })), [short, long]);
+  assert.deepEqual(tried, ["dark mode"]);
+});
+
+test("ideas that share a title and say nothing of their quotes take the places the reading run names", async () => {
+  const first = [idea("Idea", { quote: "alpha words" }), idea("Idea", { quote: "beta words" })];
+  await readPass(base(async (f) => (f.quote === "alpha words" ? { link: A } : { error: "it filed nothing" })), first);
+  const tried: string[] = [];
+  const earlier = [0, 1].map((n) => ({ ref: m.ref, earlier: n, title: "Idea" }));
+  const second = [idea("Idea", { body: "beta", earlier: 1 }), idea("Idea", { body: "alpha", earlier: 0 })];
+  await fileAll(second, new Map([[m.ref, m]]), "Ada", base(async (f) => (tried.push(f.body), { link: B })), [], new Map(), earlier);
+  assert.deepEqual(tried, ["beta"]);
+});
+
 // DIG-860: the reading run is shown what was taken before and says which each filing is.
 const shownRead = async (first: Filing[], second: Filing[], shown: number[], answers: Record<string, FiledOutcome> = { One: { link: A }, Two: { link: B } }) => {
   await readPass(base(filer(answers)), first);

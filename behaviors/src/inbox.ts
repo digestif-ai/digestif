@@ -913,9 +913,17 @@ const sameTitle = (f: Filing, e: Earlier): boolean => {
   return title !== undefined && bare(title).toLowerCase() === bare(f.title).toLowerCase();
 };
 
+/** A filing's quote and an earlier place's, each as its quote line says it. */
+const quotes = (f: Filing, e: Earlier): (string | undefined)[] => [f.quote, e.filed?.quote ?? e.failed?.quote].map((q) => (q === undefined ? undefined : quoteText(q)));
+
+const equalQuote = (f: Filing, e: Earlier): boolean => {
+  const [x, y] = quotes(f, e);
+  return x !== undefined && x === y;
+};
+
 /** Whether two readings quoted the same words: one quote holds the other. */
 const sameQuote = (f: Filing, e: Earlier): boolean => {
-  const [x, y] = [f.quote, e.filed?.quote ?? e.failed?.quote].map((q) => (q === undefined ? undefined : quoteText(q)));
+  const [x, y] = quotes(f, e);
   return x !== undefined && y !== undefined && (x.includes(y) || y.includes(x));
 };
 
@@ -923,16 +931,25 @@ const sameQuote = (f: Filing, e: Earlier): boolean => {
  * Which place each of a reading's filings from one message takes: the earlier idea with its title,
  * else the one the reading run says it is, else the one with its quote, else the next earlier place
  * in order (an idea worded anew, so none is filed twice), and a place of its own only once every
- * earlier one is taken. A filing the reading run calls new is none of the ideas it was `shown`
- * (DIG-860), so past its title it takes only a place the run could not have judged.
+ * earlier one is taken. Where ideas share a title, the one with the same quote is taken first, then
+ * the one the run names, then one whose quote holds or is held (DIG-865). A filing the reading run
+ * calls new is none of the ideas it was `shown` (DIG-860), so past its title it takes only a place
+ * the run could not have judged.
  */
 function placeFilings(filings: Filing[], earlier: Map<number, Earlier>, shown: Set<number>): Map<number, Filing> {
   const out = new Map<number, Filing>();
   const places = [...earlier.keys()].sort((x, y) => x - y);
   const mayBe = (f: Filing, p: number): boolean => f.earlier !== "new" || !shown.has(p);
+  const titled = (f: Filing, p: number): boolean => sameTitle(f, earlier.get(p)!);
+  const named = (f: Filing, p: number): boolean => f.earlier === p && shown.has(p);
+  // Surest first.
   const passes: ((f: Filing, p: number) => boolean)[] = [
-    (f, p) => sameTitle(f, earlier.get(p)!),
-    (f, p) => f.earlier === p && shown.has(p),
+    (f, p) => titled(f, p) && equalQuote(f, earlier.get(p)!),
+    (f, p) => titled(f, p) && named(f, p),
+    (f, p) => titled(f, p) && sameQuote(f, earlier.get(p)!),
+    titled,
+    named,
+    (f, p) => mayBe(f, p) && equalQuote(f, earlier.get(p)!),
     (f, p) => mayBe(f, p) && sameQuote(f, earlier.get(p)!),
     mayBe,
   ];
