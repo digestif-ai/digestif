@@ -36,6 +36,9 @@
 # `set -euo pipefail` is not style: a pipeline reports only its last command's status, so a
 # swallowed failure would exit 0 and report a green build that measured nothing.
 
+# The one keyword search box here, which `dev agent pr ready` does not judge; a search box written
+# anywhere else is refused (devops `dev ci search-box`).
+# ci-search-component: ui/src/lib/components/SearchInput.svelte
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
