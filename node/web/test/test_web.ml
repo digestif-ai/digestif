@@ -20378,6 +20378,10 @@ let () =
   (* Hermetic: nothing reads the machine's own ~/.config/digestif/signer.json, whose release key
      would make the test node an admin (Signer_halt.own_key). *)
   Unix.putenv "XDG_CONFIG_HOME" (Filename.temp_dir "digestif-test-config" "");
+  (* A case that sets HOME restores the value it found, and a variable cannot be unset again, so
+     there is always one to find. *)
+  if Sys.getenv_opt "HOME" = None then
+    Unix.putenv "HOME" (Filename.temp_dir "digestif-test-home" "");
   Ci_alcotest.run "web"
     [
       ( "server",
