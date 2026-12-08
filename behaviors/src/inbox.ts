@@ -928,13 +928,39 @@ const sameQuote = (f: Filing, e: Earlier): boolean => {
 };
 
 /**
+ * Pairs as many filings as can be with a place each `may` take. In filing order, each takes the first
+ * free place; one with none free moves earlier ones to other places they may take, so a quote that
+ * fits several places never keeps the only one another quote fits (DIG-870).
+ */
+function pairUp(filings: Filing[], places: number[], may: (f: Filing, p: number) => boolean): Map<number, Filing> {
+  const out = new Map<number, Filing>();
+  const take = (f: Filing, tried: Set<number>): boolean => {
+    const open = places.filter((p) => !tried.has(p) && may(f, p));
+    const free = open.find((p) => !out.has(p));
+    if (free !== undefined) {
+      out.set(free, f);
+      return true;
+    }
+    return open.some((p) => {
+      if (tried.has(p)) return false;
+      tried.add(p);
+      if (!take(out.get(p)!, tried)) return false;
+      out.set(p, f);
+      return true;
+    });
+  };
+  for (const f of filings) take(f, new Set());
+  return out;
+}
+
+/**
  * Which place each of a reading's filings from one message takes: the earlier idea with its title,
  * else the one the reading run says it is, else the one with its quote, else the next earlier place
  * in order (an idea worded anew, so none is filed twice), and a place of its own only once every
  * earlier one is taken. Where ideas share a title, the one with the same quote is taken first, then
  * the one the run names, then one whose quote holds or is held (DIG-865). A filing the reading run
  * calls new is none of the ideas it was `shown` (DIG-860), so past its title it takes only a place
- * the run could not have judged.
+ * the run could not have judged. Each of these steps places as many filings as it can (`pairUp`).
  */
 function placeFilings(filings: Filing[], earlier: Map<number, Earlier>, shown: Set<number>): Map<number, Filing> {
   const out = new Map<number, Filing>();
@@ -955,12 +981,10 @@ function placeFilings(filings: Filing[], earlier: Map<number, Earlier>, shown: S
   ];
   let left = filings;
   for (const same of passes) {
-    left = left.filter((f) => {
-      const i = places.find((p) => !out.has(p) && same(f, p));
-      if (i === undefined) return true;
-      out.set(i, f);
-      return false;
-    });
+    const paired = pairUp(left, places.filter((p) => !out.has(p)), same);
+    for (const [p, f] of paired) out.set(p, f);
+    const taken = new Set(paired.values());
+    left = left.filter((f) => !taken.has(f));
   }
   let i = 0;
   for (const f of left) {

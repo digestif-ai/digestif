@@ -309,7 +309,8 @@ for every idea filed then, however the second reading words, orders or counts th
 run is shown the ideas already filed, or kept as failed, from each message it reads, and says of
 each filing which one it is or that it is new, so a new idea is filed and one worded anew is not
 filed twice. A filing it says nothing of takes the place of one not yet matched by title or quote. Ideas that share a title are told apart
-by their quotes, and then by which one the run says each is.
+by their quotes, and then by which one the run says each is; a quote that fits several never keeps the
+only one another quote fits.
 A filed idea also gets a `credit` to the author, "Mike is adopting your idea: <the idea's title>", whose
 detail names the author's message it came from, what was taken from it in a sentence or two
 the reading run wrote to the author (never handed to the filing run), and the filed link, sent

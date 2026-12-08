@@ -468,6 +468,16 @@ test("a quote that is exactly an earlier one takes its place over a quote that h
   assert.deepEqual(tried, ["dark mode"]);
 });
 
+test("a quote that fits two earlier places leaves the one another quote fits to it", async () => {
+  const first = [idea("Idea", { quote: "dark mode phone" }), idea("Idea", { quote: "dark mode tablet" })];
+  await readPass(base(async (f) => (f.quote === "dark mode phone" ? { error: "it filed nothing" } : { link: A })), first);
+  const tried: string[] = [];
+  const second = [idea("Idea", { body: "either", quote: "dark mode" }), idea("Idea", { body: "phone", quote: "dark mode phone case" })];
+  await readPass(base(async (f) => (tried.push(f.body), { link: B })), second);
+  assert.deepEqual(tried, ["phone"]);
+  assert.deepEqual(readFiled(dir), { "sha256:1 0": B, "sha256:1 1": A });
+});
+
 test("ideas that share a title and say nothing of their quotes take the places the reading run names", async () => {
   const first = [idea("Idea", { quote: "alpha words" }), idea("Idea", { quote: "beta words" })];
   await readPass(base(async (f) => (f.quote === "alpha words" ? { link: A } : { error: "it filed nothing" })), first);
