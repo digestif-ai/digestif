@@ -5,6 +5,7 @@
   import { Stage, type NodeStatus } from '#generated/ai-digestif-digestif-node.ts';
   import BrandVersion from '#lib/components/BrandVersion.svelte';
   import SearchInput from '#lib/components/SearchInput.svelte';
+  import Tabs from '#lib/components/Tabs.svelte';
   import { href } from '#lib/href.ts';
   import { pauseWarningWords } from '#lib/pause.ts';
   import { searchHref } from '#lib/search.ts';
@@ -49,14 +50,16 @@
   let dark = $state(typeof document !== 'undefined' && document.documentElement.dataset['theme'] === 'dark');
 
   // A note is approved on its message, so the count of notes waiting for the member is Feed's.
-  const nav = $derived([
-    { label: 'Inbox', href: href.inbox(), count: status?.inbox ?? 0 },
-    { label: 'Feed', href: href.feed(), count: status?.notes_awaiting_approval ?? 0 },
-    { label: 'Questions', href: href.questions(), count: 0 },
-    { label: 'Ideas', href: href.ideas(), count: 0 },
-    { label: 'Members', href: href.members(), count: 0 },
-    { label: 'Settings', href: href.settings(), count: 0 }
-  ]);
+  const nav = $derived(
+    [
+      { label: 'Inbox', href: href.inbox(), count: status?.inbox ?? 0 },
+      { label: 'Feed', href: href.feed(), count: status?.notes_awaiting_approval ?? 0 },
+      { label: 'Questions', href: href.questions(), count: 0 },
+      { label: 'Ideas', href: href.ideas(), count: 0 },
+      { label: 'Members', href: href.members(), count: 0 },
+      { label: 'Settings', href: href.settings(), count: 0 }
+    ].map((item) => ({ ...item, active: page.url.pathname === item.href || page.url.pathname.startsWith(item.href + '/') }))
+  );
 
   // The search box shows the query of the result page it is on, and is empty elsewhere.
   let query = $state('');
@@ -217,25 +220,7 @@
     </p>
   {/if}
   {#if !(status?.first_run ?? false) && !paused}
-    <nav aria-label="Sections" class="-mx-3 mb-6 overflow-x-auto border-b border-stone-200 px-3 dark:border-stone-800">
-      <ul class="flex gap-1 whitespace-nowrap">
-        {#each nav as item (item.href)}
-          {@const active = page.url.pathname === item.href || page.url.pathname.startsWith(item.href + '/')}
-          <li>
-            <a
-              href={item.href}
-              aria-current={active ? 'page' : undefined}
-              class="inline-flex min-h-11 items-center gap-1.5 border-b-2 px-3 text-sm {active
-                ? 'border-dg-accent font-medium'
-                : 'dg-muted border-transparent hover:text-stone-900 dark:hover:text-stone-100'}"
-            >
-              {item.label}
-              {#if item.count > 0}<span class="rounded-full bg-stone-200 px-1.5 text-xs dark:bg-stone-700">{item.count}</span>{/if}
-            </a>
-          </li>
-        {/each}
-      </ul>
-    </nav>
+    <Tabs label="Sections" items={nav} />
   {/if}
   <main>{@render children()}</main>
   <footer class="mt-10 flex justify-end border-t border-stone-200 pt-3 dark:border-stone-800">

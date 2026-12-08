@@ -48,6 +48,8 @@ export const href = {
   /** The invite page, filled for a member who lost their machine and recovery phrase. */
   reinvite: (identity: string): string => '/members/invite?replaces=' + seg(identity),
   member: (identity: string): string => '/members/' + seg(identity),
+  memberDevices: (identity: string): string => '/members/' + seg(identity) + '/devices',
+  memberRecent: (identity: string): string => '/members/' + seg(identity) + '/recent',
   /** Settings is one page; each of its sections has an edit page under it. */
   settings: (): string => '/settings',
   sourcesEdit: (): string => '/settings/sources',

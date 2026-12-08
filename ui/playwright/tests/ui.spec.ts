@@ -282,6 +282,26 @@ test.describe('after first run', () => {
     await expect(page.getByText('Muted: filtered before your agent reads them')).toBeVisible();
   });
 
+  test("a member's devices and recent messages are tabs of their page", async ({ page }) => {
+    await page.goto('/members');
+    await page.getByRole('link', { name: 'Ben Ortiz' }).click();
+    const tabs = page.getByRole('navigation', { name: 'Member' });
+    await expect(tabs.getByRole('link', { name: 'Summary' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('member-role')).toBeVisible();
+    await expect(page.getByTestId('member-device')).toHaveCount(0);
+
+    await tabs.getByRole('link', { name: 'Devices' }).click();
+    await expect(page).toHaveURL(/\/members\/[^/]+\/devices$/);
+    await expect(tabs.getByRole('link', { name: 'Devices' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('member-device').first()).toContainText('admitted');
+    await expect(page.getByTestId('member-role')).toHaveCount(0);
+
+    await tabs.getByRole('link', { name: 'Recent' }).click();
+    await expect(page).toHaveURL(/\/members\/[^/]+\/recent$/);
+    await expect(tabs.getByRole('link', { name: 'Recent' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Ben Ortiz');
+  });
+
   test('a phone is paired from Settings in three steps', async ({ page }) => {
     const keys = Buffer.alloc(64 + 1216, 9);
     const code = 'p2.' + keys.toString('base64url') + '.' + createHash('sha256').update(keys).digest().subarray(0, 3).toString('base64url');
