@@ -932,6 +932,7 @@ test("an idea the run chose is filed by a second run with tools that never sees 
       link: "https://github.com/acme/digestif/issues/12",
       circle: false,
       members: [OTHER],
+      ideas: [{ title: "Back off retries in the loader", link: "https://github.com/acme/digestif/issues/12" }],
       send: true,
     },
   ]);
@@ -1154,6 +1155,11 @@ test("a run adopting three ideas from one message sends its author one credit na
       "- Test the read ceiling, filed as https://github.com/acme/digestif/issues/14.",
       `  > ${quote}`,
     ].join("\n"),
+    ideas: [
+      { title: "Back off retries", link: "acme/digestif#12", taken: "Your point that the loader retries in a tight loop.", quote },
+      { title: "Treat rate limits as a wait", link: "acme/digestif#13", quote },
+      { title: "Test the read ceiling", link: "https://github.com/acme/digestif/issues/14", quote },
+    ],
     send: true,
   });
   assert.ok(
@@ -1245,6 +1251,7 @@ test("quote line one-lines and caps", () => {
   assert.ok(fit.includes("  > qq"));
   const over = creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q".repeat(room + 1) }]).detail;
   assert.equal(over, plain, "one byte past the bound is left out");
+  assert.equal(creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q".repeat(room + 1) }]).ideas[0]!.quote, undefined, "and out of the typed idea");
   assert.ok(!creditWords("Ada", m, [{ title: "T", link: "x#1", quote: "q" }], { quotes: false }).detail.includes("  > "));
 });
 

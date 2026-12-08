@@ -102,7 +102,8 @@ Answer with one JSON object and nothing else, no code fences:
   one notice and one credit, "<person> is adopting <n> of your ideas", listing each with its link. `taken` is what that credit tells the
   author you took from their message: one or two sentences addressed to them, in your own words,
   on one line of at most 400 characters, saying nothing of the person's own work beyond that;
-  leave it out when there is nothing to say. `credit_within_brief` is true when the person's brief
+  leave it out when there is nothing to say, and when you give a `quote`, write `taken` only
+  where it adds a finding the quoted words do not say: the author reads the two together. `credit_within_brief` is true when the person's brief
   and Rules already let the credit, `taken` included, go out about this work; false and it waits
   for the person as a draft. A filing is never also a `work` item.
 - `practices`: when a message shows another member's agent working a way that works for them and

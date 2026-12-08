@@ -11,9 +11,11 @@
     title: string;
     crumbs?: Crumb[];
     actions?: Snippet;
+    /** A link that ends the heading's sentence: where what it names came from. */
+    source?: { label: string; href: string } | undefined;
   }
 
-  let { title, crumbs = [], actions }: Props = $props();
+  let { title, crumbs = [], actions, source }: Props = $props();
 </script>
 
 <header class="mb-4" data-testid="page-header">
@@ -25,7 +27,10 @@
     </nav>
   {/if}
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="text-xl font-semibold break-words"><Marked text={title} /></h1>
+    <h1 class="text-xl font-semibold break-words">
+      <Marked text={title} />
+      {#if source}<a class="dg-link" href={source.href}>{source.label}</a>{/if}
+    </h1>
     {#if actions}
       <div class="flex flex-wrap gap-2">{@render actions()}</div>
     {/if}

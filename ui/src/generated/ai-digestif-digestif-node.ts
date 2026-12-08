@@ -496,6 +496,30 @@ export interface CommitAuthorLabelForm {
   label: AuthorLabel;
 }
 
+/**
+ * The message a credit's ideas came from, as this node holds it.
+ */
+export interface CreditAboutMessage {
+  /** note, question, notice or choice. */
+  noun: string;
+  author: MemberRef;
+  created_at: ISODateTimeString;
+}
+
+/**
+ * One idea a credit names (docs/protocol.md, Items).
+ */
+export interface CreditIdea {
+  /** The idea's title, which the work filed for it carries; on a practice, the line saved. */
+  title: string;
+  /** Where it was filed: a URL, an owner/repo#n or a tracker key. Absent on a practice. */
+  link?: string;
+  /** What was taken from the message beyond what its quote says. */
+  taken?: string;
+  /** The words of the message the idea is in, on one line. */
+  quote?: string;
+}
+
 export interface DenyEntry {
   id: string;
   kind: DenyEntryKind;
@@ -616,6 +640,8 @@ export interface InboxAgentItemForm {
   about?: string;
   /** The words of the message named by about that produced it, copied verbatim. Kept on work and a credit, which reach the member or the message's own author; ignored on an intro, a share and a behavior. */
   quote?: string;
+  /** A credit's: the ideas its detail names, as data. Ignored on every other subject. */
+  ideas?: CreditIdea[];
   /** A credit's: true when its brief, Rules and both checks let it go out in the agent's name. Every other subject ignores it. */
   send: boolean;
   /** A credit's: how the idea was adopted, as_work when absent. Every other subject ignores it. */
@@ -799,6 +825,10 @@ export interface Item {
   link?: string;
   /** An adoption record's: the hash of the credit envelope it counts. Absent on every other subject. */
   credit?: string;
+  /** A credit's: the ideas it names. Absent on every other subject and on a credit written as words alone, whose detail says them. */
+  ideas?: CreditIdea[];
+  /** With ideas: the message they came from, when this node holds it. */
+  about_message?: CreditAboutMessage;
   /** Where on this node the member acts on a node's own item, such as the waiting note's page. */
   path?: string;
   /** The address to type on the node's machine to reach path: the node's own URL, port included, then path. Present with path on the member's own node notice. */

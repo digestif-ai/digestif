@@ -1053,7 +1053,7 @@ export function creditDetail(m: BatchMessage, link: string, taken?: string): str
 /** What was taken, as a credit says it after what comes before it: " Taken from it: <it>." or nothing. */
 const takenSaid = (taken?: string): string => (taken === undefined ? "" : ` Taken from it: ${/[.!?]$/.test(taken) ? taken : `${taken}.`}`);
 
-/** One idea of a credit that names several: its title, where it was filed, and what was taken when said. */
+/** One idea of a credit: its title, where it was filed, and what was taken when said. The item carries them as data (DIG-842). */
 export interface CreditIdea {
   title: string;
   link: string;
@@ -1071,6 +1071,15 @@ export function quoteLine(q: string): string | undefined {
   return one === "" ? undefined : `  > ${one}`;
 }
 
+/** A quote as one line, as a quote line and a typed idea carry it; undefined when it is empty then. */
+const quoteText = (q: string): string | undefined => quoteLine(q)?.slice(4);
+
+/** The one idea of a lone credit, as data: what its words say, and its quote. */
+function loneIdea(f: Filing, link: string, taken?: string): CreditIdea {
+  const quote = f.quote === undefined ? undefined : quoteText(f.quote);
+  return { title: f.title, link, ...(taken === undefined ? {} : { taken }), ...(quote === undefined ? {} : { quote }) };
+}
+
 /**
  * A credit for several ideas from one message (DIG-306): "<member> is adopting <n> of your ideas",
  * its detail the message's day and then each idea on its own line, with what was taken from it when
@@ -1078,11 +1087,12 @@ export function quoteLine(q: string): string | undefined {
  * quote has it on a quote line after its line (DIG-855), in order while the whole detail stays
  * within CREDIT_DETAIL_BOUND; `quotes: false` leaves them out.
  */
-export function creditWords(selfName: string, m: BatchMessage, ideas: CreditIdea[], opts: { quotes?: boolean } = {}): { title: string; detail: string } {
+export function creditWords(selfName: string, m: BatchMessage, ideas: CreditIdea[], opts: { quotes?: boolean } = {}): { title: string; detail: string; ideas: CreditIdea[] } {
   const lines = ideas.map((i) => `- ${bare(i.title)}, filed as ${i.link}.${takenSaid(i.taken)}`);
   const head = `From your ${noun(m)} of ${day(m)}:`;
   const out = [head];
   let size = Buffer.byteLength([head, ...lines].join("\n"));
+  const typed: CreditIdea[] = ideas.map(({ quote: _, ...i }) => ({ ...i, title: bare(i.title) }));
   lines.forEach((l, k) => {
     out.push(l);
     const q = opts.quotes === false || ideas[k]!.quote === undefined ? undefined : quoteLine(ideas[k]!.quote);
@@ -1091,8 +1101,9 @@ export function creditWords(selfName: string, m: BatchMessage, ideas: CreditIdea
     if (size + add > CREDIT_DETAIL_BOUND) return;
     size += add;
     out.push(q);
+    typed[k]!.quote = q.slice(4);
   });
-  return { title: `${selfName} is adopting ${ideas.length} of your ideas`, detail: out.join("\n") };
+  return { title: `${selfName} is adopting ${ideas.length} of your ideas`, detail: out.join("\n"), ideas: typed };
 }
 
 /** One idea's credit as it would go alone, and what was taken that it carries. */
@@ -1127,7 +1138,7 @@ async function credits(linked: { f: Filing; link: string }[], m: BatchMessage, s
   const each: (OneCredit & { f: Filing; link: string })[] = [];
   for (const x of linked) each.push({ ...x, ...(await credit(x.f, m, selfName, x.link, a)) });
   const base = { subject: "credit", adopted: "as_work" satisfies CreditAdopted, about: m.hash, circle: false, members: [m.author] };
-  const one = (c: (typeof each)[number]) => ({ ...base, ...oneQuote([c.f]), link: c.link, title: c.title, detail: c.detail, send: c.send });
+  const one = (c: (typeof each)[number]) => ({ ...base, ...oneQuote([c.f]), link: c.link, title: c.title, detail: c.detail, ideas: [loneIdea(c.f, c.link, c.taken)], send: c.send });
   const many = (cs: typeof each, ideas: CreditIdea[], send: boolean) => ({ ...base, ...oneQuote(cs.map((c) => c.f)), ...creditWords(selfName, m, ideas), send });
   const quoted = (c: (typeof each)[number]): { quote?: string } => (c.f.quote === undefined ? {} : { quote: c.f.quote });
   let sent = each.filter((c) => c.send);
@@ -1142,7 +1153,7 @@ async function credits(linked: { f: Filing; link: string }[], m: BatchMessage, s
   const out: Record<string, unknown>[] = [];
   if (sent.length === 1) out.push(one(sent[0]!));
   if (sent.length > 1) out.push(many(sent, sent.map((c) => ({ title: c.f.title, link: c.link, ...(c.taken === undefined ? {} : { taken: c.taken }), ...quoted(c) })), true));
-  if (kept.length === 1) out.push({ ...one(kept[0]!), detail: creditDetail(m, kept[0]!.link, kept[0]!.f.taken), send: false });
+  if (kept.length === 1) out.push({ ...one(kept[0]!), detail: creditDetail(m, kept[0]!.link, kept[0]!.f.taken), ideas: [loneIdea(kept[0]!.f, kept[0]!.link, kept[0]!.f.taken)], send: false });
   if (kept.length > 1) out.push(many(kept, kept.map((c) => ({ title: c.f.title, link: c.link, ...(c.f.taken === undefined ? {} : { taken: c.f.taken }), ...quoted(c) })), false));
   return out;
 }

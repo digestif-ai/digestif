@@ -106,6 +106,15 @@ let before_lapse t ~until = t < until
 
 type option_ = { id : string; label : string; recommended : bool }
 
+(* DIG-842: one idea a credit names, as data beside the words in [detail], which every reader that
+   does not know the field still shows. *)
+type credit_idea = {
+  i_title : string;
+  i_link : string option;  (** where the work was filed; none for a practice *)
+  i_taken : string option;
+  i_quote : string option;
+}
+
 type t = {
   kind : string;
   subject : string option;
@@ -127,6 +136,9 @@ type t = {
           (DIG-124). An adoption record carries none. *)
   credit : string option;
       (** an adoption record's: the hash of the credit envelope it counts *)
+  ideas : credit_idea list;
+      (** a credit's: the ideas it names (DIG-842); empty on every other subject
+          and on a credit written as words alone *)
 }
 
 (* DIG-807: an adoption record says who adopted an idea; it is sealed to the source readers and
@@ -180,6 +192,38 @@ let option_json o : Yojson.Safe.t =
     ([ ("id", `String o.id); ("label", `String o.label) ]
     @ if o.recommended then [ ("recommended", `Bool true) ] else [])
 
+let idea_json i : Yojson.Safe.t =
+  `Assoc
+    ([ ("title", `String i.i_title) ]
+    @ opt_pair "link" i.i_link @ opt_pair "taken" i.i_taken
+    @ opt_pair "quote" i.i_quote)
+
+(* The ideas a JSON list holds: each with a title, anything else left out. *)
+let ideas_of_json = function
+  | Some (`List l) ->
+      List.filter_map
+        (fun j ->
+          let text name =
+            match str_field name j with
+            | Some s when String.trim s <> "" -> Some (String.trim s)
+            | _ -> None
+          in
+          Option.map
+            (fun i_title ->
+              {
+                i_title;
+                i_link = text "link";
+                i_taken = text "taken";
+                i_quote = text "quote";
+              })
+            (text "title"))
+        l
+  | _ -> []
+
+let ideas_pair = function
+  | [] -> []
+  | l -> [ ("ideas", `List (List.map idea_json l)) ]
+
 let to_json t : Yojson.Safe.t =
   `Assoc
     ([ ("kind", `String t.kind) ]
@@ -194,6 +238,7 @@ let to_json t : Yojson.Safe.t =
     @ (if adopted_subject t.subject then opt_pair "adopted" t.adopted else [])
     @ (if link_subject t.subject then opt_pair "link" t.link else [])
     @ (if adoption_subject t.subject then opt_pair "credit" t.credit else [])
+    @ (if t.subject = Some "credit" then ideas_pair t.ideas else [])
     @
     if t.kind = "choice" then
       [ ("options", `List (List.map option_json t.options)) ]
@@ -300,6 +345,8 @@ let of_json j =
             Some (String.trim l)
         | _ -> None);
       credit = (if adoption_subject subject then non_blank "credit" else None);
+      ideas =
+        (if subject = Some "credit" then ideas_of_json (get "ideas" j) else []);
     }
 
 (* What the deny layer reads of an item before it is signed: every word a reader is shown. *)
@@ -307,6 +354,10 @@ let words t =
   String.concat "\n"
     ((t.title :: t.detail :: List.map (fun o -> o.label) t.options)
      @ Option.to_list t.quote
+     @ List.concat_map
+         (fun i ->
+           (i.i_title :: Option.to_list i.i_taken) @ Option.to_list i.i_quote)
+         t.ideas
     |> List.filter (( <> ) ""))
 
 let to_list = function Circle -> [] | Members l -> l

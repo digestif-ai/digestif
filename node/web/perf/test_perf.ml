@@ -271,6 +271,7 @@ let add_items (n : Node.t) =
             adopted = None;
             link = None;
             credit = None;
+            ideas = [];
           }
         in
         let hash, _ =

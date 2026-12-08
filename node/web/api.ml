@@ -989,6 +989,7 @@ let send_note_questions c ~note_hash text =
               adopted = None;
               link = None;
               credit = None;
+              ideas = [];
             }
           in
           if deny_check c (Item.words item) = None then (
@@ -3898,6 +3899,36 @@ module Inbox = struct
   let approval_of : (ctx -> I.row -> Yojson.Safe.t option) ref =
     ref (fun _ _ -> None)
 
+  (* DIG-842: what the message a credit's ideas came from is and when it was written, for the one
+     link the page's header has to it. None when this node does not hold it. *)
+  let about_message c (r : I.row) : Yojson.Safe.t option =
+    match r.item.about with
+    | Some about when r.item.ideas <> [] ->
+        let found =
+          match I.by_hash (log c) ~now:c.now about with
+          | Some (m : I.row) -> Some (m.item.kind, m.author, m.created_at)
+          | None -> (
+              match Log.find (log c) about with
+              | Some (row : Log.row) when row.signed.envelope.kind = "summary"
+                ->
+                  let k = row.signed.envelope.author in
+                  Some
+                    ( "note",
+                      Option.value (identity_of c k) ~default:k,
+                      row.signed.envelope.created_at )
+              | _ -> None)
+        in
+        Option.map
+          (fun (noun, author, at) ->
+            `Assoc
+              [
+                ("noun", str noun);
+                ("author", member_ref c author);
+                ("created_at", str at);
+              ])
+          found
+    | _ -> None
+
   let item_json c (r : I.row) : Yojson.Safe.t =
     let closes = closes c r in
     `Assoc
@@ -3908,6 +3939,10 @@ module Inbox = struct
         | None -> [])
       @ opt "adopted" (Item.adopted_of r.item)
       @ opt "credit" r.item.credit
+      @ Item.ideas_pair r.item.ideas
+      @ (match about_message c r with
+        | Some j -> [ ("about_message", j) ]
+        | None -> [])
       @ [ ("options", `List (List.map Item.option_json r.item.options)) ]
       @ opt "default_option" r.item.default
       @ [
@@ -4289,8 +4324,7 @@ module Inbox = struct
     let owed =
       List.filter
         (fun (i : Ideas.idea) -> not (List.mem (i.title, i.quote) have))
-        (Ideas.ideas_of_credit ~title:item.title ~detail:item.detail
-           ~quote:item.quote)
+        (Ideas.ideas_of_item item)
     in
     match item.about with
     | _ when owed = [] -> ()
@@ -4333,6 +4367,7 @@ module Inbox = struct
                           Some (Option.value item.adopted ~default:"as_work");
                         link = None;
                         credit = Some hash;
+                        ideas = [];
                       }
                     in
                     let to_ = Item.Members readers in
@@ -4535,6 +4570,7 @@ module Inbox = struct
                 adopted = None;
                 link = None;
                 credit = None;
+                ideas = [];
               }
             in
             let id = add_draft c ~author:me ~item ~to_ in
@@ -4855,6 +4891,7 @@ module Inbox = struct
         adopted = None;
         link = None;
         credit = None;
+        ideas = [];
       }
 
   (* The words a member is shown for who wrote an item. *)
@@ -5870,6 +5907,9 @@ module Inbox_agent = struct
         | Error (`No_card e) -> keep (Some (snd (Inbox.unsealable_words c e)))
         | Error (`Not_signed e) -> keep (Some e))
 
+  (* The most bytes a credit's typed ideas may take. *)
+  let credit_ideas_bound = 24_576
+
   (* One item the agent wrote: an intro, a share or a behavior as a draft its member sends; work as
      a notice to the member alone, sent at once while they are Active; or a credit, the notice to an
      idea's author that the member's agent filed it (ISS-65274), sent at once only when the reading
@@ -5912,6 +5952,16 @@ module Inbox_agent = struct
           (let l = trimmed "link" j in
            if l <> "" && Item.link_subject (Some subject) then Some l else None);
         credit = None;
+        ideas =
+          (if subject <> "credit" then []
+           else
+             (* DIG-842: left out when they would crowd the envelope; the words carry them. *)
+             let l = Item.ideas_of_json (field "ideas" (Some j)) in
+             let size =
+               String.length
+                 (Yojson.Safe.to_string (`List (List.map Item.idea_json l)))
+             in
+             if size > credit_ideas_bound then [] else l);
       }
     in
     let to_ () = Inbox.to_of c ~me ~circle ~members in
@@ -6114,9 +6164,36 @@ module Inbox_agent = struct
 
   let why = function `Held -> held_already | `Full -> full_message
 
+  (* DIG-855: a quote on one line: every run of space, tab, CR and LF is one space, and those
+     characters are trimmed from its ends. Any other character, a non-breaking space too, is
+     kept. *)
+  let one_line q =
+    let b = Buffer.create (String.length q) in
+    let pending = ref false in
+    String.iter
+      (fun ch ->
+        if ch = ' ' || ch = '\t' || ch = '\r' || ch = '\n' then pending := true
+        else begin
+          if !pending && Buffer.length b > 0 then Buffer.add_char b ' ';
+          pending := false;
+          Buffer.add_char b ch
+        end)
+      q;
+    Buffer.contents b
+
+  (* DIG-842: a practice as the idea a credit names: the line, and its quote on one line. *)
+  let practice_idea ~title ~quote : Item.credit_idea =
+    {
+      i_title = title;
+      i_link = None;
+      i_taken = None;
+      i_quote = (match one_line quote with "" -> None | q -> Some q);
+    }
+
   (* The credit [cr] to [author] for what was taken from their message [about]: an
      as_how_agent_works credit, sent within its guards, else kept as the member's draft. *)
-  let send_credit c ~me ~author ~about ~quote cr =
+  let send_credit c ~me ~author ~about ~quote ~(ideas : Item.credit_idea list)
+      cr =
     item c ~me
       (`Assoc
          [
@@ -6126,6 +6203,7 @@ module Inbox_agent = struct
            ("detail", str cr.cr_detail);
            ("about", str about);
            ("quote", str quote);
+           ("ideas", `List (List.map Item.idea_json ideas));
            ("send", `Bool cr.cr_send);
            ("adopted", str "as_how_agent_works");
          ])
@@ -6182,7 +6260,12 @@ module Inbox_agent = struct
     | Error e -> Error e
     | Ok () ->
         let credited =
-          Option.map (send_credit c ~me ~author ~about ~quote) credit
+          Option.map
+            (fun (cr : credit) ->
+              send_credit c ~me ~author ~about ~quote
+                ~ideas:[ practice_idea ~title:text ~quote ]
+                cr)
+            credit
         in
         Result.map
           (fun id -> (id, credited))
@@ -6211,23 +6294,6 @@ module Inbox_agent = struct
      credit for several ideas reads (DIG-306): "<member> is adopting <n> of your ideas", its detail
      the message's day and then each line saved. Sent only when every line's own credit would have
      been, else one draft the member sends. *)
-  (* DIG-855: a quote on one line: every run of space, tab, CR and LF is one space, and those
-     characters are trimmed from its ends. Any other character, a non-breaking space too, is
-     kept. *)
-  let one_line q =
-    let b = Buffer.create (String.length q) in
-    let pending = ref false in
-    String.iter
-      (fun ch ->
-        if ch = ' ' || ch = '\t' || ch = '\r' || ch = '\n' then pending := true
-        else begin
-          if !pending && Buffer.length b > 0 then Buffer.add_char b ' ';
-          pending := false;
-          Buffer.add_char b ch
-        end)
-      q;
-    Buffer.contents b
-
   (* The most bytes of UTF-8 a grouped credit's detail may take once quote lines are in it. *)
   let credit_detail_bound = 16384
 
@@ -6331,11 +6397,28 @@ module Inbox_agent = struct
           | [] -> None
           | [ (w, cr) ] ->
               Some
-                (send_credit c ~me ~author:w.w_author ~about ~quote:w.w_quote cr)
+                (send_credit c ~me ~author:w.w_author ~about ~quote:w.w_quote
+                   ~ideas:[ practice_idea ~title:w.w_text ~quote:w.w_quote ]
+                   cr)
           | crs ->
+              let cr = merged_credit c ~me crs in
+              (* A quote the bound kept out of the words is kept out of the ideas too. *)
+              let lines = String.split_on_char '\n' cr.cr_detail in
+              let ideas =
+                List.map
+                  (fun ((w : owed), _) ->
+                    let i =
+                      practice_idea ~title:(bare w.w_text) ~quote:w.w_quote
+                    in
+                    match i.i_quote with
+                    | Some q when not (List.mem ("  > " ^ q) lines) ->
+                        { i with i_quote = None }
+                    | _ -> i)
+                  crs
+              in
               Some
-                (send_credit c ~me ~author:first.w_author ~about ~quote
-                   (merged_credit c ~me crs))
+                (send_credit c ~me ~author:first.w_author ~about ~quote ~ideas
+                   cr)
         in
         List.filter_map logged (noticed :: Option.to_list credited))
       abouts
@@ -6378,6 +6461,7 @@ module Inbox_agent = struct
         adopted = None;
         link = None;
         credit = None;
+        ideas = [];
       }
     in
     match Inbox.raise_item c item with
@@ -7758,6 +7842,7 @@ module Approvals = struct
               adopted = None;
               link = None;
               credit = None;
+              ideas = [];
             }
         with
         | Ok id -> A.set_item (log c) a.hash id
@@ -8535,6 +8620,7 @@ module Review = struct
         adopted = None;
         link = None;
         credit = None;
+        ideas = [];
       }
 
   (* An item whose review ended: the member's own notice reads Kept when a Keep ended it, and both
@@ -8624,6 +8710,7 @@ module Review = struct
                 adopted = None;
                 link = None;
                 credit = None;
+                ideas = [];
               }
           with
           | Ok id -> Log.set_config (log c) (k_removed me) id

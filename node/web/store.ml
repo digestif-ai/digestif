@@ -2844,7 +2844,8 @@ CREATE TABLE IF NOT EXISTS ui_items (
   archived_at TEXT,
   clock_due INTEGER NOT NULL DEFAULT 0,
   archived_why TEXT,
-  kept_at TEXT
+  kept_at TEXT,
+  ideas TEXT
 );
 CREATE INDEX IF NOT EXISTS ui_items_created ON ui_items (created_at, id);
 CREATE INDEX IF NOT EXISTS ui_items_about ON ui_items (about);
@@ -2925,6 +2926,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         ("ui_items", "clock_due", "INTEGER NOT NULL DEFAULT 0");
         ("ui_items", "archived_why", "TEXT");
         ("ui_items", "kept_at", "TEXT");
+        ("ui_items", "ideas", "TEXT");
         ("ui_item_answers", "counts", "INTEGER");
         ("ui_item_picks", "counts", "INTEGER");
         ("ui_item_answers", "in_time", "INTEGER");
@@ -3072,7 +3074,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      detail, about, options, default_option, deadline_at, created_at, sent_at, \
      local, drafted_title, drafted_detail, read_at, done, closed, closes_unix, \
      reviewed_at, review, adopted, quote, link, credit, archived_at, \
-     archived_why"
+     archived_why, ideas"
 
   (* Every item a reader is shown, with its status, its rank (Draft and New first) and whether it is
      shut: closed by a close or a pick, or by the clock at [now]. *)
@@ -3084,6 +3086,17 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
        NULL AND NOT EXISTS (SELECT 1 FROM envelopes e WHERE e.hash = i.hash \
        AND e.retracted_by IS NOT NULL)) "
       columns status_sql
+
+  let ideas_of = function
+    | None -> []
+    | Some s -> (
+        match Yojson.Safe.from_string s with
+        | j -> Item.ideas_of_json (Some j)
+        | exception Yojson.Json_error _ -> [])
+
+  let ideas_column = function
+    | [] -> None
+    | l -> Some (Yojson.Safe.to_string (`List (List.map Item.idea_json l)))
 
   let row_of = function
     | [|
@@ -3118,6 +3131,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         credit;
         archived_at;
         archived_why;
+        ideas;
         status;
       |] ->
         Some
@@ -3140,6 +3154,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
                 quote = Log.text_opt quote;
                 link = Log.text_opt link;
                 credit = Log.text_opt credit;
+                ideas = ideas_of (Log.text_opt ideas);
               };
             to_ =
               (if Log.int to_circle = 1 then Circle
@@ -3210,8 +3225,8 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       "INSERT INTO ui_items (id, hash, author, kind, subject, voice, \
        to_circle, to_members, title, detail, about, options, default_option, \
        deadline_at, created_at, sent_at, local, read_at, closes_unix, adopted, \
-       quote, link, credit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-       ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+       quote, link, credit, ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       [
         Log.s id;
         Log.opt hash;
@@ -3236,6 +3251,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
         Log.opt item.quote;
         Log.opt item.link;
         Log.opt item.credit;
+        Log.opt (ideas_column item.ideas);
       ]
 
   (* An envelope this node cannot read, kept so it is opened once. *)
@@ -3286,15 +3302,19 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
           [ Log.s h ])
       hashes
 
-  (* A draft's words and To, and the agent's words kept the first time the member changes them. *)
+  (* A draft's words and To, and the agent's words kept the first time the member changes them.
+     Changed words ([drafted] or a person's own) drop a credit's typed ideas (DIG-842): the page
+     then shows what the member wrote. *)
   let edit (log : Log.t) id ~title ~detail ~to_ ~voice ~drafted =
     let circle, members = to_columns to_ in
     Log.exec log
-      "UPDATE ui_items SET title = ?, detail = ?, to_circle = ?, to_members = \
-       ?, voice = ?, drafted_title = COALESCE(drafted_title, ?), \
-       drafted_detail = COALESCE(drafted_detail, ?) WHERE id = ? AND sent_at \
-       IS NULL"
+      "UPDATE ui_items SET ideas = CASE WHEN title = ? AND detail = ? THEN \
+       ideas END, title = ?, detail = ?, to_circle = ?, to_members = ?, voice \
+       = ?, drafted_title = COALESCE(drafted_title, ?), drafted_detail = \
+       COALESCE(drafted_detail, ?) WHERE id = ? AND sent_at IS NULL"
       [
+        Log.s title;
+        Log.s detail;
         Log.s title;
         Log.s detail;
         circle;

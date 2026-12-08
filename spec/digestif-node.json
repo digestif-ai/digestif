@@ -3339,6 +3339,18 @@
           "description": "An adoption record's: the hash of the credit envelope it counts. Absent on every other subject."
         },
         {
+          "name": "ideas",
+          "type": "[credit_idea]",
+          "required": false,
+          "description": "A credit's: the ideas it names. Absent on every other subject and on a credit written as words alone, whose detail says them."
+        },
+        {
+          "name": "about_message",
+          "type": "credit_about_message",
+          "required": false,
+          "description": "With ideas: the message they came from, when this node holds it."
+        },
+        {
           "name": "path",
           "type": "string",
           "required": false,
@@ -3458,6 +3470,52 @@
           "type": "item_retry",
           "required": false,
           "description": "Once the member pressed Try again on a node's own Could not file notice (POST /items/:id/retry-filing): where the retries stand and each one's reply. Kept on this machine alone (DIG-825)."
+        }
+      ]
+    },
+    "credit_idea": {
+      "description": "One idea a credit names (docs/protocol.md, Items).",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "The idea's title, which the work filed for it carries; on a practice, the line saved."
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "required": false,
+          "description": "Where it was filed: a URL, an owner/repo#n or a tracker key. Absent on a practice."
+        },
+        {
+          "name": "taken",
+          "type": "string",
+          "required": false,
+          "description": "What was taken from the message beyond what its quote says."
+        },
+        {
+          "name": "quote",
+          "type": "string",
+          "required": false,
+          "description": "The words of the message the idea is in, on one line."
+        }
+      ]
+    },
+    "credit_about_message": {
+      "description": "The message a credit's ideas came from, as this node holds it.",
+      "fields": [
+        {
+          "name": "noun",
+          "type": "string",
+          "description": "note, question, notice or choice."
+        },
+        {
+          "name": "author",
+          "type": "member_ref"
+        },
+        {
+          "name": "created_at",
+          "type": "date-time-iso8601"
         }
       ]
     },
@@ -3831,6 +3889,12 @@
           "type": "string",
           "required": false,
           "description": "The words of the message named by about that produced it, copied verbatim. Kept on work and a credit, which reach the member or the message's own author; ignored on an intro, a share and a behavior."
+        },
+        {
+          "name": "ideas",
+          "type": "[credit_idea]",
+          "required": false,
+          "description": "A credit's: the ideas its detail names, as data. Ignored on every other subject."
         },
         {
           "name": "send",

@@ -9217,6 +9217,7 @@ let question ?(kind = "question") ?(options = []) ?default ?deadline title :
     adopted = None;
     link = None;
     credit = None;
+    ideas = [];
   }
 
 (* DIG-219: the Inbox's index reads past its watermark, and still opens an item whose body arrives
@@ -17514,6 +17515,78 @@ let adoption_grouped_and_single_credit_same_key () =
     [ List.hd keys; List.hd keys ]
     keys
 
+(* DIG-842: a credit's typed ideas travel on the wire and name its adoption records, whatever its
+   words say; another subject carries none. *)
+let credit_typed_ideas () =
+  let idea : Item.credit_idea =
+    {
+      i_title = "Back off retries";
+      i_link = Some "acme/digestif#12";
+      i_taken = None;
+      i_quote = Some "a tight loop";
+    }
+  in
+  let wire subject =
+    `Assoc
+      [
+        ("kind", `String "notice");
+        ("subject", `String subject);
+        ("title", `String grouped_title);
+        ("detail", `String "words that do not parse");
+        ("ideas", `List [ Item.idea_json idea; `Assoc [] ]);
+      ]
+  in
+  let read subject = Result.get_ok (Item.of_json (wire subject)) in
+  let credit = read "credit" in
+  Alcotest.(check bool)
+    "read, a titleless one left out" true (credit.ideas = [ idea ]);
+  Alcotest.(check bool)
+    "written back" true
+    (Item.of_json (Item.to_json credit) = Ok credit);
+  Alcotest.(check bool)
+    "the deny layer reads the quote" true
+    (contains (Item.words credit) "a tight loop");
+  Alcotest.(check bool) "only a credit's" true ((read "work").ideas = []);
+  Alcotest.(check (list (pair string (option string))))
+    "records are named by the ideas"
+    [ ("Back off retries", Some "a tight loop") ]
+    (List.map
+       (fun (i : Ideas.idea) -> (i.title, i.quote))
+       (Ideas.ideas_of_item credit))
+
+(* DIG-842: the store keeps a draft's ideas while its words stand and drops them once they change. *)
+let credit_ideas_follow_the_words () =
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let idea : Item.credit_idea =
+    { i_title = "One"; i_link = None; i_taken = None; i_quote = None }
+  in
+  let item : Item.t =
+    {
+      (question "Title") with
+      kind = "notice";
+      subject = Some "credit";
+      detail = "Detail";
+      ideas = [ idea ];
+    }
+  in
+  let to_ = Item.Members [ Keys.public pia.p_identity ] in
+  let id =
+    Api.Inbox.add_draft (Api.ctx_of n) ~author:(adoption_me n) ~item ~to_
+  in
+  let row () =
+    Option.get (Store.Items.find n.log ~now:(Unix.gettimeofday ()) id)
+  in
+  let edit detail =
+    Store.Items.edit n.log id ~title:"Title" ~detail ~to_ ~voice:"agent"
+      ~drafted:None
+  in
+  edit "Detail";
+  Alcotest.(check bool) "kept" true ((row ()).item.ideas = [ idea ]);
+  edit "My own words";
+  Alcotest.(check string) "edited" "My own words" (row ()).item.detail;
+  Alcotest.(check bool) "dropped" true ((row ()).item.ideas = [])
+
 let adoption_readers_still_admitted () =
   let n = demo () in
   let seeded = adoption_seeded n in
@@ -20542,6 +20615,9 @@ let () =
             adoption_single_credit;
           Alcotest.test_case "adoption records: grouped credits" `Quick
             adoption_grouped_credits;
+          Alcotest.test_case "a credit's typed ideas" `Quick credit_typed_ideas;
+          Alcotest.test_case "credit ideas follow the words" `Quick
+            credit_ideas_follow_the_words;
           Alcotest.test_case "grouped and single credit same key" `Quick
             adoption_grouped_and_single_credit_same_key;
           Alcotest.test_case "adoption records: still admitted readers" `Quick

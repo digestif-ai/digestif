@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import {
+    CreditAdopted,
     ItemArchivedWhy,
     ItemDone,
     ItemKind,
@@ -19,15 +20,27 @@
   import AgentName from '#lib/components/AgentName.svelte';
   import AnswerList from '#lib/components/AnswerList.svelte';
   import Button from '#lib/components/Button.svelte';
+  import CreditIdeas from '#lib/components/CreditIdeas.svelte';
   import DraftReply from '#lib/components/DraftReply.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import ReviewPanel from '#lib/components/ReviewPanel.svelte';
   import ReviewText from '#lib/components/ReviewText.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
-  import { clockTime, relativeTime } from '#lib/format.ts';
+  import { clockTime, dayAndAge, relativeTime } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
-  import { agentAskText, answerer, closedOn, itemActions, itemFromParts, itemKind, itemStatus, itemTo, noticeActions } from '#lib/items.ts';
+  import {
+    agentAskText,
+    answerer,
+    closedOn,
+    creditHeading,
+    itemActions,
+    itemFromParts,
+    itemKind,
+    itemStatus,
+    itemTo,
+    noticeActions
+  } from '#lib/items.ts';
   import { reviewPage } from '#lib/review.ts';
   import { Submission } from '#lib/submission.svelte.ts';
   import type { PageData } from './$types';
@@ -160,6 +173,11 @@
     );
   }
 
+  // DIG-842: a credit that carries its ideas is shown as rows: its heading links the message they
+  // came from, it says nothing is asked, and Archive is a button of its own rather than in the menu.
+  const ideas = $derived(item.ideas ?? []);
+  const heading = $derived(ideas.length > 0 ? creditHeading(item, self) : undefined);
+
   const menu = $derived.by(() => {
     const actions: Action[] = [];
     if (mode !== 'view') return actions;
@@ -169,7 +187,7 @@
         { label: 'Discard', icon: trash, danger: true, onselect: () => (mode = 'discard') }
       );
     if (can.reply) actions.push({ label: 'Reply', icon: replyIcon, section: 'Reply', onselect: () => (mode = 'reply') });
-    if (can.archive)
+    if (can.archive && heading === undefined)
       actions.push(
         item.archived_at === undefined
           ? { label: 'Archive', icon: archiveBox, section: 'Inbox', onselect: () => void archive() }
@@ -239,7 +257,7 @@
   // An approval (DES-85466): its page is this item. Decline, or Not now for the member a promotion
   // names, ends it with the device key; signing is the command's.
   const approval = $derived(item.approval);
-  const pageTitle = $derived(approval === undefined ? item.title : approvalTitle(approval, self));
+  const pageTitle = $derived(approval === undefined ? (heading?.title ?? item.title) : approvalTitle(approval, self));
   const declineLabel = $derived(
     approval?.kind === CircleApprovalKind.Promotion && approval.member?.identity === self ? 'Not now' : 'Decline'
   );
@@ -270,7 +288,11 @@
   const reviewHeading = $derived(item.status === ItemStatus.Draft ? 'Why ' + agentName + ' drafted it' : agentName + "'s review");
 </script>
 
-<PageHeader title={pageTitle} crumbs={[{ label: 'Inbox', href: href.inbox() }]}>
+<PageHeader
+  title={pageTitle}
+  crumbs={[{ label: 'Inbox', href: href.inbox() }]}
+  source={heading && item.about ? { label: heading.source, href: href.message(item.about) } : undefined}
+>
   {#snippet actions()}
     {#if canKeep}
       <Button busy={submission.pending('keep') && 'Keeping…'} disabled={submission.busy()} onclick={keep}>Keep</Button>
@@ -279,6 +301,11 @@
     {/if}
     {#if approval?.state === CircleApprovalState.Waiting}
       <Button busy={submission.pending('decline') && 'Declining…'} disabled={submission.busy()} onclick={decline}>{declineLabel}</Button>
+    {/if}
+    {#if heading && can.archive && mode === 'view'}
+      <Button busy={menuBusy} disabled={submission.busy()} onclick={() => void (item.archived_at === undefined ? archive() : moveBack())}
+        >{item.archived_at === undefined ? 'Archive' : 'Move to Inbox'}</Button
+      >
     {/if}
     <ActionMenu actions={menu} busy={menuBusy} disabled={submission.busy()} />
   {/snippet}
@@ -298,6 +325,14 @@
       )}</span
     >
   </p>
+{:else if heading}
+  <p class="dg-muted -mt-2 mb-4 text-xs" data-testid="item-subline">
+    <span data-testid="item-sender"
+      >{from.lead.charAt(0).toUpperCase() + from.lead.slice(1)}
+      {#if from.agent}<AgentName author={from.agent} {self} />{/if}</span
+    >, {dayAndAge(item.created_at)}, {item.archived_at === undefined ? itemStatus(item.status).label : 'Archived'}
+  </p>
+  {#if item.status !== ItemStatus.Draft}<p class="mb-3 text-sm" data-testid="item-nothing-asked">A notice: nothing is asked of you.</p>{/if}
 {:else}
   <p class="dg-muted -mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="item-subline">
     <StatusBadge status={item.archived_at === undefined ? itemStatus(item.status) : { label: 'Archived', tone: 'neutral' }} />
@@ -340,6 +375,9 @@
       <Button variant="primary" type="submit" busy={submission.pending('save') && 'Saving…'} disabled={submission.busy()}>Save</Button>
     </div>
   </form>
+{:else if heading}
+  {#if item.adopted === CreditAdopted.AsHowAgentWorks}<p class="mb-3 text-sm">Taken into how their agent works.</p>{/if}
+  <CreditIdeas {ideas} />
 {:else if item.detail !== '' || item.closed || (item.about && !item.source) || item.deadline_at || item.link}
   <article class="dg-card p-4">
     {#if item.detail !== ''}<p
@@ -378,7 +416,7 @@
   </article>
 {/if}
 
-{#if item.about && item.source}
+{#if item.about && item.source && !heading}
   <!-- ISS-85463: the paragraph of the message it came from, the words that produced it marked. -->
   <h2 class="dg-label mt-6 mb-2">Where it came from</h2>
   <figure class="dg-card p-4" data-testid="item-source">

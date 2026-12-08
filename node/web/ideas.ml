@@ -65,8 +65,7 @@ let base32 raw =
       done;
       acc := !acc land ((1 lsl !bits) - 1))
     raw;
-  if !bits > 0 then
-    Buffer.add_char b alphabet.[(!acc lsl (5 - !bits)) land 31];
+  if !bits > 0 then Buffer.add_char b alphabet.[(!acc lsl (5 - !bits)) land 31];
   Buffer.contents b
 
 type idea = { title : string; quote : string option }
@@ -126,9 +125,10 @@ let grouped_title title =
       let rest = String.sub title from (String.length title - from) in
       ends_with ~suffix:tail rest
       &&
-      let digits = String.sub rest 0 (String.length rest - String.length tail) in
-      digits <> ""
-      && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      let digits =
+        String.sub rest 0 (String.length rest - String.length tail)
+      in
+      digits <> "" && String.for_all (fun c -> c >= '0' && c <= '9') digits
 
 (* A filing line reads "- <title>, filed as <link>.<taken>"; a practice line "- <line>.". *)
 let line_title line =
@@ -143,7 +143,8 @@ let line_title line =
     let rest = String.sub t from (String.length t - from) in
     let tok, after =
       match String.index_opt rest ' ' with
-      | Some k -> (String.sub rest 0 k, String.sub rest k (String.length rest - k))
+      | Some k ->
+          (String.sub rest 0 k, String.sub rest k (String.length rest - k))
       | None -> (rest, "")
     in
     (* What creditWords writes after the link's "." is nothing or " Taken from it: ". *)
@@ -154,11 +155,10 @@ let line_title line =
   let rec cut from =
     match find_sub (String.sub t from (String.length t - from)) marker with
     | None -> None
-    | Some k -> if is_link_after (from + k) then Some (from + k) else cut (from + k + 1)
+    | Some k ->
+        if is_link_after (from + k) then Some (from + k) else cut (from + k + 1)
   in
-  let found =
-    match cut 0 with Some i -> Some i | None -> find_sub t marker
-  in
+  let found = match cut 0 with Some i -> Some i | None -> find_sub t marker in
   match found with
   | Some i -> String.sub t 0 i
   | None ->
@@ -194,7 +194,8 @@ let grouped_ideas detail =
       else begin
         (match (quote_text line, !ideas) with
         | Some q, i :: rest when !open_ ->
-            ideas := { i with quote = (if q = "" then None else Some q) } :: rest
+            ideas :=
+              { i with quote = (if q = "" then None else Some q) } :: rest
         | _ -> ());
         open_ := false
       end)
@@ -209,6 +210,17 @@ let ideas_of_credit ~title ~detail ~quote =
       let whole = [ { title; quote = None } ] in
       if not (grouped_title title) then whole
       else match grouped_ideas detail with [] -> whole | l -> l)
+
+(* The ideas a credit item names: its typed ideas (DIG-842), else what its words say, as a credit
+   from a node that writes no ideas, or one the member edited, reads. *)
+let ideas_of_item (item : Item.t) =
+  match item.ideas with
+  | [] ->
+      ideas_of_credit ~title:item.title ~detail:item.detail ~quote:item.quote
+  | l ->
+      List.map
+        (fun (i : Item.credit_idea) -> { title = i.i_title; quote = i.i_quote })
+        l
 
 (* The keys a draft credit would count for, for the source [about]. *)
 let credit_keys ~about ~title ~detail ~quote =
@@ -269,29 +281,28 @@ type row = {
 let counted_records ?(src = source) c =
   Store.Items.select c.log ~now:c.now "WHERE subject = 'adoption'" []
   |> List.sort (fun (a : Store.Items.row) (b : Store.Items.row) ->
-         compare (a.created_at, a.hash) (b.created_at, b.hash))
+      compare (a.created_at, a.hash) (b.created_at, b.hash))
   |> List.filter_map (fun (r : Store.Items.row) ->
-         match (r.hash, r.item.about) with
-         | Some hash, Some about -> (
-             match Log.find c.log hash with
-             | Some (row : Log.row) when row.retracted_by = None -> (
-                 let e = row.signed.envelope in
-                 if
-                   c.identity_of e.author = None
-                   || Fold.past_cutoff_at c.fold ~author:e.author ~seq:e.seq
-                        ~hash
-                 then None
-                 else
-                   match src c about with
-                   | Some s when is_reader s r.author ->
-                       Some
-                         ( about,
-                           r.author,
-                           ({ title = r.item.title; quote = r.item.quote } : idea),
-                           r )
-                   | _ -> None)
-             | _ -> None)
-         | _ -> None)
+      match (r.hash, r.item.about) with
+      | Some hash, Some about -> (
+          match Log.find c.log hash with
+          | Some (row : Log.row) when row.retracted_by = None -> (
+              let e = row.signed.envelope in
+              if
+                c.identity_of e.author = None
+                || Fold.past_cutoff_at c.fold ~author:e.author ~seq:e.seq ~hash
+              then None
+              else
+                match src c about with
+                | Some s when is_reader s r.author ->
+                    Some
+                      ( about,
+                        r.author,
+                        ({ title = r.item.title; quote = r.item.quote } : idea),
+                        r )
+                | _ -> None)
+          | _ -> None)
+      | _ -> None)
 
 let counted ?src c =
   List.map (fun (a, b, i, _) -> (a, b, i)) (counted_records ?src c)
@@ -376,7 +387,8 @@ let source_any c about : (source * string * bool) option =
           if e.kind = "summary" then
             Some
               ( {
-                  author = Option.value (c.identity_of e.author) ~default:e.author;
+                  author =
+                    Option.value (c.identity_of e.author) ~default:e.author;
                   readers = Item.Circle;
                 },
                 e.created_at,
@@ -468,8 +480,10 @@ let detail c ~me wanted =
 (* The cursor is hex of a tag and the last row's sort tuple, one part per line: "n" with
    (appeared_at, key) for newest, "m" with (adoptions, appeared_at, key) for most adopted. *)
 let hex s =
-  String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c))
-                      (List.init (String.length s) (String.get s)))
+  String.concat ""
+    (List.map
+       (fun c -> Printf.sprintf "%02x" (Char.code c))
+       (List.init (String.length s) (String.get s)))
 
 let unhex s =
   let n = String.length s in

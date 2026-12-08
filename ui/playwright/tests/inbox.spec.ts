@@ -455,3 +455,48 @@ test('the could-not-run notice says why and opens the page that shows the failur
   await expect(page.getByTestId('note-log-failure')).toHaveText(why);
   await expect(page.getByTestId('note-log')).toContainText('past its deadline; ending it');
 });
+
+test('a credit is one row per idea, linking the work, with one link to its message and Archive in view (DIG-842)', async ({ page }) => {
+  await page.route('**/api/v0/items/itm-repositories', async (route) => {
+    const response = await route.fetch();
+    const item = (await response.json()) as Record<string, unknown>;
+    const ben = { identity: 'ed25519:ben', name: 'Ben Ortiz', agent_name: 'Juno' };
+    await route.fulfill({
+      response,
+      json: {
+        ...item,
+        subject: 'credit',
+        voice: 'agent',
+        author: ben,
+        title: 'Ben Ortiz is adopting 2 of your ideas',
+        detail: 'From your note of 2026-11-01:',
+        about: 'sha256:note',
+        about_message: { noun: 'note', author: item['author'], created_at: '2026-11-01T12:00:00.000Z' },
+        created_at: '2026-11-01T12:00:00.000Z',
+        status: 'read',
+        path: undefined,
+        address: undefined,
+        ideas: [
+          { title: 'Back off retries', link: 'acme/digestif#12', quote: 'the loader retries in a tight loop' },
+          { title: 'Test the read ceiling', link: 'KEY-7', taken: 'The ceiling is untested.' }
+        ]
+      }
+    });
+  });
+  await page.goto('/inbox/itm-repositories');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Ben Ortiz is adopting 2 ideas');
+  await expect(page.getByRole('heading', { level: 1 }).getByRole('link')).toHaveText(/from .+ Nov 1 note/);
+  await expect(page.getByTestId('item-subline')).toHaveText(/^From .+, Nov 1 \(.+ ago\), Read$/);
+  await expect(page.getByTestId('item-nothing-asked')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
+  const ideas = page.getByTestId('credit-idea');
+  await expect(ideas).toHaveCount(2);
+  await expect(ideas.first().getByRole('link', { name: 'Back off retries' })).toHaveAttribute(
+    'href',
+    'https://github.com/acme/digestif/issues/12'
+  );
+  await expect(ideas.first().getByTestId('credit-idea-quote')).toHaveText('the loader retries in a tight loop');
+  await expect(ideas.nth(1)).toContainText('KEY-7');
+  await expect(ideas.nth(1).getByTestId('credit-idea-taken')).toHaveText('The ceiling is untested.');
+  await expect(page.getByTestId('item-detail')).toHaveCount(0);
+});

@@ -77,6 +77,7 @@ let item ~text ~change : Item.t =
     adopted = None;
     link = None;
     credit = None;
+    ideas = [];
   }
 
 (* Whom a suggestion is addressed to: the judges its author names, never the author, who judges it

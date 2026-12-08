@@ -301,6 +301,13 @@ export function noteDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/** When something arrived, as one phrase: "Nov 30 (7 days ago)", and under a day "Nov 30 (3h ago)". */
+export function dayAndAge(iso: string, now: Date = new Date()): string {
+  const days = Math.floor((now.getTime() - new Date(iso).getTime()) / 86_400_000);
+  const age = days < 1 ? relativeTime(iso, now) : String(days) + (days === 1 ? ' day ago' : ' days ago');
+  return noteDate(iso) + ' (' + age + ')';
+}
+
 export function relativeTime(iso: string, now: Date = new Date()): string {
   const then = new Date(iso);
   const seconds = Math.round((now.getTime() - then.getTime()) / 1000);

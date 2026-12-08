@@ -315,7 +315,9 @@ of your ideas", whose detail lists each idea on its own line with what was taken
 followed by a quote line, `  > <the idea's quote on one line>`, when the idea has a quote and the
 detail stays within 16 KiB (the credit-level `quote` of a grouped credit is never an idea's quote,
 so each idea's own is what lets the adoption count see one idea adopted alone and in a group as one).
-Each idea is judged as its own credit would be, so the ideas that pass go out as that one credit (sent
+The credit carries the same ideas as data beside those words, and the author's page shows one row
+per idea: the title, which opens the filed work, then the idea's quote, then what was taken where it
+adds to the quote. Each idea is judged as its own credit would be, so the ideas that pass go out as that one credit (sent
 only when the checks pass it whole too) and the rest wait as one draft. A later update about one
 idea is its own message. A work
 notice, a practice and a credit carry the words of the message the run took them from, and the

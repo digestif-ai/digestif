@@ -13,7 +13,7 @@ import {
   type ItemSummary,
   type MemberRef
 } from '#generated/ai-digestif-digestif-node.ts';
-import type { StatusLabel } from './format.ts';
+import { noteDate, type StatusLabel } from './format.ts';
 import { href } from './href.ts';
 
 // The Inbox's words for an item (DES-51007): its status, its kind, who it is from and whom it is to.
@@ -442,3 +442,20 @@ export function newItemForm(
 
 /** The members an item names, as identities, for the forms that take them. */
 export const identities = (members: MemberRef[]): string[] => members.map((m) => m.identity);
+
+/** DIG-842: a credit's heading with its ideas, and the words of its one link to the message they came from. */
+export function creditHeading(
+  item: Pick<Item, 'author' | 'ideas' | 'about_message'>,
+  self: string | undefined
+): { title: string; source: string } {
+  const n = (item.ideas ?? []).length;
+  const mine = isMine(item, self);
+  const from = item.about_message;
+  const theirs = from === undefined ? undefined : from.author.identity === self ? 'your' : from.author.name + "'s";
+  const whose = mine ? (theirs ?? 'their') : 'your';
+  const ideas = n === 1 ? whose + ' idea' : String(n) + (mine ? ' of ' + whose + ' ideas' : ' ideas');
+  return {
+    title: (mine ? 'You are' : item.author.name + ' is') + ' adopting ' + ideas,
+    source: from === undefined ? 'from this message' : 'from ' + theirs + ' ' + noteDate(from.created_at) + ' ' + from.noun
+  };
+}
