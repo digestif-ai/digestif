@@ -294,8 +294,8 @@ export function inboxInput(memory: string, members: Member[], batch: BatchMessag
 export const memoryFile = (stateDir: string): string => join(stateDir, "memory.md");
 
 /**
- * `filed.json`: what each filing run filed, by the message and the filing's place among that
- * message's, so a batch read again after a run the node did not record never files an idea twice:
+ * `filed.json`: what each filing run filed, by the message and the idea's place among that
+ * message's (`placeFilings`), so a batch read again after a run the node did not record never files an idea twice:
  * the link to what it filed, or `{ "existing": link }` for what was there already.
  */
 export const filedFile = (stateDir: string): string => join(stateDir, "filed.json");
@@ -314,12 +314,56 @@ export function readFiled(stateDir: string): Record<string, FiledEntry> {
   }
 }
 
-function saveFiled(stateDir: string, filed: Record<string, FiledEntry>): void {
+/** Writes one of the state directory's JSON files whole, never half. */
+function saveState(stateDir: string, file: string, value: unknown): void {
   mkdirSync(stateDir, { recursive: true });
-  const file = filedFile(stateDir);
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(filed, null, 2) + "\n");
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n");
   renameSync(tmp, file);
+}
+
+/**
+ * `filed-ideas.json`: the words each ledger entry was filed under, by the ledger's key, so a batch
+ * read again writes its notice and credit from what was filed, however the second reading words or
+ * orders the ideas (DIG-855). Kept beside filed.json, whose entries the release before reads. One
+ * counts only while the ledger holds its link at its key.
+ */
+export const filedIdeasFile = (stateDir: string): string => join(stateDir, "filed-ideas.json");
+
+export interface FiledWords {
+  link: string;
+  title: string;
+  credit_within_brief: boolean;
+  quote?: string;
+  taken?: string;
+}
+
+const entryLink = (e: FiledEntry): string => (isStr(e) ? e : e.existing);
+
+const isWords = (v: unknown): v is FiledWords => {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return isStr(o["link"]) && isStr(o["title"]) && typeof o["credit_within_brief"] === "boolean" && [o["quote"], o["taken"]].every((x) => x === undefined || isStr(x));
+};
+
+export function readFiledIdeas(stateDir: string): Record<string, FiledWords> {
+  try {
+    const o = readObjectStrict(filedIdeasFile(stateDir));
+    return Object.fromEntries(Object.entries(o).filter((e): e is [string, FiledWords] => isWords(e[1])));
+  } catch {
+    return {};
+  }
+}
+
+/** What a filing keeps of a reading run's words, past the ref, title and body. */
+const wordsOf = (f: Filing): Pick<Filing, "credit_within_brief" | "quote" | "taken"> => ({
+  credit_within_brief: f.credit_within_brief,
+  ...(f.quote === undefined ? {} : { quote: f.quote }),
+  ...(f.taken === undefined ? {} : { taken: f.taken }),
+});
+
+function saveFiledIdea(stateDir: string, key: string, f: Filing, link: string): void {
+  saveState(stateDir, filedIdeasFile(stateDir), { ...readFiledIdeas(stateDir), [key]: { link, title: f.title, ...wordsOf(f) } });
 }
 
 /**
@@ -328,19 +372,25 @@ function saveFiled(stateDir: string, filed: Record<string, FiledEntry>): void {
  */
 export const failedFile = (stateDir: string): string => join(stateDir, "failed.json");
 
-/** A failed idea as kept: what the filing run was given, and the reading run's ref. */
+/** A failed idea as kept: what the filing run was given, the reading run's ref and what its credit says. */
 export interface KeptIdea {
   ref: string;
   title: string;
   body: string;
   quote?: string;
+  taken?: string;
+  credit_within_brief?: boolean;
 }
 
 const isKept = (v: unknown): v is KeptIdea => {
   if (typeof v !== "object" || v === null) return false;
   const o = v as Record<string, unknown>;
-  return isStr(o["ref"]) && isStr(o["title"]) && isStr(o["body"]) && (o["quote"] === undefined || isStr(o["quote"]));
+  const optional = [o["quote"], o["taken"]].every((x) => x === undefined || isStr(x));
+  return isStr(o["ref"]) && isStr(o["title"]) && isStr(o["body"]) && optional && (o["credit_within_brief"] === undefined || typeof o["credit_within_brief"] === "boolean");
 };
+
+/** A kept idea as a filing again. */
+const keptFiling = (k: KeptIdea, ref: string): Filing => ({ ...k, ref, credit_within_brief: k.credit_within_brief === true });
 
 export function readFailed(stateDir: string): Record<string, KeptIdea> {
   try {
@@ -350,14 +400,6 @@ export function readFailed(stateDir: string): Record<string, KeptIdea> {
   } catch {
     return {};
   }
-}
-
-function saveFailed(stateDir: string, failed: Record<string, KeptIdea>): void {
-  mkdirSync(stateDir, { recursive: true });
-  const file = failedFile(stateDir);
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(failed, null, 2) + "\n");
-  renameSync(tmp, file);
 }
 
 /** A JSON object file read strictly: `{}` only when the file is absent; anything unreadable or not an object throws. */
@@ -805,6 +847,116 @@ async function postDrafts(a: InboxRunArgs, answers: { item: string; text: string
   return { status: "done", sent: 0, kept: outcomes.filter((o) => o.outcome === "kept").length, items: 0, filed: 0, adopted: 0 };
 }
 
+/** What an earlier run left at one of a message's places: the words it filed under, or the idea it kept as failed. */
+interface Earlier {
+  filed?: FiledWords;
+  failed?: KeptIdea;
+}
+
+/** What earlier runs left of message `hash`, by place. A ledger entry with no words kept is a place alone. */
+function earlierPlaces(stateDir: string, hash: string): Map<number, Earlier> {
+  const prefix = `${hash} `;
+  const at = (key: string): number | undefined => (key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)) ? Number(key.slice(prefix.length)) : undefined);
+  const out = new Map<number, Earlier>();
+  for (const [key, v] of Object.entries(readFailed(stateDir))) {
+    const i = at(key);
+    if (i !== undefined) out.set(i, { failed: v });
+  }
+  const words = readFiledIdeas(stateDir);
+  for (const [key, e] of Object.entries(readFiled(stateDir))) {
+    const i = at(key);
+    const w = words[key];
+    if (i !== undefined) out.set(i, w !== undefined && w.link === entryLink(e) ? { filed: w } : {});
+  }
+  return out;
+}
+
+const sameTitle = (f: Filing, e: Earlier): boolean => {
+  const title = e.filed?.title ?? e.failed?.title;
+  return title !== undefined && bare(title).toLowerCase() === bare(f.title).toLowerCase();
+};
+
+/** Whether two readings quoted the same words: one quote holds the other. */
+const sameQuote = (f: Filing, e: Earlier): boolean => {
+  const [x, y] = [f.quote, e.filed?.quote ?? e.failed?.quote].map((q) => (q === undefined ? undefined : quoteText(q)));
+  return x !== undefined && y !== undefined && (x.includes(y) || y.includes(x));
+};
+
+/**
+ * Which place each of a reading's filings from one message takes: the earlier idea with its title,
+ * else with its quote, else the next earlier place in order (an idea worded anew, so none is filed
+ * twice), and a place of its own only once every earlier one is taken.
+ */
+function placeFilings(filings: Filing[], earlier: Map<number, Earlier>): Map<number, Filing> {
+  const out = new Map<number, Filing>();
+  const places = [...earlier.keys()].sort((x, y) => x - y);
+  let left = filings;
+  for (const same of [sameTitle, sameQuote, () => true]) {
+    left = left.filter((f) => {
+      const i = places.find((p) => !out.has(p) && same(f, earlier.get(p)!));
+      if (i === undefined) return true;
+      out.set(i, f);
+      return false;
+    });
+  }
+  let i = 0;
+  for (const f of left) {
+    while (out.has(i) || earlier.has(i)) i++;
+    out.set(i, f);
+  }
+  return out;
+}
+
+/**
+ * The idea a run reports, and files if it must, at one place. What was filed is told in the words it
+ * was filed under, its credit sent only when no reading held it back; what failed takes this
+ * reading's words, or the kept ones when this reading has none. Undefined for a ledger entry with no
+ * words that this reading took nothing for.
+ */
+function ideaAt(now: Filing | undefined, e: Earlier | undefined, ref: string): Filing | undefined {
+  if (e?.filed !== undefined) {
+    const { link: _, ...w } = e.filed;
+    return { ...w, ref, body: now?.body ?? "", credit_within_brief: w.credit_within_brief && (now?.credit_within_brief ?? true) };
+  }
+  return now ?? (e?.failed === undefined ? undefined : keptFiling(e.failed, ref));
+}
+
+/** One message's ideas to answer for, each with its place. */
+interface Planned {
+  m: BatchMessage;
+  ideas: { place: number; f: Filing }[];
+}
+
+/**
+ * The ideas a run answers for, by message, each with its place: what this reading chose, and what an
+ * earlier run the node did not record had filed or tried to, whether or not this reading chose it
+ * again (DIG-855). In place order, which is the order a retry reads a notice's lines back in.
+ */
+async function planFilings(filings: Filing[], byRef: Map<string, BatchMessage>, a: InboxRunArgs): Promise<Planned[]> {
+  const self = a.members.find((m) => m.is_self)?.identity;
+  const chosen = new Map<BatchMessage, Filing[]>();
+  for (const f of filings) {
+    const m = byRef.get(f.ref)!;
+    if (m.author === self) a.log(`${m.hash}: the member's own message is never filed as an idea from the circle`);
+    else chosen.set(m, [...(chosen.get(m) ?? []), f]);
+  }
+  for (const m of byRef.values()) if (m.author !== self && !chosen.has(m)) chosen.set(m, []);
+  // Under the lock, so a filing under way has written what it came to.
+  return withFilingLock(a.stateDir, () => Promise.resolve([...chosen].flatMap(([m, now]) => messagePlan(a.stateDir, m, now))));
+}
+
+/** One message's ideas in place order, from what this reading chose (`now`) and what earlier runs left; none when it has neither. */
+function messagePlan(stateDir: string, m: BatchMessage, now: Filing[]): Planned[] {
+  const earlier = earlierPlaces(stateDir, m.hash);
+  const placed = placeFilings(now, earlier);
+  const places = [...new Set([...earlier.keys(), ...placed.keys()])].sort((x, y) => x - y);
+  const ideas = places.flatMap((place) => {
+    const f = ideaAt(placed.get(place), earlier.get(place), m.ref);
+    return f === undefined ? [] : [{ place, f }];
+  });
+  return ideas.length === 0 ? [] : [{ m, ideas }];
+}
+
 /**
  * Files every idea the reading run chose, one filing run each, and writes what came of it from the
  * filing alone, never from the agent's words (DIG-124): a work notice to the member whose title
@@ -817,37 +969,26 @@ async function postDrafts(a: InboxRunArgs, answers: { item: string; text: string
  * idea filed, never one each. Returns how many were filed.
  */
 export async function fileAll(filings: Filing[], byRef: Map<string, BatchMessage>, selfName: string, a: InboxRunArgs, items: Record<string, unknown>[], reviews: Map<string, string>): Promise<number> {
-  if (filings.length === 0) return 0;
+  const plan = await planFilings(filings, byRef, a);
+  if (plan.length === 0) return 0;
   const frame = await readFile(INBOX_FILE_PROMPT_FILE, "utf8");
-  const self = a.members.find((m) => m.is_self)?.identity;
-  const place = new Map<string, number>();
-  const outcomes = new Map<string, string[]>();
-  const byMessage = new Map<string, { m: BatchMessage; filed: FiledIdea[] }>();
   let n = 0;
-  for (const f of filings) {
-    const m = byRef.get(f.ref)!;
-    if (m.author === self) {
-      a.log(`${m.hash}: the member's own message is never filed as an idea from the circle`);
-      continue;
+  for (const { m, ideas } of plan) {
+    const filed: FiledIdea[] = [];
+    const lines: string[] = [];
+    for (const { place, f } of ideas) {
+      const { r } = await fileKeyed(`${m.hash} ${place}`, f, m, frame, a);
+      const o = filingOutcome(f, m, r);
+      lines.push(o.review);
+      a.log(`${m.hash}: ${o.log}`);
+      filed.push({ f, r });
+      if ("link" in r) n++;
     }
-    const k = place.get(m.hash) ?? 0;
-    place.set(m.hash, k + 1);
-    const key = `${m.hash} ${k}`;
-    const { r } = await fileKeyed(key, f, m, frame, a);
-    const o = filingOutcome(f, m, r);
-    outcomes.set(f.ref, [...(outcomes.get(f.ref) ?? []), o.review]);
-    a.log(`${m.hash}: ${o.log}`);
-    const g = byMessage.get(m.hash) ?? { m, filed: [] };
-    g.filed.push({ f, r });
-    byMessage.set(m.hash, g);
-    if ("link" in r) n++;
-  }
-  for (const { m, filed } of byMessage.values()) {
     items.push(workNotice(m, filed));
     const linked = filed.flatMap(({ f, r }) => ("link" in r ? [{ f, link: r.link }] : []));
     items.push(...(await credits(linked, m, selfName, a)));
+    reviews.set(m.ref, reviewWithFilings(reviews.get(m.ref) ?? "", lines));
   }
-  for (const [ref, lines] of outcomes) reviews.set(ref, reviewWithFilings(reviews.get(ref) ?? "", lines));
   return n;
 }
 
@@ -879,22 +1020,24 @@ async function fileKeyed(key: string, f: Filing, m: BatchMessage, frame: string,
     if (had !== undefined) {
       if (failed?.[key] !== undefined) {
         delete failed[key];
-        saveFailed(a.stateDir, failed);
+        saveState(a.stateDir, failedFile(a.stateDir), failed);
       }
       return { r: entryOutcome(had), before: true };
     }
     const r = await (a.fileOne ?? fileOne)(f, m, frame, a);
     if ("error" in r) {
       if (failed !== undefined) {
-        failed[key] = { ref: f.ref, title: f.title, body: f.body, ...(f.quote === undefined ? {} : { quote: f.quote }) };
-        saveFailed(a.stateDir, failed);
+        failed[key] = { ref: f.ref, title: f.title, body: f.body, ...wordsOf(f) };
+        saveState(a.stateDir, failedFile(a.stateDir), failed);
       }
     } else {
       ledger[key] = "link" in r ? r.link : { existing: r.existing };
-      saveFiled(a.stateDir, ledger);
+      // The words first: without the ledger's entry they count for nothing.
+      saveFiledIdea(a.stateDir, key, f, entryLink(ledger[key]));
+      saveState(a.stateDir, filedFile(a.stateDir), ledger);
       if (failed?.[key] !== undefined) {
         delete failed[key];
-        saveFailed(a.stateDir, failed);
+        saveState(a.stateDir, failedFile(a.stateDir), failed);
       }
     }
     return { r, before: false };
@@ -944,8 +1087,7 @@ export async function retryFiling(m: BatchMessage, titles: string[], a: RetryArg
     for (const i of places) {
       const k = keptAt.get(i);
       if (k !== undefined) {
-        const f: Filing = { ref: k.ref, title: k.title, body: k.body, credit_within_brief: false, ...(k.quote === undefined ? {} : { quote: k.quote }) };
-        const { r, before } = await fileKeyed(`${m.hash} ${i}`, f, m, frame, a);
+        const { r, before } = await fileKeyed(`${m.hash} ${i}`, keptFiling(k, k.ref), m, frame, a);
         say(k.title, r, before);
         continue;
       }

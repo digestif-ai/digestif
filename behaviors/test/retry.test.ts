@@ -53,7 +53,7 @@ test("a failed filing keeps the idea under the ledger's key; a success writes th
   const a = base(filer({ One: { link: A } }));
   assert.equal(await readPass(a, [idea("One"), idea("Two", { quote: "the words" })]), 1);
   assert.deepEqual(readFiled(dir), { "sha256:1 0": A });
-  assert.deepEqual(readFailed(dir), { "sha256:1 1": { ref: "m1", title: "Two", body: "Two body", quote: "the words" } });
+  assert.deepEqual(readFailed(dir), { "sha256:1 1": { ref: "m1", title: "Two", body: "Two body", credit_within_brief: false, quote: "the words" } });
   const b = base(filer({ Two: { link: B } }));
   await readPass(b, [idea("One"), idea("Two")]);
   assert.deepEqual(readFiled(dir), { "sha256:1 0": A, "sha256:1 1": B });
@@ -384,4 +384,59 @@ test("the filing lock is one per state directory and is let go when the work thr
   assert.deepEqual(order, ["a in", "a out", "b in"]);
   await assert.rejects(withFilingLock(dir, async () => { throw new Error("boom"); }), /boom/);
   assert.equal(await withFilingLock(dir, async () => "again"), "again");
+});
+
+// DIG-855: a batch read again after a run the node did not record tells what was filed, as it was filed.
+const secondRead = async (first: Filing[], second: Filing[], answers: Record<string, FiledOutcome> = { One: { link: A }, Two: { link: B } }) => {
+  await readPass(base(filer(answers)), first);
+  calls = [];
+  const items: Record<string, unknown>[] = [];
+  const reviews = new Map<string, string>();
+  const n = await fileAll(second, new Map([[m.ref, m]]), "Ada", base(filer({ New: { link: C } })), items, reviews);
+  const rows = items.filter((i) => i["subject"] === "credit").flatMap((c) => c["ideas"] as { title: string; link: string; taken?: string }[]);
+  return { n, items, reviews, rows: rows.map((r) => [r.title, r.link, r.taken]) };
+};
+const C = "https://github.com/acme/digestif/issues/3";
+
+test("an idea worded differently the second time is credited as it was filed", async () => {
+  const r = await secondRead([idea("One", { quote: "the words", taken: "your words" })], [idea("One, reworded", { quote: "other", taken: "new words" })]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(r.rows, [["One", A, "your words"]]);
+  assert.equal(r.items[0]!["title"], "Filed Ed's idea: One");
+  assert.equal(r.items[0]!["quote"], "the words");
+  assert.equal(r.reviews.get("m1"), `Filed Ed's idea: One (${A})`);
+});
+
+test("ideas found in another order, or reworded with their quotes, keep their own links", async () => {
+  const first = [idea("One", { quote: "first words" }), idea("Two", { quote: "second words" })];
+  const r = await secondRead(first, [idea("Second", { quote: "the second words" }), idea("one.")]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(r.rows, [["One", A, undefined], ["Two", B, undefined]]);
+});
+
+test("a new idea found ahead of a filed one is filed under its own title and link", async () => {
+  const r = await secondRead([idea("One")], [idea("New"), idea("One")]);
+  assert.deepEqual(calls, ["New"]);
+  assert.deepEqual(r.rows, [["One", A, undefined], ["New", C, undefined]]);
+  assert.equal(r.n, 2);
+});
+
+test("a filed idea the second reading does not find is still told and credited", async () => {
+  const r = await secondRead([idea("One"), idea("Two")], []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(r.rows, [["One", A, undefined], ["Two", B, undefined]]);
+  assert.equal(r.reviews.get("m1"), `Filed Ed's idea: One (${A}); Filed Ed's idea: Two (${B})`);
+});
+
+test("a failed idea the second reading does not find is tried again, so the notice's lines keep their places", async () => {
+  const r = await secondRead([idea("New", { taken: "kept" }), idea("Two")], [idea("Two")], { Two: { link: B } });
+  assert.deepEqual(calls, ["New"]);
+  assert.deepEqual(r.rows, [["New", C, "kept"], ["Two", B, undefined]]);
+});
+
+test("words kept for another link than the ledger's are not used", async () => {
+  writeFileSync(join(dir, "filed.json"), JSON.stringify({ "sha256:1 0": B }));
+  writeFileSync(join(dir, "filed-ideas.json"), JSON.stringify({ "sha256:1 0": { link: A, title: "Stale", credit_within_brief: false } }));
+  const r = await secondRead([], [idea("One")]);
+  assert.deepEqual(r.rows, [["One", B, undefined]]);
 });

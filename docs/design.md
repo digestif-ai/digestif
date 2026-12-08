@@ -303,6 +303,10 @@ is never sent. Code, never the agent's words, writes what came of each filing: a
 member whose title starts with the outcome (Filed, Already filed, Could not file), naming the idea
 and its author, with the link where it was filed, or already was, as a field of the item that its
 page and its row show as a link, and the same outcome and link added to the message's review line.
+A batch read again after a run the node did not record files no idea twice: the member's node keeps
+the words each idea was filed under beside the link, and writes the notice and credit from those,
+for every idea filed then, however the second reading words, orders or counts them. An idea the
+second reading words anew takes the place of one not yet matched by title or quote.
 A filed idea also gets a `credit` to the author, "Mike is adopting your idea: <the idea's title>", whose
 detail names the author's message it came from, what was taken from it in a sentence or two
 the reading run wrote to the author (never handed to the filing run), and the filed link, sent
