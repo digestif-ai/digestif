@@ -216,7 +216,7 @@ let behind (node : Node.t) fold url =
 
 (* Record what each relay reports, once its last read is older than [reread], and the fault of a
    relay ahead of every counting announcement. A relay this sync could not read keeps what it last
-   reported; so does one whose GET /v0/circle fails. A relay that read clean and refused a push
+   reported; so does one whose GET /v0/circle fails. A relay that refused the read or a push
    answered, so it is read: its version is what its refusal's line names. *)
 let record ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
     (node : Node.t) (r : Sync.report) =

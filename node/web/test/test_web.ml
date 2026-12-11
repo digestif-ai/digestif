@@ -6971,6 +6971,58 @@ let a_relay_refusing_is_no_unreachable_relay () =
   refusing := false;
   Alcotest.(check int)
     "the relay taking it closes the problem" 0
+    (List.length (settle ()));
+  (* DIG-878: a relay refusing the read itself was reached too: its line names what it refused,
+     this node, and a suspended circle says so. A 5xx is a relay that did not answer. *)
+  let read_answer = ref None in
+  let transport : Relay_client.transport =
+   fun ~meth ~url ~headers ~body ->
+    match !read_answer with
+    | Some (status, body)
+      when meth = "GET"
+           && String.starts_with ~prefix:b url
+           && List.exists
+                (String.ends_with ~suffix:"/v0/envelopes")
+                (String.split_on_char '?' url) ->
+        Ok { Relay_client.status; body }
+    | _ -> net ~meth ~url ~headers ~body
+  in
+  let settle () =
+    let r = ok (Sync.sync ~transport host) in
+    H.settle host.log
+      (H.judge ~relay_errors:(List.map H.unreached r.relays)
+         ~channel_reachable:(fun () -> true));
+    H.settle_refusals host.log r.relays ~behind:(fun _ -> None);
+    List.filter_map
+      (fun (p : P.problem) ->
+        if p.job = "sync" then Some (p.kind, p.p_source, p.p_detail) else None)
+      (P.open_ host.log)
+  in
+  let read_refused what status body line =
+    read_answer := Some (status, body);
+    Alcotest.(check (list (triple string (option string) (option string))))
+      what
+      [ ("relay_refused", Some b, Some line) ]
+      (settle ())
+  in
+  read_refused "a relay that does not admit this node says so" 401
+    {|{"code":"not_admitted","message":"the signing key is not admitted"}|}
+    "b.test does not admit this node";
+  read_refused "a suspended circle says so" 410
+    {|{"code":"circle_suspended","message":"suspended"}|}
+    "b.test suspended this circle";
+  read_refused "a rate limit says so" 429
+    {|{"code":"rate_limited","message":"retry in a minute"}|}
+    "b.test is limiting this node's requests";
+  (* A 5xx opens relay_unreachable, and leaves the refusal it says nothing about as it was. *)
+  read_answer := Some (503, "unavailable");
+  Alcotest.(check (list string))
+    "a 5xx is a relay that did not answer"
+    [ "relay_refused"; "relay_unreachable" ]
+    (List.map (fun (k, _, _) -> k) (settle ()) |> List.sort compare);
+  read_answer := None;
+  Alcotest.(check int)
+    "a clean read closes every problem" 0
     (List.length (settle ()))
 
 (* A title is read from a transcript's head, never the whole file: a transcript of the last day can

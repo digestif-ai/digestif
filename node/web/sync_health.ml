@@ -3,9 +3,10 @@
    relay_unreachable. Every relay failing while the release channel cannot be reached either is
    this machine being offline, which is not a problem to fix and raises nothing. ISS-65273
 
-   A relay that answered with a refusal of one of this node's envelopes was reached: it is no
-   relay_unreachable, but its own problem, relay_refused, one per relay, whose line names the relay,
-   what it refused and the version it runs when that is behind the newest relay release. DIG-877 *)
+   A relay that answered with a refusal, of the sync's read or of one of this node's envelopes, was
+   reached: it is no relay_unreachable, but its own problem, relay_refused, one per relay, whose
+   line names the relay, what it refused (this node, or the envelope) and the version it runs when
+   that is behind the newest relay release. DIG-877 DIG-878 *)
 
 type verdict =
   | Reached_every_relay
@@ -50,13 +51,31 @@ let envelope_words kind =
       "your " ^ String.map (function '_' -> ' ' | c -> c) (K.to_string k)
   | Error _ -> "your " ^ kind
 
-(* "dinners.example.dev refused your invite: it runs relay 0.2.4". [behind] is the relay's
-   reported version when that is behind the newest relay release (Lag.behind). *)
+(* What a relay that refused the sync's read did, in the member's words: a suspended circle (the
+   relay_suspended fault says the same), a circle it does not host, a rate limit, or this node not
+   admitted. DIG-878 *)
+let read_words (f : Digestif_core.Sync.refusal) =
+  let has c = List.mem c f.codes in
+  if has "circle_suspended" then "suspended this circle"
+  else if has "circle_unknown" then "does not host this circle"
+  else if has "circle_moved" then "moved this circle to another address"
+  else if has "rate_limited" || f.status = 429 then
+    "is limiting this node's requests"
+  else if has "stale_request" then "refused this node's clock"
+  else if has "not_admitted" || f.status = 401 || f.status = 403 then
+    "does not admit this node"
+  else "refused this node's read (" ^ string_of_int f.status ^ ")"
+
+(* "dinners.example.dev refused your invite: it runs relay 0.2.4", or "dinners.example.dev does not
+   admit this node". [behind] is the relay's reported version when that is behind the newest relay
+   release (Lag.behind). *)
 let refused_line ~(behind : string option option) ~relay
     (f : Digestif_core.Sync.refusal) =
+  let module S = Digestif_core.Sync in
   Digestif_relay_deploy.Lag.name relay
-  ^ " refused "
-  ^ envelope_words f.envelope_kind
+  ^ (match f.refused with
+    | S.Envelope { kind; _ } -> " refused " ^ envelope_words kind
+    | S.This_node -> " " ^ read_words f)
   ^
   match behind with
   | Some (Some v) -> ": it runs relay " ^ v
