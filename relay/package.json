@@ -20,14 +20,14 @@
     "conformance": "bash scripts/app.sh && node scripts/conformance.ts"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.8.2",
+    "@cloudflare/vitest-plugin": "^1.10.1",
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.6",
-    "eslint": "^10.15.0",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
     "typescript": "^5.9.0",
-    "typescript-eslint": "^8.72.2",
-    "vitest": "^5.1.0",
-    "wrangler": "^4.162.0"
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.1"
   },
   "overrides": {
     "minimatch": "^11.0.1",
