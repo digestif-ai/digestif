@@ -8110,6 +8110,158 @@ let test_service_health_cap_keeps_own_requests () =
   check_json "named relative to the data directory"
     (`String "launcher/Digestif") [ "path" ] (List.hd shared)
 
+(* Digestif's own TCC requests over the windows the node read, kept past the pass that read them,
+   so the nightly run's window reads the morning after; another app's request is never kept.
+   DIG-880 *)
+let test_service_health_keeps_own_tcc_history () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  (* Just after the fixture's requests (tcc_ndjson), as a pass reads them. *)
+  let t0 = Option.get (Time_fmt.instant "2026-12-02T18:00:00-05:00") in
+  let clock = ref t0 in
+  let pass log =
+    ignore
+      (Service_health.read
+         ~ops:(service_machine ~log ~clock ())
+         ~release:"0.3.11" dir)
+  in
+  pass (Ok (tcc_ndjson dir));
+  clock := t0 +. 300.;
+  pass (Ok "");
+  clock := t0 +. 600.;
+  pass (Ok "");
+  clock := t0 +. 900.;
+  pass (Error (`Exit (1, "log: refused")));
+  let windows = Tcc_history.load dir in
+  Alcotest.(check int)
+    "the nightly's window, then the quiet ones joined" 2 (List.length windows);
+  let first = List.hd windows in
+  Alcotest.(check int)
+    "of three requests, only Digestif's own is kept" 1
+    (List.length first.requests);
+  check_json "the launcher's own request"
+    (`String (Launcher.path dir))
+    [ "path" ] (List.hd first.requests);
+  let quiet = List.nth windows 1 in
+  Alcotest.(check (float 0.001))
+    "the quiet run starts where it did" t0 quiet.since;
+  Alcotest.(check (float 0.001))
+    "and ends at the last window read, not at the pass that read none"
+    (t0 +. 600.) quiet.until;
+  let now = t0 +. (4. *. 3600.) in
+  let read from = Tcc_history.since ~now ~from (Tcc_history.load dir) in
+  let morning = read (t0 -. 86400.) in
+  Alcotest.(check int)
+    "the morning after reads the night's request" 1
+    (List.length (Yojson.Safe.Util.to_list (member [ "requests" ] morning)));
+  check_json "over the one window read"
+    (`List
+       [
+         `Assoc
+           [
+             ("from", `String (Time_fmt.of_unix_local (t0 -. 86400.)));
+             ("to", `String (Time_fmt.of_unix_local (t0 +. 600.)));
+           ];
+       ])
+    [ "read" ] morning;
+  check_json "and says what no pass read"
+    (`List
+       [
+         `Assoc
+           [
+             ("from", `String (Time_fmt.of_unix_local (t0 +. 600.)));
+             ("to", `String (Time_fmt.of_unix_local now));
+           ];
+       ])
+    [ "not_read" ] morning;
+  let after =
+    match Time_fmt.instant "2026-12-02T17:39:00-05:00" with
+    | Some t -> t
+    | None -> Alcotest.fail "unparsed"
+  in
+  check_json "a window read since a request's time holds none" (`List [])
+    [ "requests" ] (read after);
+  let older = read (t0 -. (3. *. 86400.)) in
+  check_json "a time before any window read is not read"
+    (`String (Time_fmt.of_unix_local (t0 -. (3. *. 86400.))))
+    [ "from" ]
+    (List.hd (Yojson.Safe.Util.to_list (member [ "not_read" ] older)));
+  clock := t0 +. (31. *. 86400.);
+  pass (Ok "");
+  Alcotest.(check int)
+    "a window that ended more than thirty days ago is dropped" 1
+    (List.length (Tcc_history.load dir))
+
+let test_service_health_history_keeps_every_own_request () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let own i =
+    Yojson.Safe.to_string
+      (`Assoc
+         [
+           ( "timestamp",
+             `String (Printf.sprintf "2026-12-02 07:%02d:00.000000-0500" i) );
+           ( "eventMessage",
+             `String
+               (Printf.sprintf
+                  "Request: { kTCCCodeIdentityIdentifier = \"digestif\"; \
+                   kTCCCodeIdentityPath = \"%s\"; }"
+                  (Launcher.path dir)) );
+         ])
+  in
+  let log = String.concat "\n" (List.init 60 own) in
+  ignore
+    (Service_health.read
+       ~ops:(service_machine ~log:(Ok log) ())
+       ~release:"0.3.11" dir);
+  Alcotest.(check int)
+    "past the reading's cap of fifty" 60
+    (List.length (List.hd (Tcc_history.load dir)).requests)
+
+let test_tcc_history_parses_since () =
+  let now = 1_800_000_000. in
+  let parse s = Tcc_history.parse_since ~now s in
+  Alcotest.(check (option (float 0.001)))
+    "a time ago"
+    (Some (now -. 7200.))
+    (parse "2h");
+  Alcotest.(check (option (float 0.001)))
+    "days ago"
+    (Some (now -. 172800.))
+    (parse "2d");
+  Alcotest.(check (option (float 0.001)))
+    "the Z form"
+    (Time_fmt.to_unix "2026-12-11T12:00:00Z")
+    (parse "2026-12-11T12:00:00Z");
+  let local h mi =
+    fst
+      (Unix.mktime
+         {
+           Unix.tm_year = 126;
+           tm_mon = 11;
+           tm_mday = 11;
+           tm_hour = h;
+           tm_min = mi;
+           tm_sec = 0;
+           tm_wday = 0;
+           tm_yday = 0;
+           tm_isdst = false;
+         })
+  in
+  Alcotest.(check (option (float 0.001)))
+    "a local date and time"
+    (Some (local 7 0))
+    (parse "2026-12-11 07:00");
+  Alcotest.(check (option (float 0.001)))
+    "with a T and seconds"
+    (Some (local 7 0))
+    (parse "2026-12-11T07:00:00");
+  Alcotest.(check (option (float 0.001)))
+    "a date is its midnight"
+    (Some (local 0 0))
+    (parse "2026-12-11");
+  Alcotest.(check (option (float 0.001))) "nonsense" None (parse "yesterday")
+
 (* The public form the node sends to its circle: Digestif's own facts, every path relative to the
    data directory, and no other app's TCC request. DIG-678 *)
 let test_service_health_public_form () =
@@ -8406,6 +8558,12 @@ let () =
             test_service_health_public_form;
           t "the TCC cap drops other apps' requests, never Digestif's own"
             test_service_health_cap_keeps_own_requests;
+          t "the TCC history keeps Digestif's own requests past the pass"
+            test_service_health_keeps_own_tcc_history;
+          t "the TCC history keeps every own request, past the cap"
+            test_service_health_history_keeps_every_own_request;
+          t "the TCC history's --since reads a person's time"
+            test_tcc_history_parses_since;
           t "health.json carries the service reading"
             test_health_carries_the_service_reading;
           t "health.json says whether the node holds the hybrid key"
