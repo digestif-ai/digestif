@@ -1,10 +1,11 @@
 // The suite's `test`: Playwright's own, whose page records what it loaded so a failed test's report
 // says why the page never showed what the test waited for. A shard runs on a cloud runner that is gone
-// by the time anyone reads its red, and CI records no trace, so the evidence has to be in the log.
+// by the time anyone reads its red, and CI records no trace, so the evidence has to be in the log:
+// playwright/diagnostics-reporter.ts prints it at the end of the run, inside the tail a shard publishes.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test as base, type Page, type Request, type TestInfo } from '@playwright/test';
-import { INFRA_ATTACHMENT, infraReason, isNetworkChanged, retryReason, type PageFaults } from './faults.ts';
+import { test as base, type Locator, type Page, type Request, type TestInfo } from '@playwright/test';
+import { DIAGNOSTICS_ATTACHMENT, INFRA_ATTACHMENT, infraReason, isNetworkChanged, retryReason, type PageFaults } from './faults.ts';
 
 export { expect } from '@playwright/test';
 
@@ -12,6 +13,8 @@ export { expect } from '@playwright/test';
 const READ_MS = 2000;
 /** How much of the page's text the report carries. */
 const TEXT_CHARS = 1500;
+/** How much of the page's aria snapshot the report carries: every control, its label and its state. */
+const ARIA_CHARS = 6000;
 
 interface PageRecord extends PageFaults {
   started: number;
@@ -44,12 +47,8 @@ export const test = base.extend<{ retryGate: void }>({
     const infra = infraReason(record);
     // read by playwright/infra-reporter.ts, which calls a run whose every red carries one an infra fault
     if (infra !== undefined) await testInfo.attach(INFRA_ATTACHMENT, { body: infra, contentType: 'text/plain' });
-    const body = await report(page, record);
-    await testInfo.attach('page diagnostics', { body, contentType: 'text/plain' });
-    // The list reporter cuts a text attachment at 300 characters; the log has to carry all of it.
-    console.log(
-      ['', '--- page diagnostics: ' + testInfo.titlePath.join(' > ') + ' [' + testInfo.project.name + ']', body, '---'].join('\n')
-    );
+    // printed whole by playwright/diagnostics-reporter.ts; the list reporter cuts it at 300 characters
+    await testInfo.attach(DIAGNOSTICS_ATTACHMENT, { body: await report(page, record), contentType: 'text/plain' });
   }
 });
 
@@ -131,12 +130,9 @@ async function report(page: Page, record: PageRecord): Promise<string> {
   const pending = [...record.pending].map(
     ([r, at]) => '  ' + r.method() + ' ' + short(r.url()) + ', open ' + elapsed(at, now) + ' (since ' + elapsed(record.started, at) + ')'
   );
-  const text = page.isClosed()
-    ? 'the page is closed'
-    : await page
-        .locator('body')
-        .innerText({ timeout: READ_MS })
-        .catch((e: unknown) => 'the page could not be read: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
+  const text = await read(page, (body) => body.innerText({ timeout: READ_MS }));
+  // which controls the page holds, their labels and whether each is checked or disabled (ISS-333881)
+  const aria = await read(page, (body) => body.ariaSnapshot({ timeout: READ_MS }));
   return [
     'url: ' + (page.isClosed() ? 'closed' : short(page.url())),
     // the clock time lines the page's events up against what changed on the machine that ran it
@@ -146,8 +142,21 @@ async function report(page: Page, record: PageRecord): Promise<string> {
     'requests still open:',
     ...(pending.length === 0 ? ['  none'] : pending),
     'page text:',
-    text.trim().slice(0, TEXT_CHARS)
+    clip(text.trim(), TEXT_CHARS),
+    'aria snapshot:',
+    clip(aria.trimEnd(), ARIA_CHARS)
   ].join('\n');
+}
+
+async function read(page: Page, from: (body: Locator) => Promise<string>): Promise<string> {
+  if (page.isClosed()) return 'the page is closed';
+  return from(page.locator('body')).catch(
+    (e: unknown) => 'the page could not be read: ' + (e instanceof Error ? (e.message.split('\n')[0] ?? '') : String(e))
+  );
+}
+
+function clip(text: string, chars: number): string {
+  return text.length <= chars ? text : text.slice(0, chars) + '\n[cut at ' + String(chars) + ' of ' + String(text.length) + ' characters]';
 }
 
 function elapsed(from: number, to: number): string {
