@@ -363,9 +363,12 @@ let bootstrapped error pushed push_error =
   | _ -> false
 
 (* The envelopes of other members that admit someone, which this node holds, its fold applied, and
-   [r] never returned (protocol.md, The admission fold): every dinner, then every join, then every
-   self-authored device message, each in fold order (created_at, hash), so a join reaches the relay
-   after the dinner it names and a device message after the join that admitted its identity. A
+   [r] never returned (protocol.md, The admission fold): every dinner, then every join and
+   invite_cancel, then every self-authored device message, each in fold order (created_at, hash), so
+   a join or a cancel reaches the relay after the dinner it names and a device message after the join
+   that admitted its identity. A cancel is the host's withdrawal of an invite, signed by the invite
+   key, so it is never an own envelope: this is how a relay that missed the host's own append of it
+   learns of it. DIG-876 A
    dinner is its host device's own envelope, but a host whose node never syncs [r] (a retired
    laptop, a host who left) never pushes it, and [r] would refuse every join naming it. A second relay seeded after an invite window closed gets its
    members this way, since the guest's own late join is judged at that relay's clock and refused. A
@@ -385,7 +388,10 @@ let replicas ?(now = Unix.gettimeofday ()) (node : Node.t) (r : Log.relay_row) =
     List.filter lacks
       (Log.of_kind node.log "circle" @ Log.of_kind node.log "dinner")
   in
-  let joins = List.filter lacks (Log.of_kind node.log "join") in
+  let joins =
+    List.filter lacks
+      (Log.of_kind node.log "join" @ Log.of_kind node.log "invite_cancel")
+  in
   let devices =
     List.filter
       (fun (row : Log.row) -> lacks row && Envelope.is_bootstrap row.signed)

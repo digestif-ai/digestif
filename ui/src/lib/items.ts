@@ -1,5 +1,6 @@
 import {
   ItemAgentAskStatus,
+  ItemDone,
   ItemKind,
   ItemRetryStatus,
   ItemState,
@@ -187,6 +188,11 @@ export interface ItemActions {
   pick: boolean;
   /** Mark sent on a Send invite notice (ISS-88004): the one notice whose acknowledgement is an act of its own. */
   markSent: boolean;
+  /**
+   * Cancel invite on a Send invite notice (DIG-876): until it is cancelled or settles by itself, marked sent included, since
+   * an invite sent to the wrong person is still open.
+   */
+  cancelInvite: boolean;
   /** Close, Reopen and Name a different answer: the author's. */
   close: boolean;
   /**
@@ -209,6 +215,11 @@ export function itemActions(item: Item, self: string | undefined): ItemActions {
     answer: open && question && !mine,
     pick: open && item.kind === ItemKind.Choice && !item.picks.some((p) => p.member.identity === self) && !settlesItself(item),
     markSent: !draft && item.subject === ItemSubject.SendInvite && item.done === undefined,
+    cancelInvite:
+      !draft &&
+      item.subject === ItemSubject.SendInvite &&
+      item.invite_cancelled_at === undefined &&
+      (item.done === undefined || item.done === ItemDone.Acknowledged),
     close: !draft && mine && item.voice !== Voice.Node && question,
     reply: !draft && !question && item.voice !== Voice.Node && !item.local && !settlesItself(item) && !onlyMine(item, self),
     archive: !draft,

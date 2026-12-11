@@ -177,6 +177,8 @@ export interface Client {
   pickItem(id: string, optionId: string): Promise<ApiResponse<Item>>;
   /** Mark sent on a Send invite notice (ISS-88004); the node archives it as well. */
   acknowledgeItem(id: string): Promise<ApiResponse<Item>>;
+  /** Cancel invite on a Send invite notice (DIG-876): no join on the invite is admitted afterward, and the notice settles. */
+  cancelInvite(id: string): Promise<ApiResponse<Item>>;
   /** Archive: out of the member's Inbox until new activity brings it back; [archived] false moves it back (ISS-88476). */
   archiveItem(id: string, archived: boolean): Promise<ApiResponse<Item>>;
   /** Mark unread: New until the member opens it again. */
@@ -325,6 +327,7 @@ export function createClient(fetchFn: Fetch = fetch): Client {
     answerItem: (id, text) => send('POST', path('items', id, 'answers'), { text: text }),
     pickItem: (id, optionId) => send('POST', path('items', id, 'picks'), { option_id: optionId }),
     acknowledgeItem: (id) => send('POST', path('items', id, 'acknowledge')),
+    cancelInvite: (id) => send('POST', path('items', id, 'cancel-invite')),
     archiveItem: (id, archived) => send(archived ? 'POST' : 'DELETE', path('items', id, 'archive')),
     unreadItem: (id) => send('POST', path('items', id, 'unread')),
     askAgent: (id) => send('POST', path('items', id, 'ask-agent')),

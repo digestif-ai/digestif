@@ -172,6 +172,7 @@ something; a new case lands with the break that fails it.
 | Bootstrap | `relay.circle.root`, `relay.bootstrap.valid-join`, `relay.bootstrap.unknown-invite-refused`, `relay.bootstrap.spent-invite-refused`, `relay.bootstrap.expired-invite-refused` | `node.bootstrap.bad-joins-not-admitted` |
 | Pushed join | `relay.bootstrap.pushed-late-join-accepted`, `relay.bootstrap.pushed-join-after-expiry-refused`, `relay.bootstrap.pushed-join-revoked-pusher-refused` | `node.bootstrap.join-replicated-after-expiry` |
 | Lost laptop | `relay.device.self-authored-accepted`, `relay.device.self-authored-bad-signature-refused` | `node.device.self-authored` |
+| Invite cancel | `relay.invite-cancel.spends-invite`, `relay.invite-cancel.closed-invites-refused` | |
 | Bootstrap read | `relay.bootstrap-read.open-invite`, `relay.bootstrap-read.closed-invites-unanswered` | |
 | Epoch | `relay.epoch.newcomer-reads-from-join` | `node.gap.none-before-join` |
 | Release revocation | `relay.release-revocation.served-to-newcomer` | |

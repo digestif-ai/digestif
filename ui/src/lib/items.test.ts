@@ -143,6 +143,15 @@ describe('itemActions', () => {
     expect(itemActions({ ...invite, done: ItemDone.Acknowledged }, me.identity).markSent).toBe(false);
     expect(itemActions(item({ kind: ItemKind.Notice }), me.identity).markSent).toBe(false);
   });
+
+  it("cancels a Send invite notice's invite until it is cancelled or settles by itself (DIG-876)", () => {
+    const invite = item({ kind: ItemKind.Notice, subject: ItemSubject.SendInvite, voice: Voice.Node, author: me });
+    expect(itemActions(invite, me.identity).cancelInvite).toBe(true);
+    expect(itemActions({ ...invite, done: ItemDone.Acknowledged }, me.identity).cancelInvite).toBe(true);
+    expect(itemActions({ ...invite, done: ItemDone.Resolved }, me.identity).cancelInvite).toBe(false);
+    expect(itemActions({ ...invite, invite_cancelled_at: '2026-12-10T00:00:00.000Z' }, me.identity).cancelInvite).toBe(false);
+    expect(itemActions(item({ kind: ItemKind.Notice }), me.identity).cancelInvite).toBe(false);
+  });
 });
 
 describe('closedOn', () => {

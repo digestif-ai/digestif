@@ -3,10 +3,31 @@
 // a relay that already holds earlier runs is as good a target as a fresh one.
 import "./node-crypto.ts"; // installs the node:crypto SuiteCrypto: this module only runs on Node
 import { randomBytes } from "node:crypto";
-import { admissionFor, signedBody, signersDocument, SIGNERS_DOMAIN, testReleaseSigners } from "./admission.ts";
-import { deviceBody, dinnerBody, joinBody, INVITE_TTL_MS, revokeBody, summaryBody, type Guest } from "./bodies.ts";
+import {
+  admissionFor,
+  signedBody,
+  signersDocument,
+  SIGNERS_DOMAIN,
+  testReleaseSigners,
+} from "./admission.ts";
+import {
+  deviceBody,
+  dinnerBody,
+  joinBody,
+  INVITE_TTL_MS,
+  revokeBody,
+  summaryBody,
+  type Guest,
+} from "./bodies.ts";
 import { isoTime, jcs, type Json } from "./encoding.ts";
-import { Author, envelopeHash, signEnvelope, type Kind, type SignedEnvelope, type StoredEnvelope } from "./envelope.ts";
+import {
+  Author,
+  envelopeHash,
+  signEnvelope,
+  type Kind,
+  type SignedEnvelope,
+  type StoredEnvelope,
+} from "./envelope.ts";
 import { Signer } from "./keys.ts";
 import { RelayClient, type HttpResult, type SignOptions } from "./request.ts";
 import { TestCircle } from "./circle.ts";
@@ -52,11 +73,18 @@ export class World {
   constructor(circle: TestCircle, urls: string[]) {
     this.circle = circle;
     this.urls = urls;
-    this.host = new Member("host", circle.hostIdentity, new Author(circle.hostDevice));
+    this.host = new Member(
+      "host",
+      circle.hostIdentity,
+      new Author(circle.hostDevice),
+    );
   }
 
   client(url: string, author: Author | Signer): RelayClient {
-    return new RelayClient(url, author instanceof Author ? author.signer : author);
+    return new RelayClient(
+      url,
+      author instanceof Author ? author.signer : author,
+    );
   }
 
   relay(index: number): string {
@@ -69,12 +97,23 @@ export class World {
   async setup(): Promise<void> {
     let last: StoredEnvelope | undefined;
     for (const url of this.urls) {
-      const result = await this.client(url, this.host.device).append(this.circle.root, { unsigned: true });
+      const result = await this.client(url, this.host.device).append(
+        this.circle.root,
+        { unsigned: true },
+      );
       if (result.status !== 201 && result.status !== 200) {
-        throw new Error(`${url} refused the test circle's root dinner (${result.status}): ${result.text}`);
+        throw new Error(
+          `${url} refused the test circle's root dinner (${result.status}): ${result.text}`,
+        );
       }
-      for (const stored of await this.client(url, this.host.device).fetchAll()) {
-        if (stored.envelope.author === this.host.device.key && (last === undefined || stored.envelope.seq > last.envelope.seq)) {
+      for (const stored of await this.client(
+        url,
+        this.host.device,
+      ).fetchAll()) {
+        if (
+          stored.envelope.author === this.host.device.key &&
+          (last === undefined || stored.envelope.seq > last.envelope.seq)
+        ) {
           last = stored;
         }
       }
@@ -87,50 +126,92 @@ export class World {
 
   async epoch(url: string = this.relay(0)): Promise<number> {
     const result = await this.client(url, this.host.device).circle();
-    if (result.status !== 200) throw new Error(`GET /v0/circle on ${url} answered ${result.status}: ${result.text}`);
+    if (result.status !== 200)
+      throw new Error(
+        `GET /v0/circle on ${url} answered ${result.status}: ${result.text}`,
+      );
     return (result.body as { epoch: number }).epoch;
   }
 
-  async appendTo(urls: string[], author: Author | Signer, signed: SignedEnvelope, options: SignOptions = {}): Promise<HttpResult[]> {
+  async appendTo(
+    urls: string[],
+    author: Author | Signer,
+    signed: SignedEnvelope,
+    options: SignOptions = {},
+  ): Promise<HttpResult[]> {
     const results: HttpResult[] = [];
-    for (const url of urls) results.push(await this.client(url, author).append(signed, options));
+    for (const url of urls)
+      results.push(await this.client(url, author).append(signed, options));
     return results;
   }
 
   /** Appends everywhere and fails unless every relay accepted or already held it. */
-  async publish(urls: string[], author: Author | Signer, signed: SignedEnvelope, options: SignOptions = {}): Promise<string> {
+  async publish(
+    urls: string[],
+    author: Author | Signer,
+    signed: SignedEnvelope,
+    options: SignOptions = {},
+  ): Promise<string> {
     for (const result of await this.appendTo(urls, author, signed, options)) {
       if (result.status !== 201 && result.status !== 200) {
-        throw new Error(`setup append of a ${signed.envelope.kind} to ${result.request.url} answered ${result.status}: ${result.text}`);
+        throw new Error(
+          `setup append of a ${signed.envelope.kind} to ${result.request.url} answered ${result.status}: ${result.text}`,
+        );
       }
     }
     return envelopeHash(signed.envelope);
   }
 
   /** The host writes a dinner naming fresh invite keys. `expired` writes invites already past their expiry. */
-  async dinner(names: string[], urls: string[] = this.urls, options: { expired?: boolean } = {}): Promise<Invitation[]> {
+  async dinner(
+    names: string[],
+    urls: string[] = this.urls,
+    options: { expired?: boolean } = {},
+  ): Promise<Invitation[]> {
     const invites = names.map((name) => ({ name, invite: Signer.random() }));
-    const expiresAt = new Date(Date.now() + (options.expired ? -3600 * 1000 : INVITE_TTL_MS));
+    const expiresAt = new Date(
+      Date.now() + (options.expired ? -3600 * 1000 : INVITE_TTL_MS),
+    );
     const guests: Guest[] = invites.map((i) => ({
       name: i.name,
       invite_key: i.invite.key,
       expires_at: isoTime(expiresAt),
-      admission: admissionFor(this.releaseSigners, this.circle.rootHash, { name: i.name, invite_key: i.invite.key }),
+      admission: admissionFor(this.releaseSigners, this.circle.rootHash, {
+        name: i.name,
+        invite_key: i.invite.key,
+      }),
     }));
-    const body = dinnerBody(this.host.identity, `conformance ${this.tag} ${names.join(", ")}`, guests, this.urls);
-    const signed = this.host.device.next("dinner", body, await this.epoch(urls[0]));
+    const body = dinnerBody(
+      this.host.identity,
+      `conformance ${this.tag} ${names.join(", ")}`,
+      guests,
+      this.urls,
+    );
+    const signed = this.host.device.next(
+      "dinner",
+      body,
+      await this.epoch(urls[0]),
+    );
     const dinnerHash = await this.publish(urls, this.host.device, signed);
     return invites.map((i) => ({ ...i, dinnerHash }));
   }
 
   /** The join a guest's app posts, unsigned as a bootstrap append: the invite key's only envelope,
    * seq 1, no prev, epoch 0. Not yet sent. */
-  joinFor(invitation: Invitation, createdAt?: Date): { member: Member; signed: SignedEnvelope } {
+  joinFor(
+    invitation: Invitation,
+    createdAt?: Date,
+  ): { member: Member; signed: SignedEnvelope } {
     const identity = Signer.random();
     const device = new Author(Signer.random());
     const signed = signEnvelope(invitation.invite, {
       kind: "join",
-      body: joinBody(invitation.dinnerHash, invitation.invite, identity, device.signer),
+      body: joinBody(
+        invitation.dinnerHash,
+        invitation.invite,
+        identity,
+        device.signer,
+      ),
       seq: 1,
       epoch: 0,
       ...(createdAt === undefined ? {} : { createdAt }),
@@ -140,8 +221,22 @@ export class World {
     return { member, signed };
   }
 
+  /** The host's withdrawal of an invite, signed by the invite key itself: like the join, its only
+   * envelope, seq 1, no prev, epoch 0, unsigned as a bootstrap append. Not yet sent. DIG-876 */
+  cancelFor(invitation: Invitation): SignedEnvelope {
+    return signEnvelope(invitation.invite, {
+      kind: "invite_cancel",
+      body: { dinner: invitation.dinnerHash },
+      seq: 1,
+      epoch: 0,
+    });
+  }
+
   /** Invites and joins members in one step, on the given relays. */
-  async members(names: string[], urls: string[] = this.urls): Promise<Member[]> {
+  async members(
+    names: string[],
+    urls: string[] = this.urls,
+  ): Promise<Member[]> {
     const members: Member[] = [];
     for (const invitation of await this.dinner(names, urls)) {
       const { member, signed } = this.joinFor(invitation);
@@ -152,9 +247,17 @@ export class World {
   }
 
   /** Adds a device or mail key to a member, signed by their identity, posted by their first device. */
-  async addDevice(member: Member, role: "device" | "mail", urls: string[] = this.urls): Promise<Author> {
+  async addDevice(
+    member: Member,
+    role: "device" | "mail",
+    urls: string[] = this.urls,
+  ): Promise<Author> {
     const key = new Author(Signer.random());
-    const signed = member.device.next("device", deviceBody(member.identity, key.key, role), await this.epoch(urls[0]));
+    const signed = member.device.next(
+      "device",
+      deviceBody(member.identity, key.key, role),
+      await this.epoch(urls[0]),
+    );
     await this.publish(urls, member.device, signed);
     member.devices.push(key);
     return key;
@@ -166,9 +269,17 @@ export class World {
    * inside it. `signer` makes that signature: the member's identity unless a case forges it. Not yet
    * sent; a bootstrap append, so unsigned.
    */
-  async selfDevice(member: Member, signer: Signer = member.identity, url: string = this.relay(0)): Promise<{ device: Author; signed: SignedEnvelope }> {
+  async selfDevice(
+    member: Member,
+    signer: Signer = member.identity,
+    url: string = this.relay(0),
+  ): Promise<{ device: Author; signed: SignedEnvelope }> {
     const device = new Author(Signer.random());
-    const named = { identity_key: member.identity.key, key: device.key, role: "device" };
+    const named = {
+      identity_key: member.identity.key,
+      key: device.key,
+      role: "device",
+    };
     const body = { ...named, signature: signer.sign(jcs(named)) };
     const signed = device.next("device", body, await this.epoch(url));
     return { device, signed };
@@ -189,7 +300,12 @@ export class World {
     mailRead: Record<string, string[]> = {},
   ): Promise<SignedEnvelope> {
     const afterSeq = Object.fromEntries(stops.map((s) => [s.key, s.seq]));
-    return author.next("revoke", revokeBody(by, target, afterSeq, mailRead), await this.epoch(url), createdAt);
+    return author.next(
+      "revoke",
+      revokeBody(by, target, afterSeq, mailRead),
+      await this.epoch(url),
+      createdAt,
+    );
   }
 
   /**
@@ -199,15 +315,31 @@ export class World {
    * member (docs/protocol.md, revoke). The keys stay the same, so admissions later cases sign still
    * count, and a later run binds them afresh. Returns each member's admin key, by index.
    */
-  async bindAdmins(admins: Member[], urls: string[] = this.urls): Promise<Signer[]> {
+  async bindAdmins(
+    admins: Member[],
+    urls: string[] = this.urls,
+  ): Promise<Signer[]> {
     const keys = this.releaseSigners;
-    if (admins.length !== keys.length) throw new Error(`bindAdmins binds ${keys.length} admins, one per release signer`);
+    if (admins.length !== keys.length)
+      throw new Error(
+        `bindAdmins binds ${keys.length} admins, one per release signer`,
+      );
     const document = JSON.stringify({
       format: "digestif-signers-v0",
       created_at: isoTime(new Date()),
-      signers: keys.map((k, i) => ({ name: admins[i]!.name, key: k.key, identity: admins[i]!.identity.key })),
+      signers: keys.map((k, i) => ({
+        name: admins[i]!.name,
+        key: k.key,
+        identity: admins[i]!.identity.key,
+      })),
     });
-    await this.post(this.host.device, "", urls, "signer_set", signedBody(SIGNERS_DOMAIN, document, keys));
+    await this.post(
+      this.host.device,
+      "",
+      urls,
+      "signer_set",
+      signedBody(SIGNERS_DOMAIN, document, keys),
+    );
     return keys;
   }
 
@@ -215,11 +347,19 @@ export class World {
    * A signer_set body naming each admin's key bound to the member's identity, dated `createdAt`,
    * signed by `signedBy`. Not yet sent.
    */
-  adminSet(admins: Array<[Member, Signer]>, signedBy: Signer[], createdAt: Date = new Date()): Json {
+  adminSet(
+    admins: Array<[Member, Signer]>,
+    signedBy: Signer[],
+    createdAt: Date = new Date(),
+  ): Json {
     const document = JSON.stringify({
       format: "digestif-signers-v0",
       created_at: isoTime(createdAt),
-      signers: admins.map(([member, key]) => ({ name: member.name, key: key.key, identity: member.identity.key })),
+      signers: admins.map(([member, key]) => ({
+        name: member.name,
+        key: key.key,
+        identity: member.identity.key,
+      })),
     });
     return signedBody(SIGNERS_DOMAIN, document, signedBy);
   }
@@ -230,24 +370,61 @@ export class World {
    * one whose signature list also holds an entry that is not a key and a signature, and one whose
    * last entry's name is empty.
    */
-  malformedAdminSets(admins: Array<[Member, Signer]>, signedBy: Signer[], createdAt: Date = new Date()): Json[] {
-    const good = this.adminSet(admins, signedBy, createdAt) as { document: string; signatures: Json[] };
+  malformedAdminSets(
+    admins: Array<[Member, Signer]>,
+    signedBy: Signer[],
+    createdAt: Date = new Date(),
+  ): Json[] {
+    const good = this.adminSet(admins, signedBy, createdAt) as {
+      document: string;
+      signatures: Json[];
+    };
     const unnamed = JSON.stringify({
       format: "digestif-signers-v0",
       created_at: isoTime(createdAt),
-      signers: admins.map(([member, key], i) => ({ name: i === admins.length - 1 ? "" : member.name, key: key.key, identity: member.identity.key })),
+      signers: admins.map(([member, key], i) => ({
+        name: i === admins.length - 1 ? "" : member.name,
+        key: key.key,
+        identity: member.identity.key,
+      })),
     });
-    return [{ document: good.document, signatures: [...good.signatures, { key: 5, signature: "not a key" }] }, signedBody(SIGNERS_DOMAIN, unnamed, signedBy)];
+    return [
+      {
+        document: good.document,
+        signatures: [...good.signatures, { key: 5, signature: "not a key" }],
+      },
+      signedBody(SIGNERS_DOMAIN, unnamed, signedBy),
+    ];
   }
 
   /** Signs the author's next summary. Not yet sent. */
-  async summary(author: Author, text: string, url: string = this.relay(0), createdAt?: Date): Promise<SignedEnvelope> {
-    return author.next("summary", summaryBody(`${text} (${this.tag})`), await this.epoch(url), createdAt);
+  async summary(
+    author: Author,
+    text: string,
+    url: string = this.relay(0),
+    createdAt?: Date,
+  ): Promise<SignedEnvelope> {
+    return author.next(
+      "summary",
+      summaryBody(`${text} (${this.tag})`),
+      await this.epoch(url),
+      createdAt,
+    );
   }
 
   /** Signs and publishes the author's next message of any kind. */
-  async post(author: Author, text: string, urls: string[] = this.urls, kind: Kind = "summary", body?: Json): Promise<SignedEnvelope> {
-    const signed = author.next(kind, body ?? summaryBody(`${text} (${this.tag})`), await this.epoch(urls[0]));
+  async post(
+    author: Author,
+    text: string,
+    urls: string[] = this.urls,
+    kind: Kind = "summary",
+    body?: Json,
+  ): Promise<SignedEnvelope> {
+    const signed = author.next(
+      kind,
+      body ?? summaryBody(`${text} (${this.tag})`),
+      await this.epoch(urls[0]),
+    );
     await this.publish(urls, author, signed);
     return signed;
   }

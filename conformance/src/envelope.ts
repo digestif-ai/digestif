@@ -6,9 +6,37 @@ import { Signer, verifySignature } from "./keys.ts";
 export const ENVELOPE_VERSION = 2;
 
 // codegen-lint-ignore: the conformance suite judges a relay by docs/protocol.md alone, never by its generated code, and splits the kinds into circle state and content, which the enum does not
-export const CIRCLE_STATE_KINDS = ["circle", "dinner", "join", "device", "revoke", "card", "relay", "release_revocation", "release_recall", "relay_release", "signer_set", "prompt"] as const;
-export const CONTENT_KINDS = ["summary", "decision", "item", "item_answer", "item_close", "approval", "approval_answer", "digest", "deny_list", "service_health", "keep", "retract"] as const;
-export type Kind = (typeof CIRCLE_STATE_KINDS)[number] | (typeof CONTENT_KINDS)[number];
+export const CIRCLE_STATE_KINDS = [
+  "circle",
+  "dinner",
+  "join",
+  "invite_cancel",
+  "device",
+  "revoke",
+  "card",
+  "relay",
+  "release_revocation",
+  "release_recall",
+  "relay_release",
+  "signer_set",
+  "prompt",
+] as const;
+export const CONTENT_KINDS = [
+  "summary",
+  "decision",
+  "item",
+  "item_answer",
+  "item_close",
+  "approval",
+  "approval_answer",
+  "digest",
+  "deny_list",
+  "service_health",
+  "keep",
+  "retract",
+] as const;
+export type Kind =
+  (typeof CIRCLE_STATE_KINDS)[number] | (typeof CONTENT_KINDS)[number];
 
 export function isCircleState(kind: string): boolean {
   return (CIRCLE_STATE_KINDS as readonly string[]).includes(kind);
@@ -17,7 +45,8 @@ export function isCircleState(kind: string): boolean {
 export function isKind(kind: unknown): kind is Kind {
   return (
     typeof kind === "string" &&
-    ((CIRCLE_STATE_KINDS as readonly string[]).includes(kind) || (CONTENT_KINDS as readonly string[]).includes(kind))
+    ((CIRCLE_STATE_KINDS as readonly string[]).includes(kind) ||
+      (CONTENT_KINDS as readonly string[]).includes(kind))
   );
 }
 
@@ -57,11 +86,18 @@ export function envelopeHash(envelope: Envelope): string {
 }
 
 export function verifyEnvelope(envelope: Envelope): boolean {
-  return verifySignature(envelope.author, jcs(unsignedPart(envelope)), envelope.signature);
+  return verifySignature(
+    envelope.author,
+    jcs(unsignedPart(envelope)),
+    envelope.signature,
+  );
 }
 
 export function bodyMatches(signed: SignedEnvelope): boolean {
-  return signed.body !== undefined && hashOf(signed.body) === signed.envelope.body_hash;
+  return (
+    signed.body !== undefined &&
+    hashOf(signed.body) === signed.envelope.body_hash
+  );
 }
 
 export interface EnvelopeFields {
@@ -73,7 +109,10 @@ export interface EnvelopeFields {
   createdAt?: Date;
 }
 
-export function signEnvelope(signer: Signer, fields: EnvelopeFields): SignedEnvelope {
+export function signEnvelope(
+  signer: Signer,
+  fields: EnvelopeFields,
+): SignedEnvelope {
   const unsigned: Omit<Envelope, "signature"> = {
     version: ENVELOPE_VERSION,
     author: signer.key,
@@ -84,7 +123,10 @@ export function signEnvelope(signer: Signer, fields: EnvelopeFields): SignedEnve
     kind: fields.kind,
     body_hash: hashOf(fields.body),
   };
-  const envelope: Envelope = { ...unsigned, signature: signer.sign(jcs(unsigned)) };
+  const envelope: Envelope = {
+    ...unsigned,
+    signature: signer.sign(jcs(unsigned)),
+  };
   return { envelope, body: fields.body };
 }
 
@@ -105,7 +147,12 @@ export class Author {
   }
 
   /** Signs the next envelope in this author's chain and advances the chain. */
-  next(kind: Kind, body: Json, epoch: number, createdAt?: Date): SignedEnvelope {
+  next(
+    kind: Kind,
+    body: Json,
+    epoch: number,
+    createdAt?: Date,
+  ): SignedEnvelope {
     const signed = this.peek(kind, body, epoch, createdAt);
     this.seq = signed.envelope.seq;
     this.prev = envelopeHash(signed.envelope);
@@ -113,7 +160,12 @@ export class Author {
   }
 
   /** Signs what next() would, without advancing: the material for a fork. */
-  peek(kind: Kind, body: Json, epoch: number, createdAt?: Date): SignedEnvelope {
+  peek(
+    kind: Kind,
+    body: Json,
+    epoch: number,
+    createdAt?: Date,
+  ): SignedEnvelope {
     return signEnvelope(this.signer, {
       kind,
       body,

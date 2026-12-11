@@ -259,6 +259,18 @@ test.describe('after first run', () => {
     await expect(page.getByTestId('member-remove').getByTestId('command-text')).toHaveText(/^digestif-update remove ed25519:/);
   });
 
+  test('a Send invite notice cancels its invite, which settles it (DIG-876)', async ({ page }) => {
+    test.skip(process.env['DIGESTIF_NODE'] !== undefined, 'the demo node holds no invite the admins signed');
+    await page.goto('/inbox/itm-send-invite');
+    await expect(page.getByTestId('item-invite-email')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel invite' }).click();
+    await expect(page.getByTestId('item-invite-cancelled')).toContainText('No one can join with it.');
+    await expect(page.getByTestId('item-done')).toHaveCount(0);
+    await expect(page.getByTestId('item-invite-email')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Cancel invite' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Mark sent' })).toHaveCount(0);
+  });
+
   test("members show each one's stage and last note, and a member can be muted", async ({ page }) => {
     await page.goto('/members');
     await expect(page.getByTestId('member-row').filter({ hasText: 'Dee Rao' })).toContainText('Paused');
