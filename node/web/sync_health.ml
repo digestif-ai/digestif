@@ -1,7 +1,11 @@
-(* What a sync's relay failures say, and the sync job's problem record it settles. A relay that
+(* What a sync's relay failures say, and the sync job's problem records they settle. A relay that
    could not be read while another relay, or the release channel, answered is the relay's problem:
    relay_unreachable. Every relay failing while the release channel cannot be reached either is
-   this machine being offline, which is not a problem to fix and raises nothing. ISS-65273 *)
+   this machine being offline, which is not a problem to fix and raises nothing. ISS-65273
+
+   A relay that answered with a refusal of one of this node's envelopes was reached: it is no
+   relay_unreachable, but its own problem, relay_refused, one per relay, whose line names the relay,
+   what it refused and the version it runs when that is behind the newest relay release. DIG-877 *)
 
 type verdict =
   | Reached_every_relay
@@ -16,15 +20,61 @@ let judge ~(relay_errors : string option list) ~channel_reachable =
   then Offline
   else Relay_unreachable
 
+(* What [judge] reads of one relay's sync: its error, unless the relay answered with a refusal. *)
+let unreached (rr : Digestif_core.Sync.relay_report) =
+  match rr.refusal with Some _ -> None | None -> rr.error
+
 (* A sync that reached every relay closes the problem. An offline machine leaves the record as it
    was: it says nothing about the relays either way. *)
 let settle (log : Digestif_core.Log.t) verdict =
   let module P = Store.Problems in
   match verdict with
   | Reached_every_relay ->
-      (* The relays' own problem, sourceless; a source's (the join watcher's invites.json) is
-         closed by that source reading. *)
+      (* The relays' own problem, sourceless; a source's (the join watcher's invites.json, a
+         refusing relay's url) is closed by that source reading. *)
       P.resolve log ~job:"sync" ~source:"" ()
   | Offline -> ()
   | Relay_unreachable ->
       ignore (P.report log ~job:"sync" ~kind:"relay_unreachable" ())
+
+(* An envelope of this node's, in the member's words. *)
+let envelope_words = function
+  | "dinner" -> "your invite"
+  | "circle" -> "your circle's founding"
+  | "join" -> "your join"
+  | "device" -> "your device"
+  | kind -> "your " ^ kind
+
+(* "dinners.example.dev refused your invite: it runs relay 0.2.4". [behind] is the relay's
+   reported version when that is behind the newest relay release (Lag.behind). *)
+let refused_line ~(behind : string option option) ~relay
+    (f : Digestif_core.Sync.refusal) =
+  Digestif_relay_deploy.Lag.name relay
+  ^ " refused "
+  ^ envelope_words f.envelope_kind
+  ^
+  match behind with
+  | Some (Some v) -> ": it runs relay " ^ v
+  | Some None -> ": it reports no relay version"
+  | None -> ""
+
+(* A relay that refused an envelope opens or adds to its own relay_refused problem, keyed by its
+   url; one that read clean and took every push closes it. A relay that could not be read leaves
+   it as it was. *)
+let settle_refusals (log : Digestif_core.Log.t)
+    ~(behind : string -> string option option)
+    (reports : Digestif_core.Sync.relay_report list) =
+  let module P = Store.Problems in
+  List.iter
+    (fun (rr : Digestif_core.Sync.relay_report) ->
+      match rr.refusal with
+      | Some f ->
+          ignore
+            (P.report log ~job:"sync" ~kind:"relay_refused" ~source:rr.relay
+               ~detail:
+                 (refused_line ~behind:(behind rr.relay) ~relay:rr.relay f)
+               ())
+      | None when rr.error = None ->
+          P.resolve log ~job:"sync" ~source:rr.relay ()
+      | None -> ())
+    reports
