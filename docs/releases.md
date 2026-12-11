@@ -1073,7 +1073,9 @@ naming the workflow, the ref, the commit and the run; a repository writer cannot
 file the workflow did not build on that tag.
 
 Each workflow attests every file of the draft, the manifest among them, in one statement listing
-every file's sha256. Before it shows a version, `sign --next` checks the sha256 GitHub holds for each
+every file's sha256. The attestation is tried up to three times, 30 and 60 seconds apart,
+because Sigstore's transparency log answers an occasional 500 that once failed a whole release
+(ISS-335978); one that fails all three still fails the run. Before it shows a version, `sign --next` checks the sha256 GitHub holds for each
 file the manifest names against the manifest's, and runs `gh attestation verify` on the manifest's
 own bytes, against the trusted root it read once for the run (`--custom-trusted-root`), requiring
 the signer workflow to be the line's workflow, the source ref the tag, the source commit the one it
