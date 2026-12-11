@@ -186,6 +186,7 @@ const PROBLEM_KIND: Record<ProblemKind, string> = {
   out_of_budget: 'agent out of budget',
   source_failed: 'a source could not be read',
   relay_unreachable: 'relay unreachable',
+  relay_refused: 'a relay refused it',
   signing_refused: 'the check at signing refused it',
   failed: 'failed'
 };
@@ -210,6 +211,7 @@ const PROBLEM_SUBJECT: Record<ProblemKind, string> = {
   out_of_budget: 'Agent out of budget',
   source_failed: 'A source could not be read',
   relay_unreachable: 'Relay unreachable',
+  relay_refused: 'A relay refused an envelope',
   signing_refused: 'Signing refused a note',
   failed: 'Failed'
 };
@@ -248,7 +250,8 @@ export interface ProblemLine {
  * failing the same way (the writer and a check both signed out) are one line, since the earliest.
  * A problem that says where it failed (the file a source overran in) ends with that, the most
  * recently seen problem's of the line. A self-update problem that says why is that sentence alone,
- * the state of the node's updates rather than "failed since", and carries its Try again (DIG-255).
+ * the state of the node's updates rather than "failed since", and carries its Try again (DIG-255). A
+ * relay's refusal is its own line, the relay, what it refused and the version it runs (DIG-877).
  */
 export function problemLines(problems: Problem[], now: Date = new Date()): ProblemLine[] {
   const since = new Map<string, string>();
@@ -256,6 +259,10 @@ export function problemLines(problems: Problem[], now: Date = new Date()): Probl
   const lines: { at: string; line: ProblemLine }[] = [];
   for (const p of problems) {
     if (p.closed_at !== undefined) continue;
+    if (p.kind === 'relay_refused' && p.detail !== undefined) {
+      lines.push({ at: p.first_seen_at, line: { text: p.detail } });
+      continue;
+    }
     if (p.job === 'self_update' && p.detail !== undefined) {
       lines.push({
         at: p.first_seen_at,

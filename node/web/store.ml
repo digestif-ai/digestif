@@ -715,6 +715,7 @@ module Problems = struct
       "out_of_budget";
       "source_failed";
       "relay_unreachable";
+      "relay_refused";
       "signing_refused";
       "failed";
     ]

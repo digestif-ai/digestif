@@ -1087,6 +1087,10 @@ module Problems = struct
         | Some s -> s ^ " could not be read" ^ why ^ "."
         | None -> "A source could not be read" ^ why ^ ".")
     | "relay_unreachable" -> "The relay could not be reached."
+    | "relay_refused" -> (
+        match p.p_detail with
+        | Some d -> String.capitalize_ascii d ^ "."
+        | None -> "A relay refused an envelope.")
     | "signing_refused" -> "The check at signing refused the note."
     | _ -> "The note could not be written."
 

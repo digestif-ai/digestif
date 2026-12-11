@@ -3409,14 +3409,12 @@ let run =
                     (* The sync is a job like any other: a relay it could not reach is its
                        problem, and a sync that reached every relay closes it. Every relay and
                        the release channel failing together is this machine being offline,
-                       which is nobody's problem. ISS-65273 *)
+                       which is nobody's problem. ISS-65273 A relay that answered with a
+                       refusal was reached: its problem is relay_refused, settled once
+                       relay_pass has read its version. DIG-877 *)
                     let module H = Digestif_web.Sync_health in
                     let verdict =
-                      H.judge
-                        ~relay_errors:
-                          (List.map
-                             (fun (rr : Sync.relay_report) -> rr.error)
-                             r.relays)
+                      H.judge ~relay_errors:(List.map H.unreached r.relays)
                         ~channel_reachable:(fun () -> U.Feed.reachable base)
                     in
                     if verdict = H.Offline then
@@ -3429,6 +3427,8 @@ let run =
                     circle_recalls := p.release_recalls;
                     report_daily p;
                     relay_pass n r p;
+                    H.settle_refusals n.log r.relays
+                      ~behind:(Digestif_relay_deploy.Lag.behind n r.fold);
                     (match Digestif_web.Api.keep_up n with
                     | Ok () -> ()
                     | Error e ->

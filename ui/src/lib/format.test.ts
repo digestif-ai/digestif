@@ -131,6 +131,20 @@ describe('problemLines', () => {
     ]);
     expect(lines).toEqual(['Self-update failed since Oct 30, 8:15 AM', 'Athena could not be read since 1:00 AM']);
   });
+  it('says a relay that refused an envelope by its own line, beside one that could not be reached', () => {
+    const lines = texts([
+      problem({ job: ProblemJob.Sync, kind: ProblemKind.RelayUnreachable, first_seen_at: at(1, 0) }),
+      problem({
+        id: 'q',
+        job: ProblemJob.Sync,
+        kind: ProblemKind.RelayRefused,
+        source: 'https://dinners.rcherkasov.workers.dev',
+        detail: 'dinners.rcherkasov.workers.dev refused your invite: it runs relay 0.2.4',
+        first_seen_at: at(4, 46)
+      })
+    ]);
+    expect(lines).toEqual(['Relay unreachable since 1:00 AM', 'dinners.rcherkasov.workers.dev refused your invite: it runs relay 0.2.4']);
+  });
   it('ends with where a source failed when the problem says so', () => {
     const overran = problem({
       job: ProblemJob.Source,

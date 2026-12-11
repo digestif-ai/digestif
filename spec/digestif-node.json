@@ -392,7 +392,12 @@
           "description": "A source failed; source names it."
         },
         {
-          "name": "relay_unreachable"
+          "name": "relay_unreachable",
+          "description": "A relay did not answer: a network error, a 5xx or a timeout."
+        },
+        {
+          "name": "relay_refused",
+          "description": "A relay answered and refused one of this node's envelopes; source is the relay's url and detail the line naming the relay, what it refused and the version it runs when that is behind."
         },
         {
           "name": "signing_refused",
@@ -2371,7 +2376,7 @@
           "name": "source",
           "type": "string",
           "required": false,
-          "description": "With kind source_failed: the source's label."
+          "description": "With kind source_failed: the source's label. With kind relay_refused: the relay's url."
         },
         {
           "name": "detail",
