@@ -3982,21 +3982,40 @@ let service_health =
   cmd "health"
     "Print what the node read of its macOS service on its last pass: the \
      launcher, the program launchd runs, the launcher's cdhash, TCC requests \
-     and launchd's last exit reason, with the time it was read."
+     and launchd's last exit reason, with the time it was read. With --since, \
+     print Digestif's own TCC requests over a past window instead."
     Term.(
-      const (fun dir members ->
-          if members then
-            with_node dir (fun n ->
-                print_endline
-                  (Yojson.Safe.pretty_to_string
-                     (Digestif_web.Service_share.members n)))
-          else
-            let d = service_dir dir in
-            match U.Health.service d with
-            | Some r -> print_endline (Yojson.Safe.pretty_to_string r)
-            | None ->
-                die "%s holds no reading of the service yet"
-                  (U.Layout.health_path d))
+      const (fun dir members since ->
+          match since with
+          | Some s ->
+              if members then die "--since reads this machine's node alone";
+              let now = Unix.gettimeofday () in
+              let from =
+                match U.Tcc_history.parse_since ~now s with
+                | Some t -> t
+                | None ->
+                    die
+                      "--since takes a time: 2026-12-11 07:00 (local), an ISO \
+                       date time with Z or an offset, a date, or a time ago \
+                       (12h, 2d)"
+              in
+              print_endline
+                (Yojson.Safe.pretty_to_string
+                   (U.Tcc_history.since ~now ~from
+                      (U.Tcc_history.load (service_dir dir))))
+          | None -> (
+              if members then
+                with_node dir (fun n ->
+                    print_endline
+                      (Yojson.Safe.pretty_to_string
+                         (Digestif_web.Service_share.members n)))
+              else
+                let d = service_dir dir in
+                match U.Health.service d with
+                | Some r -> print_endline (Yojson.Safe.pretty_to_string r)
+                | None ->
+                    die "%s holds no reading of the service yet"
+                      (U.Layout.health_path d)))
       $ data_dir
       $ Arg.(
           value & flag
@@ -4005,7 +4024,18 @@ let service_health =
                 "Print every member's newest reading as their node published \
                  it to the circle (docs/protocol.md, service_health): the \
                  public form, newest first, with the member's name, device key \
-                 and when it was written."))
+                 and when it was written.")
+      $ Arg.(
+          value
+          & opt (some string) None
+          & info [ "since" ] ~docv:"TIME"
+              ~doc:
+                "Print every TCC request Digestif itself raised from $(docv) \
+                 on, as the node recorded them on its passes (another app's \
+                 request is never recorded), with the windows it read and the \
+                 ones it did not, so a window with none reads as such: \
+                 2026-12-11 07:00 (local time), an ISO date time with Z or an \
+                 offset, a date, or a time ago (12h, 2d). Kept thirty days."))
 
 let service_print =
   cmd "print"

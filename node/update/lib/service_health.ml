@@ -16,7 +16,8 @@
    hold) is reported as not read, with why; it is never an absent value. Every command here only
    reads: nothing writes to launchd, TCC or the launcher. The previous release's cdhash and the end
    of the last TCC window are kept in health-service.json beside health.json, which a trial
-   clears. DIG-672 *)
+   clears. Every window read, with Digestif's own requests in it and no other app's, is kept in
+   Tcc_history, so a past window reads after macOS has dropped its lines. DIG-672 DIG-880 *)
 
 type 'a reading = Read of 'a | Not_read of string
 type program = { program : string; is_launcher : bool }
@@ -320,12 +321,13 @@ let read_tcc ops ~dir ~since =
         {|subsystem == "com.apple.TCC" AND (eventMessage CONTAINS "kTCCCodeIdentityIdentifier" OR eventMessage CONTAINS "AUTHREQ_ATTRIBUTION")|};
       |]
   with
-  | Error e -> Not_read e
+  | Error e -> (Not_read e, [])
   | Ok (stdout, _) ->
       let all = requests_of_ndjson stdout in
       let n = List.length all in
       let requests = keep_requests ~own:(own_request ~dir) all in
-      Read { since; requests; more = n - List.length requests }
+      ( Read { since; requests; more = n - List.length requests },
+        List.filter (own_request ~dir) all )
 
 (* health-service.json: what the next reading compares with. *)
 type memory = {
@@ -412,6 +414,20 @@ let remember m ~release cdhash =
   in
   { m with m_release = Some release; m_cdhash = Some cdhash; m_previous }
 
+let request_json r =
+  `Assoc
+    (List.filter_map
+       (fun (k, v) -> match v with `Null -> None | v -> Some (k, v))
+       [
+         ("at", `String r.at);
+         ("kind", `String r.kind);
+         ("identifier", opt_str r.identifier);
+         ("path", opt_str r.path);
+         ("accessing", opt_str r.accessing);
+         ("service", opt_str r.tcc_service);
+         ("message", opt_str r.message);
+       ])
+
 let read ?(ops = default_ops ()) ~release dir =
   let now = ops.now () in
   let memory = load_memory dir in
@@ -441,32 +457,25 @@ let read ?(ops = default_ops ()) ~release dir =
           )
   in
   let since = tcc_since ~now memory.tcc_until in
-  let tcc = read_tcc ops ~dir ~since in
+  let tcc, own = read_tcc ops ~dir ~since in
   let memory =
     match tcc with
     | Read _ -> { memory with tcc_until = Some now }
     | _ -> memory
   in
+  (match tcc with
+  | Read _ -> (
+      try
+        Tcc_history.record ~now dir ~since ~until:now
+          (List.map request_json own)
+      with Sys_error _ | Unix.Unix_error _ -> ())
+  | Not_read _ -> ());
   (try save_memory dir memory with Sys_error _ | Unix.Unix_error _ -> ());
   { read_at = now; release; launcher; program; cdhash; tcc; last_exit }
 
 let reading f = function
   | Read x -> `Assoc (("read", `Bool true) :: f x)
   | Not_read why -> `Assoc [ ("read", `Bool false); ("why", `String why) ]
-
-let request_json r =
-  `Assoc
-    (List.filter_map
-       (fun (k, v) -> match v with `Null -> None | v -> Some (k, v))
-       [
-         ("at", `String r.at);
-         ("kind", `String r.kind);
-         ("identifier", opt_str r.identifier);
-         ("path", opt_str r.path);
-         ("accessing", opt_str r.accessing);
-         ("service", opt_str r.tcc_service);
-         ("message", opt_str r.message);
-       ])
 
 let to_json t =
   `Assoc

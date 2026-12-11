@@ -630,6 +630,18 @@ stopped reading. It writes none until every relay it syncs with reports `relay_v
 later, the first relay release that accepts the kind, since an older relay refuses it as malformed.
 DIG-678
 
+A reading's TCC requests are only those since the pass before, and macOS drops its Info-level
+`com.apple.TCC` lines within hours, so a past window is read from what the node kept, not from the
+log. Every window a pass reads is added to `health-tcc.json` beside `health.json`
+(`node/update/lib/tcc_history.ml`) with every request in it whose code identity or accessing
+binary lies inside the data directory, uncapped, and no other app's request: a record of what other
+apps ask macOS for has no place in Digestif's files. A window holding none is kept too, joined with
+the quiet windows beside it, so a run that raised none reads as such. `digestif service health
+--since <time>` (`2026-12-11 07:00` in local time, an ISO date time, a date, or `12h` ago) prints
+Digestif's own requests from then on, the spans read and the spans no pass read (a node that was
+off, or more than the two days a reading looks back), in the machine's zone. Windows are kept for
+thirty days, and a trial does not clear them. DIG-880
+
 ## Cutting a release
 
 A version is a tag of `main`, `v<MAJOR.MINOR.PATCH>`, and nothing in the tree names one. A release
