@@ -2,6 +2,7 @@
  (name digestif_web)
  (libraries
   digestif-node.core
+  digestif-node.api
   digestif-node.daily
   digestif-node.invite
   digestif-node.relay_deploy

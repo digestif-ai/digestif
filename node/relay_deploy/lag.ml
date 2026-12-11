@@ -203,9 +203,21 @@ let newest_version (t : U.Circle_relay_release.t) =
     (fun (r : U.Release.relay_manifest U.Release.signed) -> r.doc.relay_version)
     t.newest
 
+(* What [url] last reported, when that is behind the newest relay release this node counts:
+   Some (Some v), or Some None for a relay reporting no version. None when it is current, ahead, was
+   never read, or the circle's releases cannot be read. *)
+let behind (node : Node.t) fold url =
+  match (releases node fold, reported node.log url) with
+  | Ok t, Some rep -> (
+      match standing ~newest:(newest_version t) rep with
+      | Behind v -> Some v
+      | Current | Ahead _ -> None)
+  | _ -> None
+
 (* Record what each relay reports, once its last read is older than [reread], and the fault of a
    relay ahead of every counting announcement. A relay this sync could not read keeps what it last
-   reported; so does one whose GET /v0/circle fails. *)
+   reported; so does one whose GET /v0/circle fails. A relay that read clean and refused a push
+   answered, so it is read: its version is what its refusal's line names. *)
 let record ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
     (node : Node.t) (r : Sync.report) =
   match Node.device_key node with
@@ -213,7 +225,10 @@ let record ?(transport = Relay_client.curl) ?(now = Unix.gettimeofday ())
   | Ok key -> (
       List.iter
         (fun (rr : Sync.relay_report) ->
-          if rr.error = None && not (fresh node.log ~now rr.relay) then
+          if
+            (rr.error = None || rr.refusal <> None)
+            && not (fresh node.log ~now rr.relay)
+          then
             match Relay_client.circle transport ~base:rr.relay ~key with
             | Ok j -> store node.log ~url:rr.relay (version_of_circle j)
             | Error _ -> ())

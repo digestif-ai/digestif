@@ -265,6 +265,7 @@ export enum ProblemKind {
   OutOfBudget = 'out_of_budget',
   SourceFailed = 'source_failed',
   RelayUnreachable = 'relay_unreachable',
+  RelayRefused = 'relay_refused',
   SigningRefused = 'signing_refused',
   Failed = 'failed'
 }
@@ -1540,7 +1541,7 @@ export interface Problem {
   id: string;
   job: ProblemJob;
   kind: ProblemKind;
-  /** With kind source_failed: the source's label. */
+  /** With kind source_failed: the source's label. With kind relay_refused: the relay's url. */
   source?: string;
   /** Where or why the job failed, as its latest report said: with kind source_failed, the file the source ran past its share of the deadline in; with job self_update, the state of the node's updates in the member's words. */
   detail?: string;

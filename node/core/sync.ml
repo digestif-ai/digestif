@@ -6,6 +6,14 @@
    dinners and joins it lacks and the self-authored device messages, which carry their own proof
    (replicate_relay). *)
 
+(* An own envelope a relay answered with a refusal: the relay is up, and would not take it. *)
+type refusal = {
+  envelope_kind : string;
+  hash : string;
+  status : int;
+  codes : string list;
+}
+
 type relay_report = {
   relay : string;
   fetched : int;
@@ -17,6 +25,9 @@ type relay_report = {
       (** other members' joins and self-authored device messages this relay
           lacked and took from this node *)
   error : string option;
+  refusal : refusal option;
+      (** the own envelope the relay answered with a refusal, behind [error];
+          None when the relay could not be read or did not answer *)
 }
 
 type report = {
@@ -267,7 +278,25 @@ let permanently_refused = function
       && List.exists (fun (c, _) -> List.mem c permanent_codes) errs
   | _ -> false
 
-type push = { pushed : int; dropped : int; error : string option }
+type push = {
+  pushed : int;
+  dropped : int;
+  error : string option;
+  refusal : refusal option;
+}
+
+(* The refusal behind a push's error, when the relay answered: a 4xx, never a transport failure or
+   a 5xx, which say the relay did not answer. *)
+let refusal_of (row : Log.row) = function
+  | Relay_client.Refused (status, errs) when status < 500 ->
+      Some
+        {
+          envelope_kind = row.signed.envelope.kind;
+          hash = row.hash;
+          status;
+          codes = List.map fst errs;
+        }
+  | _ -> None
 
 (* Whether [row] is a device message admitting a key the circle already admits: dropping it loses
    nothing, so its dropped_own fault is resolved as it is raised. Every other drop loses what the
@@ -307,11 +336,11 @@ let push_relay ?(may_drop = true) (node : Node.t) transport (r : Log.relay_row)
      push is read anew. *)
   let gone (row : Log.row) = Log.find node.log row.hash = None in
   let rec go pushed dropped = function
-    | [] -> { pushed; dropped; error = None }
+    | [] -> { pushed; dropped; error = None; refusal = None }
     | (row : Log.row) :: _ when gone row -> go pushed dropped (unpushed ())
     | (row : Log.row) :: rest -> (
         match signer node row with
-        | Error why -> { pushed; dropped; error = Some why }
+        | Error why -> { pushed; dropped; error = Some why; refusal = None }
         | Ok key -> append pushed dropped row rest key)
   and append pushed dropped row rest key =
     match Relay_client.append transport ~base:r.url ~key row.signed with
@@ -347,9 +376,15 @@ let push_relay ?(may_drop = true) (node : Node.t) transport (r : Log.relay_row)
                 Some
                   (Relay_client.error_to_string e
                   ^ " (kept " ^ row.hash ^ ": " ^ why ^ ")");
+              refusal = refusal_of row e;
             })
     | Error e ->
-        { pushed; dropped; error = Some (Relay_client.error_to_string e) }
+        {
+          pushed;
+          dropped;
+          error = Some (Relay_client.error_to_string e);
+          refusal = refusal_of row e;
+        }
   in
   go 0 0 (unpushed ())
 
@@ -480,6 +515,7 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
           dropped = 0;
           replicated = 0;
           error = Some not_hosted_note;
+          refusal = None;
         },
         false )
   | _ ->
@@ -493,10 +529,10 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
       | _ -> ());
       (* A relay that refused the read (this node not admitted there yet) still takes our appends:
      a circle root, or a replacement laptop's device message, reaches it unsigned this way. *)
-      let { pushed; dropped; error = push_error } =
+      let { pushed; dropped; error = push_error; refusal } =
         match error with
         | Some (Relay_client.Transport _) ->
-            { pushed = 0; dropped = 0; error = None }
+            { pushed = 0; dropped = 0; error = None; refusal = None }
         | _ -> push_relay ~may_drop:(error = None) node transport r
       in
       let fetched, stored, error =
@@ -506,10 +542,11 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
         else (fetched, stored, error)
       in
       let read_clean = error = None in
-      let error =
+      (* A read error is what the report says, so the push's refusal stands only behind a clean read. *)
+      let error, refusal =
         match (error, push_error) with
-        | Some e, _ -> Some (Relay_client.error_to_string e)
-        | None, e -> e
+        | Some e, _ -> (Some (Relay_client.error_to_string e), None)
+        | None, e -> (e, refusal)
       in
       Log.record_sync node.log r.url error;
       ( {
@@ -520,6 +557,7 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
           dropped;
           replicated = 0;
           error;
+          refusal;
         },
         read_clean )
 
@@ -575,13 +613,18 @@ let push_late (node : Node.t) transport (r : Log.relay_row)
   if not read_clean then (report, read_clean)
   else
     let p = push_relay node transport r in
-    let error = match report.error with Some e -> Some e | None -> p.error in
+    let error, refusal =
+      match report.error with
+      | Some e -> (Some e, report.refusal)
+      | None -> (p.error, p.refusal)
+    in
     if error <> report.error then Log.record_sync node.log r.url error;
     ( {
         report with
         pushed = report.pushed + p.pushed;
         dropped = report.dropped + p.dropped;
         error;
+        refusal;
       },
       read_clean )
 

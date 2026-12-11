@@ -6967,6 +6967,97 @@ let sync_health () =
     "reaching every relay closes it" 0
     (List.length (sync_open ()))
 
+(* DIG-877: a relay that answers a sync with 422 not_admitted for this node's re-invite dinner was
+   reached: the sync opens relay_refused naming the relay, what it refused and the version it runs,
+   never relay_unreachable, and the relay taking the push again closes it. *)
+let a_relay_refusing_is_no_unreachable_relay () =
+  let module I = Digestif_invite.Invite_node in
+  let module H = Sync_health in
+  let module P = Store.Problems in
+  let host = Core_node.open_ ~keystore:(Keystore.memory ()) (fixture ()) in
+  Store.init host.log;
+  ignore (ok (Core_node.init host ~phrase:(Phrase.generate ())));
+  let host_identity =
+    Option.get (Log.get_config host.log Core_node.k_identity)
+  in
+  let admin = Crypto.generate_signing_key () in
+  let admins =
+    [
+      {
+        Approval.name = "Ada";
+        key = Keys.public admin;
+        identity = Some host_identity;
+      };
+    ]
+  in
+  let a = "https://a.test" and b = "https://b.test" in
+  let urls = [ a; b ] in
+  let guest =
+    { Digestif_invite.Dinner.name = "Roman"; email = "r@example.com" }
+  in
+  let inv =
+    ok
+      (I.found host ~admins ~name:"Sunday" ~relays:urls ~message:"Join us."
+         [ guest ])
+  in
+  let net =
+    Fake_relay.network
+      (List.map (fun url -> Fake_relay.create ~url ~root:inv.dinner_hash) urls)
+  in
+  let refusing = ref false in
+  let transport : Relay_client.transport =
+   fun ~meth ~url ~headers ~body ->
+    if
+      !refusing && meth = "POST"
+      && String.starts_with ~prefix:b url
+      && String.ends_with ~suffix:"/v0/envelopes" url
+    then
+      Ok
+        {
+          Relay_client.status = 422;
+          body =
+            {|[{"code":"not_admitted","message":"the fold refused this dinner"}]|};
+        }
+    else net ~meth ~url ~headers ~body
+  in
+  let settle () =
+    let r = ok (Sync.sync ~transport host) in
+    H.settle host.log
+      (H.judge ~relay_errors:(List.map H.unreached r.relays)
+         ~channel_reachable:(fun () -> true));
+    H.settle_refusals host.log r.relays ~behind:(fun url ->
+        if url = b then Some (Some "0.2.4") else None);
+    List.filter_map
+      (fun (p : P.problem) ->
+        if p.job = "sync" then Some (p.kind, p.p_source, p.p_detail) else None)
+      (P.open_ host.log)
+  in
+  Alcotest.(check int) "a clean sync opens nothing" 0 (List.length (settle ()));
+  let dinner =
+    ok
+      (Digestif_invite.Dinner.create ~host:host_identity ~date:"2026-12-11"
+         ~label:"Sunday" ~relays:urls
+         ~now:(Option.get (Ptime.of_float_s (Unix.gettimeofday ())))
+         [ guest ])
+  in
+  ignore
+    (ok
+       (Core_node.write host ~kind:"dinner"
+          (Digestif_invite.Dinner.body dinner)));
+  refusing := true;
+  Alcotest.(check (list (triple string (option string) (option string))))
+    "the refusing relay's own problem, naming it, the invite and its version"
+    [
+      ( "relay_refused",
+        Some b,
+        Some "b.test refused your invite: it runs relay 0.2.4" );
+    ]
+    (settle ());
+  refusing := false;
+  Alcotest.(check int)
+    "the relay taking it closes the problem" 0
+    (List.length (settle ()))
+
 (* A title is read from a transcript's head, never the whole file: a transcript of the last day can
    run to tens of megabytes. ISS-40885 *)
 let transcript_head_bounded () =
@@ -21093,6 +21184,8 @@ let () =
           Alcotest.test_case "quiet hours" `Quick quiet_hours_api;
           Alcotest.test_case "the problem record" `Quick problem_record;
           Alcotest.test_case "sync health" `Quick sync_health;
+          Alcotest.test_case "a relay refusing is no unreachable relay" `Quick
+            a_relay_refusing_is_no_unreachable_relay;
           Alcotest.test_case "the Inbox count is one per thread" `Quick
             inbox_count_threads;
           Alcotest.test_case "the Inbox ages out what waits on nobody" `Quick
