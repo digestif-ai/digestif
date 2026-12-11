@@ -37,13 +37,18 @@ let settle (log : Digestif_core.Log.t) verdict =
   | Relay_unreachable ->
       ignore (P.report log ~job:"sync" ~kind:"relay_unreachable" ())
 
-(* An envelope of this node's, in the member's words. *)
-let envelope_words = function
-  | "dinner" -> "your invite"
-  | "circle" -> "your circle's founding"
-  | "join" -> "your join"
-  | "device" -> "your device"
-  | kind -> "your " ^ kind
+(* An envelope of this node's, in the member's words: the bootstrap kinds by what they do, every
+   other kind by its name. *)
+let envelope_words kind =
+  let module K = Ai_digestif_digestif_relay.Kind in
+  match K.of_string kind with
+  | Ok K.Dinner -> "your invite"
+  | Ok K.Circle -> "your circle's founding"
+  | Ok K.Join -> "your join"
+  | Ok K.Device -> "your device"
+  | Ok k ->
+      "your " ^ String.map (function '_' -> ' ' | c -> c) (K.to_string k)
+  | Error _ -> "your " ^ kind
 
 (* "dinners.example.dev refused your invite: it runs relay 0.2.4". [behind] is the relay's
    reported version when that is behind the newest relay release (Lag.behind). *)
