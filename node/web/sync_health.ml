@@ -51,20 +51,37 @@ let envelope_words kind =
       "your " ^ String.map (function '_' -> ' ' | c -> c) (K.to_string k)
   | Error _ -> "your " ^ kind
 
-(* What a relay that refused the sync's read did, in the member's words: a suspended circle (the
-   relay_suspended fault says the same), a circle it does not host, a rate limit, or this node not
-   admitted. DIG-878 *)
+(* What a relay that refused the sync's read with [code] did, in the member's words: a suspended
+   circle (the relay_suspended fault says the same), a circle it does not host, a rate limit, or
+   this node not admitted. None for a code a read is not refused with. DIG-878 *)
+let read_code_words =
+  let module E = Ai_digestif_digestif_relay.Error_code in
+  function
+  | E.Circle_suspended -> Some "suspended this circle"
+  | E.Circle_unknown | E.Not_hosting -> Some "does not host this circle"
+  | E.Circle_moved | E.Moving -> Some "moved this circle to another address"
+  | E.Rate_limited -> Some "is limiting this node's requests"
+  | E.Stale_request -> Some "refused this node's clock"
+  | E.Not_admitted | E.Bad_signature | E.Replayed_nonce ->
+      Some "does not admit this node"
+  | E.Malformed | E.Sequence_regression | E.Fork | E.Too_large | E.Wrong_circle
+  | E.Retract_not_author | E.Not_mailer | E.Unknown_digest | E.Not_vouched
+  | E.Relay_full | E.Circle_full | E.Too_many_circles | E.Undefined _ ->
+      None
+
+(* The read refusal's words: its first code's, else its status's. *)
 let read_words (f : Digestif_core.Sync.refusal) =
-  let has c = List.mem c f.codes in
-  if has "circle_suspended" then "suspended this circle"
-  else if has "circle_unknown" then "does not host this circle"
-  else if has "circle_moved" then "moved this circle to another address"
-  else if has "rate_limited" || f.status = 429 then
-    "is limiting this node's requests"
-  else if has "stale_request" then "refused this node's clock"
-  else if has "not_admitted" || f.status = 401 || f.status = 403 then
-    "does not admit this node"
-  else "refused this node's read (" ^ string_of_int f.status ^ ")"
+  let module E = Ai_digestif_digestif_relay.Error_code in
+  match
+    List.find_map
+      (fun c ->
+        Result.to_option (E.of_string c) |> Fun.flip Option.bind read_code_words)
+      f.codes
+  with
+  | Some w -> w
+  | None when f.status = 429 -> "is limiting this node's requests"
+  | None when f.status = 401 || f.status = 403 -> "does not admit this node"
+  | None -> "refused this node's read (" ^ string_of_int f.status ^ ")"
 
 (* "dinners.example.dev refused your invite: it runs relay 0.2.4", or "dinners.example.dev does not
    admit this node". [behind] is the relay's reported version when that is behind the newest relay
