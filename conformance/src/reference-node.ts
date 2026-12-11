@@ -324,13 +324,14 @@ function isSelfAuthoredDevice(held: Held): boolean {
 
 /**
  * Pushes each relay what admits other members there and it did not return, from what the fold
- * applied: every dinner, unsigned, then every join, signed by `device`, then every self-authored
- * device message, unsigned as its author's bootstrap, each in (created_at, hash) order. A refusal is
- * left for the next sync.
+ * applied: every dinner, unsigned, then every join, signed by `device`, and every invite_cancel,
+ * unsigned as its author's bootstrap, then every self-authored device message, unsigned as its
+ * author's bootstrap, each in (created_at, hash) order. A refusal is left for the next sync.
  */
 async function replicate(device: Signer, relays: string[], pages: StoredEnvelope[][], folded: Held[]): Promise<void> {
   const dinners = folded.filter((h) => h.envelope.kind === "dinner").sort(byTimeThenHash);
-  const joins = folded.filter((h) => h.envelope.kind === "join").sort(byTimeThenHash);
+  // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
+  const joins = folded.filter((h) => h.envelope.kind === "join" || h.envelope.kind === "invite_cancel").sort(byTimeThenHash);
   const devices = folded.filter(isSelfAuthoredDevice).sort(byTimeThenHash);
   for (const [i, url] of relays.entries()) {
     const returned = new Set((pages[i] ?? []).map((stored) => envelopeHash(stored.envelope)));

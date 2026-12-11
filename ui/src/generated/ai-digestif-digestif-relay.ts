@@ -63,6 +63,7 @@ export enum Kind {
   Circle = 'circle',
   Dinner = 'dinner',
   Join = 'join',
+  InviteCancel = 'invite_cancel',
   Device = 'device',
   Revoke = 'revoke',
   Card = 'card',

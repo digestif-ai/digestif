@@ -10,6 +10,12 @@ type state =
   | Open  (** The invite went out and nobody has joined with it. *)
   | Joined of { identity_key : string; confirmed : bool }
   | Revoked of { identity_key : string }
+      (** A join on it was revoked: another identity took it, or the host
+          revoked the one that joined. *)
+  | Cancelled of { at : Ptime.t }
+      (** The host withdrew it before anyone joined (invite_cancel): no join on
+          it is admitted afterward, and the keystore no longer holds its secret
+          half. DIG-876 *)
 
 (* An invite every admin signed (Approved_invite, DES-85466): the approval it came from, the role the
    guest is invited to, and the email exactly as the admins signed it, its install command and
@@ -128,6 +134,20 @@ let observe ~now ledger (join : Join.t) =
       | (Joined { identity_key; _ } | Revoked { identity_key })
         when identity_key = join.identity_key ->
           (ledger, Already_handled r)
+      | Cancelled _ ->
+          (* The fold admits no join after the cancel, so this one reached the log through a relay
+             that had not taken the cancel: the host decides whether it is the guest. *)
+          let why =
+            Printf.sprintf
+              "An identity joined with %s's invite after you cancelled it, \
+               through a relay that had not heard of the cancel."
+              r.guest_name
+          in
+          ( ledger,
+            Asked
+              ( r,
+                ask_for ~now ~joined_at:join.created_at r
+                  ~identity_key:join.identity_key ~why ) )
       | Joined _ | Revoked _ ->
           (* A second identity on one invite: two relays each accepted a different join. The fold
              keeps one per relay; the host decides which person this is. *)
@@ -155,6 +175,26 @@ let answer ledger ~invite_key ~(identity_key : string) choice =
       ( update ledger invite_key (fun r ->
             { r with state = Revoked { identity_key } }),
         Some identity_key )
+
+(* The host withdraws an invite nobody joined with. Refused on one already joined, revoked or
+   cancelled: a join already admitted is a member, removed by a revoke. DIG-876 *)
+let cancel ledger ~invite_key ~now =
+  match List.find_opt (fun r -> r.invite_key = invite_key) ledger with
+  | None -> Error ("no invite in this host's ledger has key " ^ invite_key)
+  | Some r -> (
+      match r.state with
+      | Open ->
+          let r' = { r with state = Cancelled { at = now } } in
+          Ok (update ledger invite_key (fun _ -> r'), r')
+      | Joined { identity_key; _ } ->
+          Error
+            (Printf.sprintf
+               "%s already joined with this invite as %s; remove them from \
+                their member page instead"
+               r.guest_name identity_key)
+      | Revoked _ ->
+          Error (r.guest_name ^ "'s invite was already taken and revoked")
+      | Cancelled _ -> Error (r.guest_name ^ "'s invite is already cancelled"))
 
 (* ---- the ask, as the node's ask store keeps it ---- *)
 
@@ -249,6 +289,12 @@ let state_to_json = function
   | Revoked { identity_key } ->
       `Assoc
         [ ("state", `String "revoked"); ("identity_key", `String identity_key) ]
+  | Cancelled { at } ->
+      `Assoc
+        [
+          ("state", `String "cancelled");
+          ("cancelled_at", `String (Dinner.iso8601 at));
+        ]
 
 (* How far the join watcher has read the log: every join with a local order up to [watched_through]
    was observed, except those in [pending], held back because their invite may be one of the
@@ -363,6 +409,10 @@ let record_of_json j =
     | Some "joined", Some identity_key, Some (`Bool confirmed) ->
         Some (Joined { identity_key; confirmed })
     | Some "revoked", Some identity_key, _ -> Some (Revoked { identity_key })
+    | Some "cancelled", _, _ ->
+        Option.map
+          (fun at -> Cancelled { at })
+          (Option.bind (str "cancelled_at") Dinner.parse_time)
     | _ -> None
   in
   let* approved =

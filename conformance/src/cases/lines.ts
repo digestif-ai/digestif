@@ -21,6 +21,8 @@ export const LINES = {
     "Pushed join: a join an admitted, unrevoked key pushes is judged by its `created_at`, so it is accepted after its invite's expiry when it was created before it; one created after it, or pushed by a revoked key, is refused. A node admitted on a relay pushes it the joins another relay accepted and it lacks, with their members' self-authored `device` messages.",
   lostDevice:
     "Lost laptop: a `device` message authored by the new key itself is accepted when its identity signature verifies, and refused when it does not.",
+  inviteCancel:
+    "Invite cancel: an `invite_cancel` signed by an open invite key is accepted without a request signature, and spends the invite: a join on it afterward is refused and the bootstrap read no longer answers for it; one from an unknown or spent invite key is refused.",
   bootstrapRead:
     "Bootstrap read: an invite key reads the dinner that lists it; an unknown, spent or expired one, or a request signed by any other key, is not answered.",
   epoch: "Epoch: a newcomer fetches every circle-state envelope and no content from before their join, and their node reports no gap for that content.",

@@ -118,6 +118,7 @@
   const askAgent = (): Promise<void> => act('ask-agent', () => client.askAgent(item.id));
   const retryFiling = (): Promise<void> => act('retry-filing', () => client.retryFiling(item.id));
   const markSent = (): Promise<void> => act('mark-sent', () => client.acknowledgeItem(item.id));
+  const cancelInvite = (): Promise<void> => act('cancel-invite', () => client.cancelInvite(item.id));
   const moveBack = (): Promise<void> => act('archive', () => client.archiveItem(item.id, false));
 
   /** Archive and Mark unread are done with the item for now: the Inbox opens again, as in a mail client. */
@@ -478,7 +479,8 @@
   </div>
 {/if}
 
-{#if item.done !== undefined && item.done !== ItemDone.Closed}
+<!-- A cancelled invite says so in place of the email (item-invite-cancelled), which is why it settled. -->
+{#if item.done !== undefined && item.done !== ItemDone.Closed && item.invite_cancelled_at === undefined}
   <p class="dg-muted mt-4 text-sm" data-testid="item-done">
     {DONE[item.done]}{#if myPick}&nbsp;{optionLabel(myPick.option_id)}, {relativeTime(myPick.picked_at)}.{/if}
   </p>
@@ -522,7 +524,11 @@
     </div>
   </form>
 {:else if mode === 'view'}
-  {#if item.invite_email}
+  {#if item.invite_cancelled_at}
+    <p class="mt-4 text-sm" data-testid="item-invite-cancelled">
+      You cancelled this invite {relativeTime(item.invite_cancelled_at)}. No one can join with it.
+    </p>
+  {:else if item.invite_email}
     <section class="dg-card mt-4 p-4" aria-label="The invite email" data-testid="item-invite-email">
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt class="dg-muted">To</dt>
@@ -606,6 +612,14 @@
     {:else if can.markSent}
       <Button variant="primary" busy={submission.pending('mark-sent') && 'Marking sent…'} disabled={submission.busy()} onclick={markSent}
         >Mark sent</Button
+      >
+    {/if}
+    {#if can.cancelInvite}
+      <Button
+        variant="danger"
+        busy={submission.pending('cancel-invite') && 'Cancelling…'}
+        disabled={submission.busy()}
+        onclick={cancelInvite}>Cancel invite</Button
       >
     {/if}
   </div>

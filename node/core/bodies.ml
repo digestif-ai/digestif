@@ -274,6 +274,14 @@ let join_signatures_valid ~invite_key j =
   && Keys.verify_json ~pub:j.identity_key ~signature:j.device_signature
        (join_device_claim ~identity_key:j.identity_key ~device_key:j.device_key)
 
+(* invite_cancel, authored by the invite key: the host withdraws an invite nobody joined with. Its
+   envelope's signature, by the invite key, is the whole proof, as it is for a join. *)
+
+let make_invite_cancel ~dinner_hash : Yojson.Safe.t =
+  `Assoc [ ("dinner", `String dinner_hash) ]
+
+let parse_invite_cancel j = str "dinner" j
+
 (* device *)
 
 type role = Identity | Device | Mail

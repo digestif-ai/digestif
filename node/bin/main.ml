@@ -2862,6 +2862,44 @@ let invite_email =
                           rs))))
       $ data_dir $ guest)
 
+let invite_cancel =
+  let guest =
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"GUEST")
+  in
+  cmd "cancel"
+    "Cancel an open invite before anyone joins with it: the invite key signs \
+     its cancel, which this node and every relay hold to, so no join on it is \
+     admitted afterward; the keystore drops its secret half and the ledger \
+     records it cancelled. It is yours alone to do: no other admin signs it. \
+     GUEST is their name or invite key. A join already made is a member, \
+     removed from their member page."
+    Term.(
+      const (fun dir guest ->
+          with_node dir (fun n ->
+              let r =
+                ok_or_die
+                  (Inv.Invite_cancel.find_open
+                     (ok_or_die (Inv.Host_watch.load n.dir))
+                     guest)
+              in
+              let c =
+                ok_or_die (Inv.Invite_cancel.cancel n ~invite_key:r.invite_key)
+              in
+              Printf.printf "cancelled %s's invite %s\n" r.guest_name
+                r.invite_key;
+              List.iter
+                (fun (relay, result) ->
+                  match result with
+                  | Ok _ -> Printf.printf "%s\ttook the cancel\n" relay
+                  | Error e ->
+                      Printf.printf
+                        "%s\tdid not take it yet (%s); the next sync sends it \
+                         again\n"
+                        relay
+                        (Relay_client.error_to_string e))
+                (Inv.Invite_cancel.append_everywhere n c)))
+      $ data_dir $ guest)
+
 let invite_list =
   cmd "list" "List this host's invites and what became of each."
     Term.(
@@ -2880,7 +2918,8 @@ let invite_list =
                         "joined " ^ identity_key
                     | Joined { identity_key; confirmed = false } ->
                         "joined, unconfirmed " ^ identity_key
-                    | Revoked { identity_key } -> "revoked " ^ identity_key))
+                    | Revoked { identity_key } -> "revoked " ^ identity_key
+                    | Cancelled { at } -> "cancelled " ^ Inv.Dinner.iso8601 at))
                 (ok_or_die (Inv.Host_watch.load n.dir))))
       $ data_dir)
 
@@ -2896,8 +2935,9 @@ let invite =
           who can invite. Each email opens with the host's own lines \
           (--message), which their agent asks them for, then the paragraph \
           every invite carries and the one install command. Once every admin \
-          signed, digestif invite email prints the email to send.")
-    [ invite_list; invite_email ]
+          signed, digestif invite email prints the email to send, and digestif \
+          invite cancel takes it back.")
+    [ invite_list; invite_email; invite_cancel ]
 
 (* asks *)
 

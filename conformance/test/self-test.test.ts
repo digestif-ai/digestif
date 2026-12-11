@@ -84,6 +84,8 @@ const relayBreaks: Array<[RelayBreak, string]> = [
   ["skew", "relay.clock.skew-outside-window"],
   ["nonce", "relay.clock.replayed-nonce"],
   ["spent", "relay.bootstrap.spent-invite-refused"],
+  ["invite-cancel", "relay.invite-cancel.spends-invite"],
+  ["spent", "relay.invite-cancel.closed-invites-refused"],
   ["expiry", "relay.bootstrap.expired-invite-refused"],
   ["expiry", "relay.bootstrap.pushed-join-after-expiry-refused"],
   ["pushed-join-clock", "relay.bootstrap.pushed-late-join-accepted"],

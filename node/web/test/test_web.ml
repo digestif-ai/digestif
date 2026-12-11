@@ -1367,6 +1367,91 @@ let send_invite_notice () =
     "why" true
     (contains (s "invite_email_problem" j) "secret half")
 
+(* DIG-876: Cancel invite on a Send invite notice, before or after Mark sent: the invite is
+   cancelled, the notice settles and says so in place of the email, and a second press is
+   refused. *)
+let cancel_invite_notice () =
+  let module Inv = Digestif_invite in
+  let n = demo () in
+  let c = session n in
+  let log = n.Node.log in
+  let now = Unix.gettimeofday () in
+  let subject, body =
+    Inv.Invite_email.template ~circle_label:"AI Dinner 2" ~host_name:"Mike"
+      ~guest_name:"Roman" ~message:"Come and see."
+  in
+  let record name =
+    {
+      Inv.Host_watch.dinner_hash = "sha256:dinner-" ^ name;
+      guest_name = name;
+      guest_email = String.lowercase_ascii name ^ "@example.com";
+      invite_key = ok (Inv.Approved_invite.new_invite_key n);
+      expires_at = Option.get (Ptime.of_float_s (now +. (72. *. 3600.)));
+      message = "";
+      state = Inv.Host_watch.Open;
+      approved =
+        Some
+          {
+            approval = "sha256:approval-" ^ name;
+            role = "admin";
+            subject;
+            body;
+            relay = "https://relay.example";
+            promotion = None;
+          };
+    }
+  in
+  let roman = record "Roman" and ada = record "Ada" in
+  ok (Inv.Host_watch.save n.dir [ roman; ada ]);
+  Digest_lines.raise_notices n ~now;
+  let notice_for key =
+    match
+      List.find_opt
+        (fun (_, k) -> k = Some key)
+        (Invite_notice.open_notices log)
+    with
+    | Some (id, _) -> id
+    | None -> Alcotest.fail "a notice for the invite"
+  in
+  let roman_id = notice_for roman.invite_key
+  and ada_id = notice_for ada.invite_key in
+  let cancel id = call n c ~meth:"POST" ("items/" ^ id ^ "/cancel-invite") in
+  let status, j = cancel roman_id in
+  Alcotest.(check int) "cancelled" 200 status;
+  Alcotest.(check string) "the notice settles" "resolved" (s "done" j);
+  Alcotest.(check bool)
+    "it says when, in place of the email" true
+    (member "invite_cancelled_at" j <> `Null && member "invite_email" j = `Null);
+  Alcotest.(check bool)
+    "the secret half is gone" true
+    (ok (n.keystore.get (Inv.Approved_invite.secret_name roman.invite_key))
+    = None);
+  Alcotest.(check bool)
+    "the log holds the invite key's cancel" true
+    (List.exists
+       (fun (r : Log.row) -> r.signed.envelope.author = roman.invite_key)
+       (Log.of_kind log "invite_cancel"));
+  Digest_lines.raise_notices n ~now;
+  Alcotest.(check (list string))
+    "only the other invite's notice is open" [ ada_id ]
+    (List.map fst (Invite_notice.open_notices log));
+  Alcotest.(check int) "a second press is refused" 422 (fst (cancel roman_id));
+  (* Marked sent, then cancelled: the invite is still open until then. *)
+  Alcotest.(check int)
+    "marked sent" 200
+    (fst (call n c ~meth:"POST" ("items/" ^ ada_id ^ "/acknowledge")));
+  Alcotest.(check int) "cancelled after Mark sent" 200 (fst (cancel ada_id));
+  (match ok (Inv.Host_watch.load n.dir) with
+  | [ { state = Cancelled _; _ }; { state = Cancelled _; _ } ] -> ()
+  | _ -> Alcotest.fail "both invites read cancelled in the ledger");
+  (* Any other item is refused. *)
+  let other =
+    ok
+      (Api.Inbox.raise_notice (Api.ctx_of n) ~subject:"note_ready"
+         ~title:"A note." ~detail:"Ready." ())
+  in
+  Alcotest.(check int) "another notice is refused" 422 (fst (cancel other))
+
 (* ISS-42319 (DES-37153, What the digest says without an ask): what the digest's "On your machine"
    said, each told once on its day and none naming what is on the machine; ISS-52614 makes each a
    notice from the node. *)
@@ -21128,6 +21213,8 @@ let () =
           Alcotest.test_case "the digest's lines without an ask" `Quick
             digest_lines;
           Alcotest.test_case "the Send invite notice" `Quick send_invite_notice;
+          Alcotest.test_case "Cancel invite on the Send invite notice" `Quick
+            cancel_invite_notice;
           Alcotest.test_case "the Your mail has stopped notice" `Quick
             mail_stopped_notice;
           Alcotest.test_case "previews skip the note's headings" `Quick previews;

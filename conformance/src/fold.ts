@@ -72,6 +72,7 @@ function str(body: { [key: string]: Json }, field: string): string | undefined {
 export type FoldBreak =
   | "expiry"
   | "spent"
+  | "invite-cancel"
   | "revocation"
   | "retract-author"
   | "cutoff-shape"
@@ -279,6 +280,9 @@ export class Fold {
         return this.foldDinner(input, body);
       case "join":
         return this.foldJoin(input, body);
+      // codegen-lint-ignore: the fold judges by docs/protocol.md alone, never by generated code; each kind it folds is a case
+      case "invite_cancel":
+        return this.foldInviteCancel(input, body);
       case "device":
         return this.foldDevice(input, body);
       case "revoke":
@@ -438,6 +442,21 @@ export class Fold {
     this.keys.set(identity, { key: identity, role: "identity", ...base });
     this.keys.set(device, { key: device, role: "device", ...base });
     if (invite.replaces !== undefined) this.replace(input, identity, invite.replaces);
+    return null;
+  }
+
+  /**
+   * docs/protocol.md, invite_cancel: the invite key withdraws its own invite, so its signature is the
+   * whole proof. It spends the invite and admits nobody: no join on it folds after it, the bootstrap
+   * read stops answering for it, and a cancel after a join is refused as a join after a join is.
+   * Expiry does not matter: a cancel of a lapsed invite changes nothing a join could reach. DIG-876
+   */
+  private foldInviteCancel(input: FoldInput, body: { [key: string]: Json }): FoldError | null {
+    const dinner = str(body, "dinner");
+    if (!dinner) return "malformed";
+    const invite = this.invites.get(input.envelope.author);
+    if (invite === undefined || (invite.spent && !this.breaks.has("spent")) || invite.dinner !== dinner) return "not_admitted";
+    if (!this.breaks.has("invite-cancel")) invite.spent = true;
     return null;
   }
 

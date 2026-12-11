@@ -4017,10 +4017,18 @@ module Inbox = struct
       @ opt "address" (address c r)
       @ (match r.item.subject with
         | Some "send_invite" when own_notice c r -> (
-            match Invite_notice.email c.node r.id with
-            | Some (Ok e) -> [ ("invite_email", Invite_notice.email_json e) ]
-            | Some (Error e) -> [ ("invite_email_problem", str e) ]
-            | None -> [])
+            match Invite_notice.cancelled_at c.node r.id with
+            | Some at ->
+                [
+                  ( "invite_cancelled_at",
+                    str (Digestif_invite.Dinner.iso8601 at) );
+                ]
+            | None -> (
+                match Invite_notice.email c.node r.id with
+                | Some (Ok e) ->
+                    [ ("invite_email", Invite_notice.email_json e) ]
+                | Some (Error e) -> [ ("invite_email_problem", str e) ]
+                | None -> []))
         | _ -> [])
       @ (if askable c r then
            [ ("agent_connected", `Bool (Agent.saved c.node <> None)) ]
@@ -4797,6 +4805,21 @@ module Inbox = struct
       I.archive (log c) r.id ~at;
       answer_with c r.id
 
+  (* POST /items/:id/cancel-invite on the member's own Send invite notice (DIG-876): the invite it is
+     for is cancelled (Invite_cancel), the notice settles with its cause gone, and the next sync
+     takes the cancel to every relay. *)
+  let cancel_invite c (r : I.row) =
+    if not (r.item.subject = Some Invite_notice.subject && own_notice c r) then
+      invalid "not_invite" "Only your own Send invite notice cancels an invite."
+    else
+      match Invite_notice.cancel c.node r.id with
+      | None -> invalid "not_invite" "This notice names no invite."
+      | Some (Error e) -> invalid "not_cancelled" e
+      | Some (Ok _) ->
+          I.settle (log c) ~read:true r.id ~why:"resolved" ~at:(Time_fmt.now ());
+          c.on_write ();
+          answer_with c r.id
+
   (* PUT /items/:id/close: the author closes or reopens it, naming the answer that unblocked a
      question; theirs stands over their agent's. A local item closes on this machine alone. The
      agent's close is the same act in its [voice] (Questions). *)
@@ -4881,6 +4904,7 @@ module Inbox = struct
                 if r.item.kind <> "notice" then
                   invalid "not_notice" "Only a notice is acknowledged."
                 else settle c r "acknowledged"
+            | "POST", [ "cancel-invite" ] -> cancel_invite c r
             | "POST", [ "not_for_me" ] ->
                 if r.item.kind <> "question" then
                   invalid "not_question" "Only a question is set aside."

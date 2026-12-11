@@ -851,6 +851,8 @@ export interface Item {
   invite_email?: InviteEmail;
   /** On the member's own send_invite notice whose email cannot be rendered: why, such as the keystore no longer holding the invite's secret half. */
   invite_email_problem?: string;
+  /** On the member's own send_invite notice whose invite was cancelled: when. The notice then carries no invite_email, since its install command admits nobody. */
+  invite_cancelled_at?: ISODateTimeString;
   /** A choice's options; empty on a question or a notice. */
   options: ItemOption[];
   /** The option a choice stands on with no pick, at its deadline or for as long as nobody picks. */
@@ -2222,6 +2224,11 @@ export interface CreateItemPicksByIdOptions {
 }
 
 export interface CreateItemAcknowledgeByIdOptions {
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export interface CreateItemCancelInviteByIdOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -3990,6 +3997,37 @@ export class ApiClient {
   async createItemAcknowledgeById(context: CallContext, id: string, options?: CreateItemAcknowledgeByIdOptions): Promise<Item> {
     return context.recorder.call(context, 'POST /api/v0/items/:id/acknowledge', async (note) => {
       const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/acknowledge`;
+
+      const response = await this.request(
+        url,
+        {
+          method: 'POST'
+        },
+        'application/json',
+        { ...note.headers(url), ...options?.headers },
+        options?.signal
+      );
+      note.response(response);
+
+      if (response.status === 200) {
+        return await Util.mustParse<Item>(response, 'Item');
+      }
+
+      if (response.status === 404) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      if (response.status === 422) {
+        throw new NodeErrorsResponse(response);
+      }
+
+      throw new ApiException(response, `Request failed with status ${response.status}`);
+    });
+  }
+
+  async createItemCancelInviteById(context: CallContext, id: string, options?: CreateItemCancelInviteByIdOptions): Promise<Item> {
+    return context.recorder.call(context, 'POST /api/v0/items/:id/cancel-invite', async (note) => {
+      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/cancel-invite`;
 
       const response = await this.request(
         url,

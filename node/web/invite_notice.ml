@@ -9,8 +9,12 @@
    code is the invite key's secret half. Like the ledger, the notice never stores the filled email:
    it records which invite it is for, and the item's page renders the email from the ledger and the
    keystore when it is shown ([email]). It is settled (resolved) once the admin marks it sent, or
-   once the guest joined, the invite was revoked or its 72 hours ran out, and stays in the Inbox
-   until archived. *)
+   once the guest joined, the invite was revoked or cancelled or its 72 hours ran out, and stays in
+   the Inbox until archived.
+
+   Cancel invite on the notice ([cancel], DIG-876) takes the invite back before it is sent, or after
+   it was sent to the wrong person: the host's own act, which no other admin signs
+   (Invite_cancel). *)
 
 open Digestif_core
 module Inv = Digestif_invite
@@ -34,13 +38,15 @@ let detail (r : Inv.Host_watch.record) =
     r.guest_email
     (Inv.Invite_email.readable_expiry r.expires_at)
 
-(* Every invite the admins signed that is still to be sent: no join or revoke on it yet, and its 72
-   hours not run out. *)
+(* Every invite the admins signed that is still to be sent: no join, revoke or cancel on it yet, and
+   its 72 hours not run out. *)
 let due (ledger : Inv.Host_watch.ledger) ~now =
   List.filter
     (fun (r : Inv.Host_watch.record) ->
       r.approved <> None
-      && (match r.state with Open -> true | Joined _ | Revoked _ -> false)
+      && (match r.state with
+        | Open -> true
+        | Joined _ | Revoked _ | Cancelled _ -> false)
       && Ptime.is_later r.expires_at ~than:now)
     ledger
 
@@ -80,6 +86,20 @@ let email (node : Node.t) id =
           | Some r -> Inv.Approved_invite.email node r))
     (invite_of node.log id)
 
+(* When the invite notice [id] is for was cancelled: its page says so in place of the email, whose
+   install command no longer admits anyone. *)
+let cancelled_at (node : Node.t) id =
+  Option.bind (invite_of node.log id) (fun invite_key ->
+      match Inv.Host_watch.load node.dir with
+      | Error _ -> None
+      | Ok ledger ->
+          List.find_map
+            (fun (r : Inv.Host_watch.record) ->
+              match r.state with
+              | Cancelled { at } when r.invite_key = invite_key -> Some at
+              | _ -> None)
+            ledger)
+
 let email_json (e : Inv.Invite_email.t) : Yojson.Safe.t =
   `Assoc
     [
@@ -88,3 +108,10 @@ let email_json (e : Inv.Invite_email.t) : Yojson.Safe.t =
       ("text", `String e.text);
       ("mailto", `String (Inv.Invite_email.mailto e));
     ]
+
+(* Cancel invite on notice [id]: the invite it is for is cancelled (Invite_cancel.cancel) and the
+   notice settles with its cause gone. None when [id] is no Send invite notice. *)
+let cancel ?now (node : Node.t) id =
+  Option.map
+    (fun invite_key -> Inv.Invite_cancel.cancel ?now node ~invite_key)
+    (invite_of node.log id)
