@@ -8,6 +8,9 @@
  */
 export const NETWORK_CHANGED = 'net::ERR_NETWORK_CHANGED';
 
+/** The name of the attachment every failed attempt with a page carries: what the page loaded, said and held. */
+export const DIAGNOSTICS_ATTACHMENT = 'page diagnostics';
+
 /** The name of the attachment a failed attempt carries when the machine, not the code, failed it. */
 export const INFRA_ATTACHMENT = 'infra fault';
 

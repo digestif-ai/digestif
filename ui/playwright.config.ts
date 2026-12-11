@@ -17,7 +17,8 @@ export default defineConfig({
   // spent only on an attempt the machine failed (playwright/faults.ts); playwright/fixtures.ts fails any other retry
   retries: 1,
   // infra-reporter: a run whose every red is the machine's exits 75 through playwright/run.sh
-  reporter: [['list'], ['./playwright/infra-reporter.ts']],
+  // diagnostics-reporter: every failed attempt's page diagnostics, whole, at the end of the log a shard publishes
+  reporter: [['list'], ['./playwright/infra-reporter.ts'], ['./playwright/diagnostics-reporter.ts']],
   ...(AGAINST_NODE ? { globalSetup: './playwright/node-session.ts' } : {}),
   use: {
     baseURL: 'http://127.0.0.1:' + String(PORT),
