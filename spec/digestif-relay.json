@@ -24,6 +24,10 @@
           "description": "Circle state. A guest's identity key, signed by their invite key, and first device key, signed by the identity key."
         },
         {
+          "name": "invite_cancel",
+          "description": "Circle state. The host's withdrawal of an invite nobody joined with, signed by the invite key itself: it spends the invite and admits nobody, so no join on it is accepted afterward."
+        },
+        {
           "name": "device",
           "description": "Circle state. A device key (laptop, mail key, later a phone), signed by the identity key. Authored by an admitted device of that identity, or by the new key itself when the member has no device left (a lost laptop)."
         },

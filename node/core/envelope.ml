@@ -83,6 +83,8 @@ let error_message = function
    with no request signature: a relay checks a request's Digestif-Key for admission, and the author
    of a circle root or a join is not admitted until that envelope is in. *)
 let is_bootstrap { envelope = e; body } =
+  (* codegen-lint-ignore: node/core reads the wire's kinds as strings and links no generated types;
+     these are the bootstrap appends, a subset of the kinds *)
   match e.kind with
   | "circle" | "dinner" | "join" | "invite_cancel" -> true
   | "device" -> (

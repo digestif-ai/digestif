@@ -16,46 +16,26 @@ import { relayCases } from "../src/cases/relay.ts";
 
 const quiet = { log: () => {} };
 
-async function relaySuite(
-  breaks: RelayBreak[],
-  only?: string[],
-  relays = 2,
-): Promise<Outcome[]> {
+async function relaySuite(breaks: RelayBreak[], only?: string[], relays = 2): Promise<Outcome[]> {
   const circle = new TestCircle(TestCircle.create("self-test", []));
   // The second relay is stamped with a relay release and the first is not, so relay.circle.relay-version and relay.version.unsigned read both shapes.
-  const fakes = Array.from(
-    { length: relays },
-    (_, i) =>
-      new FakeRelay({
-        root: circle.rootHash,
-        breaks,
-        ...(i === 1 ? { relayVersion: "0.1.0" } : {}),
-      }),
-  );
+  const fakes = Array.from({ length: relays }, (_, i) => new FakeRelay({ root: circle.rootHash, breaks, ...(i === 1 ? { relayVersion: "0.1.0" } : {}) }));
   const urls = await Promise.all(fakes.map((f) => f.listen()));
   try {
-    return await runRelaySuite(circle, urls, {
-      ...quiet,
-      ...(only ? { only } : {}),
-    });
+    return await runRelaySuite(circle, urls, { ...quiet, ...(only ? { only } : {}) });
   } finally {
     await Promise.all(fakes.map((f) => f.close()));
   }
 }
 
 function failed(outcomes: Outcome[]): string[] {
-  return outcomes
-    .filter((o) => o.result === "fail")
-    .map((o) => `${o.id}: ${o.message}`);
+  return outcomes.filter((o) => o.result === "fail").map((o) => `${o.id}: ${o.message}`);
 }
 
 test("every relay case passes against the fake relay", async () => {
   const outcomes = await relaySuite([]);
   assert.deepEqual(failed(outcomes), []);
-  assert.equal(
-    outcomes.filter((o) => o.result === "pass").length,
-    relayCases.length,
-  );
+  assert.equal(outcomes.filter((o) => o.result === "pass").length, relayCases.length);
 });
 
 test("the suite is rerunnable against a relay that already holds an earlier run", async () => {
@@ -63,20 +43,9 @@ test("the suite is rerunnable against a relay that already holds an earlier run"
   const fake = new FakeRelay({ root: circle.rootHash });
   const url = await fake.listen();
   try {
-    const only = [
-      "relay.duplicate",
-      "relay.bootstrap",
-      "relay.epoch",
-      "relay.retract",
-    ];
-    assert.deepEqual(
-      failed(await runRelaySuite(circle, [url], { ...quiet, only })),
-      [],
-    );
-    assert.deepEqual(
-      failed(await runRelaySuite(circle, [url], { ...quiet, only })),
-      [],
-    );
+    const only = ["relay.duplicate", "relay.bootstrap", "relay.epoch", "relay.retract"];
+    assert.deepEqual(failed(await runRelaySuite(circle, [url], { ...quiet, only })), []);
+    assert.deepEqual(failed(await runRelaySuite(circle, [url], { ...quiet, only })), []);
   } finally {
     await fake.close();
   }
@@ -84,19 +53,13 @@ test("the suite is rerunnable against a relay that already holds an earlier run"
 
 test("two-relay cases skip, not fail, with one relay", async () => {
   const outcomes = await relaySuite([], ["relay.divergent"], 1);
-  assert.deepEqual(
-    outcomes.map((o) => o.result),
-    ["skip"],
-  );
+  assert.deepEqual(outcomes.map((o) => o.result), ["skip"]);
 });
 
 test("every node case passes against the reference node", async () => {
   const outcomes = await runNodeSuite(REFERENCE_NODE, quiet);
   assert.deepEqual(failed(outcomes), []);
-  assert.equal(
-    outcomes.filter((o) => o.result === "pass").length,
-    nodeCases.length,
-  );
+  assert.equal(outcomes.filter((o) => o.result === "pass").length, nodeCases.length);
 });
 
 test("every node case passes when every clock read lands in one millisecond", async (t) => {
@@ -153,10 +116,7 @@ const relayBreaks: Array<[RelayBreak, string]> = [
 for (const [rule, id] of relayBreaks) {
   test(`${id} fails against a relay that skips ${rule}`, async () => {
     const outcomes = await relaySuite([rule], [id]);
-    assert.deepEqual(
-      outcomes.map((o) => [o.id, o.result]),
-      [[id, "fail"]],
-    );
+    assert.deepEqual(outcomes.map((o) => [o.id, o.result]), [[id, "fail"]]);
   });
 }
 
@@ -195,70 +155,29 @@ const nodeBreaks: Array<[NodeBreak, string]> = [
 
 for (const [rule, id] of nodeBreaks) {
   test(`${id} fails against a node that gets ${rule} wrong`, async () => {
-    const outcomes = await runNodeSuite(`${REFERENCE_NODE} --break ${rule}`, {
-      ...quiet,
-      only: [id],
-    });
-    assert.deepEqual(
-      outcomes.map((o) => [o.id, o.result]),
-      [[id, "fail"]],
-    );
+    const outcomes = await runNodeSuite(`${REFERENCE_NODE} --break ${rule}`, { ...quiet, only: [id] });
+    assert.deepEqual(outcomes.map((o) => [o.id, o.result]), [[id, "fail"]]);
   });
 }
 
 test("every case has a break that fails it, or is a positive control", () => {
-  const broken = new Set([
-    ...relayBreaks.map(([, id]) => id),
-    ...nodeBreaks.map(([, id]) => id),
-  ]);
-  const controls = new Set([
-    "relay.circle.root",
-    "relay.divergent.same-fold",
-    "relay.gap.missing-range-accepted",
-    "relay.clock.skew-inside-window",
-    "relay.bootstrap.valid-join",
-    "relay.bootstrap.unknown-invite-refused",
-    "relay.bootstrap-read.open-invite",
-  ]);
-  const uncovered = [...relayCases, ...nodeCases]
-    .map((c) => c.id)
-    .filter((id) => !broken.has(id) && !controls.has(id));
+  const broken = new Set([...relayBreaks.map(([, id]) => id), ...nodeBreaks.map(([, id]) => id)]);
+  const controls = new Set(["relay.circle.root", "relay.divergent.same-fold", "relay.gap.missing-range-accepted", "relay.clock.skew-inside-window", "relay.bootstrap.valid-join", "relay.bootstrap.unknown-invite-refused", "relay.bootstrap-read.open-invite"]);
+  const uncovered = [...relayCases, ...nodeCases].map((c) => c.id).filter((id) => !broken.has(id) && !controls.has(id));
   assert.deepEqual(uncovered, []);
 });
 
 test("a --case pattern is unmatched only when it selects no case", () => {
   const cases = [...relayCases, ...nodeCases];
   assert.deepEqual(unmatchedPatterns(cases, undefined), []);
-  assert.deepEqual(
-    unmatchedPatterns(cases, [
-      "relay.clock",
-      "relay.*.refused",
-      "node.verify.forged-author",
-    ]),
-    [],
-  );
-  assert.deepEqual(
-    unmatchedPatterns(cases, [
-      "relay.clock",
-      "relay.clok",
-      "node.verify.forged",
-    ]),
-    ["relay.clok", "node.verify.forged"],
-  );
+  assert.deepEqual(unmatchedPatterns(cases, ["relay.clock", "relay.*.refused", "node.verify.forged-author"]), []);
+  assert.deepEqual(unmatchedPatterns(cases, ["relay.clock", "relay.clok", "node.verify.forged"]), ["relay.clok", "node.verify.forged"]);
 });
 
 test("the runner exits 2 on a --case that matches nothing, before running anything", async () => {
-  const runner = new URL("../bin/digestif-conformance.ts", import.meta.url)
-    .pathname;
-  for (const args of [
-    ["node", "--case", "node.fork.surfaced", "--case", "node.frok"],
-    ["relay", "--url", "http://127.0.0.1:9", "--case", "relay.clok"],
-    ["self-test", "--case", "nothing.here"],
-  ]) {
-    const error = await promisify(execFile)(process.execPath, [
-      runner,
-      ...args,
-    ]).then(
+  const runner = new URL("../bin/digestif-conformance.ts", import.meta.url).pathname;
+  for (const args of [["node", "--case", "node.fork.surfaced", "--case", "node.frok"], ["relay", "--url", "http://127.0.0.1:9", "--case", "relay.clok"], ["self-test", "--case", "nothing.here"]]) {
+    const error = await promisify(execFile)(process.execPath, [runner, ...args]).then(
       () => undefined,
       (e: { code?: number; stdout?: string; stderr?: string }) => e,
     );

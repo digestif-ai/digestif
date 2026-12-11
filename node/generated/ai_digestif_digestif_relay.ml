@@ -208,6 +208,7 @@ module Kind = struct
     | Circle
     | Dinner
     | Join
+    | Invite_cancel
     | Device
     | Revoke
     | Card
@@ -231,12 +232,13 @@ module Kind = struct
     | Retract
     | Undefined of string
 
-  let all = [ Circle; Dinner; Join; Device; Revoke; Card; Relay; Release_revocation; Release_recall; Relay_release; Signer_set; Prompt; Summary; Decision; Item; Item_answer; Item_close; Approval; Approval_answer; Digest; Deny_list; Service_health; Keep; Retract ]
+  let all = [ Circle; Dinner; Join; Invite_cancel; Device; Revoke; Card; Relay; Release_revocation; Release_recall; Relay_release; Signer_set; Prompt; Summary; Decision; Item; Item_answer; Item_close; Approval; Approval_answer; Digest; Deny_list; Service_health; Keep; Retract ]
 
   let to_string = function
     | Circle -> "circle"
     | Dinner -> "dinner"
     | Join -> "join"
+    | Invite_cancel -> "invite_cancel"
     | Device -> "device"
     | Revoke -> "revoke"
     | Card -> "card"
@@ -264,6 +266,7 @@ module Kind = struct
     | "circle" -> Stdlib.Ok Circle
     | "dinner" -> Stdlib.Ok Dinner
     | "join" -> Stdlib.Ok Join
+    | "invite_cancel" -> Stdlib.Ok Invite_cancel
     | "device" -> Stdlib.Ok Device
     | "revoke" -> Stdlib.Ok Revoke
     | "card" -> Stdlib.Ok Card
