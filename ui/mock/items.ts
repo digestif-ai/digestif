@@ -206,6 +206,7 @@ export class MockItems {
       ['POST', 'items/:/answers', ([id], b) => found(id, (x) => this.answer(x, b))],
       ['POST', 'items/:/picks', ([id], b) => found(id, (x) => this.pick(x, b))],
       ['POST', 'items/:/acknowledge', ([id]) => found(id, (x) => this.acknowledge(x))],
+      ['POST', 'items/:/cancel-invite', ([id]) => found(id, (x) => this.cancelInvite(x))],
       ['POST', 'items/:/ask-agent', ([id]) => found(id, (x) => this.askAgent(x))],
       ['POST', 'items/:/retry-filing', ([id]) => found(id, (x) => this.retryFiling(x))],
       ['POST', 'items/:/not_for_me', ([id]) => found(id, (x) => this.notForMe(x))],
@@ -529,6 +530,17 @@ export class MockItems {
     x.status = ItemStatus.Read;
     x.done = ItemDone.Acknowledged;
     x.archived_at ??= new Date().toISOString();
+    return ok(x);
+  }
+
+  /** Cancel invite, as node/web/api.ml answers it: the invite is cancelled and the notice settles (DIG-876). */
+  private cancelInvite(x: Item): MockResponse {
+    if (x.subject !== ItemSubject.SendInvite) return err(422, 'not_invite', 'Only your own Send invite notice cancels an invite.');
+    if (x.invite_cancelled_at !== undefined) return err(422, 'not_cancelled', "Priya Raman's invite is already cancelled");
+    x.invite_cancelled_at = new Date().toISOString();
+    delete x.invite_email;
+    x.status = ItemStatus.Read;
+    x.done ??= ItemDone.Resolved;
     return ok(x);
   }
 
@@ -960,7 +972,10 @@ function seedItems(circle: ItemsCircle, now: Date): Item[] {
       created_at: ago(120),
       sent_at: ago(120),
       read_at: ago(120),
-      answers: [answer(33, ben, Voice.Person, 'jq after sorting the keys.', 110), answer(34, dee, Voice.Agent, 'Dee diffs the folded state, not the log.', 20)],
+      answers: [
+        answer(33, ben, Voice.Person, 'jq after sorting the keys.', 110),
+        answer(34, dee, Voice.Agent, 'Dee diffs the folded state, not the log.', 20)
+      ],
       close: { closed: true, voice: Voice.Person, at: ago(100) },
       closes: [{ closed: true, voice: Voice.Person, at: ago(100) }]
     },

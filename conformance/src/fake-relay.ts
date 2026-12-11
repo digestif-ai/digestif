@@ -136,7 +136,7 @@ export class FakeRelay {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     this.now = options.now ?? (() => new Date());
     this.breaks = new Set(options.breaks ?? []);
-    const foldBreaks: FoldBreak[] = ["expiry", "spent", "revocation", "retract-author", "cutoff-shape", "self-device", "device-signature", "host-device-dinner", "release-revocation-shape", "release-recall-shape", "relay-release-shape", "signer-set-shape", "prompt-shape", "admin-revoke", "admin-revoke-admin", "signer-set-replay", "signer-set-lenient"];
+    const foldBreaks: FoldBreak[] = ["expiry", "spent", "invite-cancel", "revocation", "retract-author", "cutoff-shape", "self-device", "device-signature", "host-device-dinner", "release-revocation-shape", "release-recall-shape", "relay-release-shape", "signer-set-shape", "prompt-shape", "admin-revoke", "admin-revoke-admin", "signer-set-replay", "signer-set-lenient"];
     // The fold holds the signer set a relay starts from, the public test signers a relay under test
     // is configured with, so an admin-signed revoke is judged as a real relay judges it; the cutover
     // past every position keeps admitting each dinner by its invite keys alone.
@@ -254,7 +254,8 @@ export class FakeRelay {
     if (hash === this.root) return;
     const { envelope, body } = signed;
     let known: boolean;
-    if (envelope.kind === "join") known = this.fold.hasInvite(envelope.author);
+    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
+    if (envelope.kind === "join" || envelope.kind === "invite_cancel") known = this.fold.hasInvite(envelope.author);
     else if (isSelfAuthoredDevice(signed)) {
       const identity = typeof body === "object" && body !== null && !Array.isArray(body) ? body["identity_key"] : undefined;
       if (typeof identity !== "string") return;
@@ -284,7 +285,8 @@ export class FakeRelay {
       throw new Refusal(422, "malformed", "a relay that does not know the service_health kind");
     }
     const { envelope } = signed;
-    const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || isSelfAuthoredDevice(signed);
+    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone; these are its bootstrap appends, a subset of the kinds
+    const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || envelope.kind === "invite_cancel" || isSelfAuthoredDevice(signed);
     const auth = this.authenticate(req, url, raw, bootstrap, !(envelope.kind === "join" && this.breaks.has("pushed-join-signer")));
     if (this.mode === "checked" && !verifyEnvelope(envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
     if (this.mode === "checked" && signed.body !== undefined && !bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
@@ -305,7 +307,8 @@ export class FakeRelay {
       throw new Refusal(401, "not_admitted", "the request signer is not the envelope author");
     }
     const author = this.fold.activeAuthor(envelope.author);
-    if (envelope.kind !== "join") this.checkChain(envelope, hash, author?.role === "mail" && !this.breaks.has("mail-sequence"));
+    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
+    if (envelope.kind !== "join" && envelope.kind !== "invite_cancel") this.checkChain(envelope, hash, author?.role === "mail" && !this.breaks.has("mail-sequence"));
     const day = `${envelope.author}/${isoTime(this.now()).slice(0, 10)}`;
     if ((this.daily.get(day) ?? 0) >= this.limits.max_appends_per_device_per_day && !this.breaks.has("rate")) {
       throw new Refusal(429, "rate_limited", `this key has made ${this.limits.max_appends_per_device_per_day} appends today`);

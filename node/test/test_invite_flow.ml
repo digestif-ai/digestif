@@ -1948,12 +1948,126 @@ let join_reads_the_address () =
     "a relay serving one circle names none, and its url is the circle's" urls
     (Join.relays_at ~circle:None urls)
 
+(* DIG-876: the host cancels an invite the admins signed before anyone joins with it. The invite
+   key signs the invite_cancel, every relay takes it, the keystore drops the secret, the ledger
+   records it cancelled, and no join on it is admitted afterward, by a relay or by this node. *)
+let cancelled_invite () =
+  let host, _, inv, _, net = host_circle () in
+  let roman =
+    { Dinner.name = "Roman Cherkasov"; email = "roman@example.com" }
+  in
+  let invite_key = ok (Approved_invite.new_invite_key host) in
+  let subject, body =
+    Invite_email.template ~circle_label:"AI Dinner 2" ~host_name:"Mike"
+      ~guest_name:roman.name ~message:"Come and see."
+  in
+  let document =
+    Approved_invite.document
+      {
+        circle = inv.dinner_hash;
+        created_at = "2026-12-10T15:00:00.000Z";
+        guest = roman;
+        role = "admin";
+        invite_key;
+        subject;
+        body;
+        replaces = None;
+      }
+  in
+  let id, _ = ok (Node.write host ~kind:"approval" (`Assoc [])) in
+  let signed =
+    {
+      Approval.id;
+      kind = Invite;
+      document;
+      signatures = [ { Approval.key = "ed25519:mike"; signature = "sig-a" } ];
+    }
+  in
+  let dinner_hash =
+    match ok (Approved_invite.take_effect host signed) with
+    | Wrote { dinner_hash; _ } -> dinner_hash
+    | _ -> Alcotest.fail "the starting node writes the dinner"
+  in
+  ignore (ok (Invite_node.sync ~transport:net host));
+  let code =
+    {
+      Invite_code.relay = "https://a.test";
+      secret = ok (Approved_invite.invite_secret host invite_key);
+    }
+  in
+  (* Cancelled: the envelope is the invite key's, the ledger says so, the secret is gone. *)
+  let c = ok (Invite_cancel.cancel host ~invite_key) in
+  Alcotest.(check string)
+    "signed by the invite key" invite_key c.signed.envelope.author;
+  Alcotest.(check string)
+    "an invite_cancel" "invite_cancel" c.signed.envelope.kind;
+  (match c.record.state with
+  | Cancelled _ -> ()
+  | _ -> Alcotest.fail "the record reads cancelled");
+  (match
+     List.find
+       (fun (r : Host_watch.record) -> r.invite_key = invite_key)
+       (ok (Host_watch.load host.dir))
+   with
+  | { state = Cancelled _; _ } -> ()
+  | _ -> Alcotest.fail "the saved ledger reads cancelled");
+  Alcotest.(check bool)
+    "the keystore no longer holds the secret half" true
+    (ok (host.keystore.get (Approved_invite.secret_name invite_key)) = None);
+  List.iter
+    (fun (relay, result) ->
+      Alcotest.(check bool)
+        (relay ^ " took the cancel")
+        true (Result.is_ok result))
+    (Invite_cancel.append_everywhere ~transport:net host c);
+  (* A second cancel is refused, and writes nothing. *)
+  Alcotest.(check bool)
+    "a second cancel is refused" true
+    (Result.is_error (Invite_cancel.cancel host ~invite_key));
+  (* The guest's join is refused: the bootstrap read no longer answers. *)
+  let guest = new_node () in
+  Alcotest.(check bool)
+    "the guest cannot join" true
+    (Result.is_error
+       (Invite_node.join ~transport:net guest ~code ~phrase:(Phrase.generate ())));
+  (* Nor does a join built by hand, past the bootstrap read, get in: every relay refuses it, and
+     this node's own fold does not admit it. *)
+  let identity = Crypto.generate_signing_key ()
+  and device = Crypto.generate_signing_key () in
+  let join =
+    Join.envelope
+      ~now:(Option.get (Ptime.of_float_s (Unix.gettimeofday ())))
+      ~code
+      (Join.body ~dinner_hash ~code ~identity ~device)
+  in
+  List.iter
+    (fun url ->
+      Alcotest.(check bool)
+        (url ^ " refuses the join")
+        true
+        (Result.is_error (Relay_client.append net ~base:url ~key:None join)))
+    urls;
+  let join_hash = ok (Node.import host join) in
+  let fold = Node.fold host in
+  Alcotest.(check bool)
+    "this node's fold refuses it" true
+    (List.mem_assoc join_hash fold.rejected);
+  Alcotest.(check bool)
+    "nobody was admitted" true
+    (Fold.find fold (Keys.public identity) = None);
+  (* The invite list says what became of it. *)
+  match Invite_cancel.find_open (ok (Host_watch.load host.dir)) invite_key with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "a cancelled invite is no longer open"
+
 let () =
   Ci_alcotest.run "digestif-invite-flow"
     [
       ( "invite",
         [
           Alcotest.test_case "host, guest, watcher, revoke" `Quick flow;
+          Alcotest.test_case "an invite the host cancels" `Quick
+            cancelled_invite;
           Alcotest.test_case "a ledger record that does not parse" `Quick
             unreadable_ledger_record;
           Alcotest.test_case "a ledger file that does not parse" `Quick

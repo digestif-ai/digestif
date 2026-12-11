@@ -520,6 +520,38 @@ export const relayCases: Case<World>[] = [
     },
   },
   {
+    id: "relay.invite-cancel.spends-invite",
+    covers: LINES.inviteCancel,
+    title: "An invite_cancel by an open invite key is accepted unsigned; a join on that invite afterward is refused and its bootstrap read is 404",
+    async run(world) {
+      const url = world.relay(0);
+      const before = await world.epoch(url);
+      const [invitation] = await world.dinner(["cancelled guest"], [url]);
+      accepted(await world.client(url, invitation!.invite).append(world.cancelFor(invitation!), { unsigned: true }), "the invite_cancel");
+      equal(await world.epoch(url), before, "the epoch after the cancel");
+      const { member, signed } = world.joinFor(invitation!);
+      refused(await world.client(url, member.device).append(signed, { unsigned: true }), NOT_ADMITTED, ["not_admitted", "fork"], "the join on the cancelled invite");
+      check(keyOf(await circleOf(world, url), member.identity.key) === undefined, "the joiner on the cancelled invite is not admitted");
+      equal((await world.client(url, invitation!.invite).invite(invitation!.invite.key)).status, 404, "the bootstrap read of the cancelled invite");
+    },
+  },
+  {
+    id: "relay.invite-cancel.closed-invites-refused",
+    covers: LINES.inviteCancel,
+    title: "An invite_cancel by an unknown or a spent invite key is refused",
+    async run(world) {
+      const url = world.relay(0);
+      const [real] = await world.dinner(["a real guest to cancel"], [url]);
+      const stranger = { name: "stranger", invite: Signer.random(), dinnerHash: real!.dinnerHash };
+      refused(await world.client(url, stranger.invite).append(world.cancelFor(stranger), { unsigned: true }), NOT_ADMITTED, "not_admitted", "a cancel by an unknown invite key");
+      const [joined] = await world.dinner(["joined before the cancel"], [url]);
+      const join = world.joinFor(joined!);
+      accepted(await world.client(url, join.member.device).append(join.signed, { unsigned: true }), "the join that spends the invite");
+      refused(await world.client(url, joined!.invite).append(world.cancelFor(joined!), { unsigned: true }), NOT_ADMITTED, ["not_admitted", "fork"], "a cancel after the join");
+      equal(keyOf(await circleOf(world, url), join.member.identity.key)?.role, "identity", "the member who joined stays admitted");
+    },
+  },
+  {
     id: "relay.bootstrap-read.open-invite",
     covers: LINES.bootstrapRead,
     title: "An invite key reads the dinner that lists it, body included, signed by itself",

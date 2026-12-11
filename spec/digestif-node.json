@@ -655,7 +655,7 @@
         },
         {
           "name": "send_invite",
-          "description": "An invite every admin signed waits to be sent: the node's notice to the admin who started it, one per invite, its invite_email the email the admins signed with its install command and expiry filled in. Local: never sent, mailed or shown off the machine, since the email carries the invite code; the digest carries it under a title that names nothing. Settled once the admin marks it sent, or once the guest joined, the invite was revoked or it expired."
+          "description": "An invite every admin signed waits to be sent: the node's notice to the admin who started it, one per invite, its invite_email the email the admins signed with its install command and expiry filled in. Local: never sent, mailed or shown off the machine, since the email carries the invite code; the digest carries it under a title that names nothing. Settled once the admin marks it sent or cancels the invite (POST /items/:id/cancel-invite), or once the guest joined, the invite was revoked or it expired."
         },
         {
           "name": "review",
@@ -3394,6 +3394,12 @@
           "description": "On the member's own send_invite notice whose email cannot be rendered: why, such as the keystore no longer holding the invite's secret half."
         },
         {
+          "name": "invite_cancelled_at",
+          "type": "date-time-iso8601",
+          "required": false,
+          "description": "On the member's own send_invite notice whose invite was cancelled: when. The notice then carries no invite_email, since its install command admits nobody."
+        },
+        {
           "name": "options",
           "type": "[item_option]",
           "description": "A choice's options; empty on a question or a notice."
@@ -5987,6 +5993,24 @@
             "422": {
               "type": "[node_error]",
               "description": "Not a notice."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/:id/cancel-invite",
+          "description": "Cancel the invite the member's own send_invite notice is for (DIG-876): the invite key signs an invite_cancel this node and every relay hold to, so no join on it is admitted afterward; the keystore drops its secret half, the host's ledger records it cancelled, and the notice settles resolved. The host's own act: no other admin signs it.",
+          "responses": {
+            "200": {
+              "type": "item"
+            },
+            "404": {
+              "type": "[node_error]",
+              "description": "Not found."
+            },
+            "422": {
+              "type": "[node_error]",
+              "description": "not_invite when the item is not the member's own send_invite notice, not_cancelled when the invite is already joined, revoked or cancelled, or the keystore no longer holds its secret half."
             }
           }
         },

@@ -81,10 +81,11 @@ Replay protection is the nonce; the window only bounds how long nonces are kept.
 characters is refused (`401 bad_signature`) before anything is verified. The relay checks that the
 signer is admitted before it records the nonce, so a key the circle never admitted stores nothing.
 
-A bootstrap append (a `circle`, `dinner` or `join` body, or a `device` body whose `key` is the
+A bootstrap append (a `circle`, `dinner`, `join` or `invite_cancel` body, or a `device` body whose `key` is the
 envelope's author, below) may omit `Digestif-Key`: the signatures inside the body are the proof,
 checked against the fold. Before the fold runs, the relay refuses (`422 not_admitted`) one whose key
 the circle does not know: a join whose invite key no accepted circle root or dinner lists, a
+an `invite_cancel` whose invite key no accepted circle root or dinner lists, a
 self-authored `device` whose identity was never admitted, or a `circle` or `dinner` whose author is
 not an admitted device. The circle root is the one bootstrap append that rests on nothing.
 
@@ -177,7 +178,20 @@ the join creates is the fold's. The host's node watches for joins it did not exp
 whose guest the host's person has not recorded hearing from) and raises a `join` choice (see
 "Invites", below).
 
-**device**, authored by an existing device key of the same identity or by the key it admits:
+**invite_cancel**, the outer envelope authored by the invite key:
+
+```json
+{ "dinner": "sha256:<hash of the circle root or dinner that lists the invite key>" }
+```
+
+The host's withdrawal of an invite nobody joined with. Like the join it is the invite key's only
+envelope (`seq` 1, no `prev`, `epoch` 0) and a bootstrap append, its own signature its proof: only
+the holder of the invite's secret can write it, the host's node that made the code or a guest
+declining it, and it needs no other signature, admins' included. It is accepted once per invite key,
+while the invite is unspent, whatever its `expires_at`, and only if `dinner` names the root or
+dinner that lists the key. It admits nobody and changes no epoch; it spends the invite, so a join on
+it afterward is refused, and the bootstrap read answers 404 for it. A join already accepted makes
+the cancel refused as spent: the guest is a member, removed by a revoke.
 
 ```json
 { "identity_key": "ed25519:...", "key": "ed25519:...", "role": "device | mail",
@@ -403,7 +417,12 @@ invite key reaches the guest's app.
 The app reads the dinner through the bootstrap read, checks that the dinner envelope verifies and
 lists its invite key unexpired, writes the join, and appends it to every relay the dinner lists.
 
-The host's node keeps a record per invite: sent, joined, or revoked. Every join on one of its
+The host's node keeps a record per invite: sent, joined, revoked, or cancelled. **Cancel invite**
+takes back an invite nobody joined with, the host's own act on the node that holds its code: the
+node signs an `invite_cancel` with the invite key, drops the key's secret from the keystore,
+records the invite cancelled, and appends the cancel to every relay it reads, replicating it on
+later syncs to a relay that lacked it, as it does a join. A join on a cancelled invite that a relay
+accepted before it held the cancel is the node's `join` choice, as a second identity is. Every join on one of its
 invites reaches the host's person. The first join on a sent invite is the guest the host invited,
 since the fold admits a join only on an unexpired, unspent invite key: it is shown in the feed and
 the digest, and nothing is asked. A second identity on an invite that already admitted one (two
@@ -437,6 +456,8 @@ A relay and every node compute the admitted set the same way, in relay order:
    its guests by their invite keys.
 3. `join` signed by a recorded, unspent, unexpired invite key: admit the identity and device key,
    spend the invite, increment the epoch, set the member's join epoch to the new epoch.
+   `invite_cancel` signed by a recorded, unspent invite key, naming the dinner that lists it: spend
+   the invite, admitting nobody.
 4. `device` signed by an admitted identity and authored by a device of that identity or by the key
    it admits: admit the key with its role.
 5. `revoke` signed as above, by an identity, inside the window by the device key that wrote the
@@ -516,7 +537,7 @@ join's expiry by who sent it:
 
 An admitted node makes that push. Each sync, after it reads a relay that admits it, it pushes to
 that relay the root and every `dinner` its own fold applied that the relay did not return, unsigned, then every
-such join, signed with its device key, then the self-authored `device` messages its fold applied
+such join, signed with its device key, and every such `invite_cancel`, unsigned, then the self-authored `device` messages its fold applied
 that the relay lacks, unsigned as their author's bootstrap would be, each in `(created_at, hash)`
 order. This is how a second relay gets the members the first one admitted, and the dinners their
 joins name when the host's own node never pushed one there. A replicated dinner is judged against
@@ -703,7 +724,7 @@ wire carries only what was sent, so words the member took out never reach a read
 | `folder_access` | notice: "Digestif cannot open <folder>, where <n> of your session projects are", one per folder (Folder access, docs/design.md) | the node | the member alone, and local |
 | `skipped_projects` | notice: how many projects the newest reading did not read, and each folder it could not judge with why, leaving out a folder a `folder_access` notice already tells of | the node | the member alone, and local |
 | `inbox_agent_failed` | notice: "Your Inbox agent's last run failed.", its detail the error in the member's words; one a failure streak, reworded in place by a later failure of it, settled once a run succeeds; its `path` the run's log, `/settings/inbox-agent/log` | the node | the member alone, and local |
-| `send_invite` | notice: "Send <guest>'s invite.", one per invite every admin signed, on the node that wrote its dinner (Approvals); its page shows the email the admins signed with its install command and expiry filled in and its `mailto:` link, rendered from the host's ledger when it is read and never stored in the item. settled once the member marks it sent, or once the guest joined, the invite was revoked or it expired | the node | the member alone, and local |
+| `send_invite` | notice: "Send <guest>'s invite.", one per invite every admin signed, on the node that wrote its dinner (Approvals); its page shows the email the admins signed with its install command and expiry filled in and its `mailto:` link, rendered from the host's ledger when it is read and never stored in the item, and Cancel invite, which cancels the invite (Invites) and says so in place of the email. settled once the member marks it sent or cancels the invite, or once the guest joined, the invite was revoked or it expired | the node | the member alone, and local |
 
 **A local item is never on the wire.** Local is a property of the subject, fixed in the node's
 code and never set per item: `repositories`, `folder_access`, `skipped_projects`,
@@ -1628,6 +1649,7 @@ The repo's conformance suite runs these against any relay and any node:
   relay accepted and it lacks, with their members' self-authored `device` messages.
 - Lost laptop: a `device` message authored by the new key itself is accepted when its identity
   signature verifies, and refused when it does not.
+- Invite cancel: an `invite_cancel` signed by an open invite key is accepted without a request signature, and spends the invite: a join on it afterward is refused and the bootstrap read no longer answers for it; one from an unknown or spent invite key is refused.
 - Bootstrap read: an invite key reads the dinner that lists it; an unknown, spent or expired one,
   or a request signed by any other key, is not answered.
 - Epoch: a newcomer fetches every circle-state envelope and no content from before their join, and their node reports no gap for that content.

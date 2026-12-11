@@ -51,7 +51,8 @@ export async function readBody(relay: Pick<Relay, "limits">, request: Request): 
 export async function appendRaw(relay: Relay, request: Request, url: URL, raw: string): Promise<Response> {
   const signed = parseSigned(raw);
   const { envelope } = signed;
-  const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || isSelfAuthoredDevice(signed);
+  // codegen-lint-ignore: the relay is TypeScript; the generated Kind is the node's OCaml, and these are the bootstrap appends (docs/protocol.md)
+  const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || envelope.kind === "invite_cancel" || isSelfAuthoredDevice(signed);
   const auth = await authenticate(relay, request, url, raw, { allowUnsigned: bootstrap });
   const receipt = await appendSigned(relay, auth, signed);
   await indexAppend(relay, envelope, signed.body ?? null, receipt);
@@ -61,12 +62,12 @@ export async function appendRaw(relay: Relay, request: Request, url: URL, raw: s
 /**
  * Keeps the relay's invite index (src/circles.ts) in step with an append: a dinner's or root's
  * invites are indexed, on a duplicate too, so an append retried after a failed index write indexes
- * them; a join's invite, spent, leaves the index.
+ * them; a join's or an invite_cancel's invite, spent, leaves the index.
  */
 async function indexAppend(relay: Relay, envelope: Envelope, body: Json, receipt: Receipt): Promise<void> {
   if (envelope.kind === "dinner" || envelope.kind === "circle") {
     await indexInvites(relay.registry, relay.root, guestsOf(body).map((g) => g.invite_key));
-  } else if (envelope.kind === "join" && receipt.status === "accepted") {
+  } else if (spendsInvite(envelope) && receipt.status === "accepted") {
     await unindexInvite(relay.registry, envelope.author);
   }
 }
@@ -129,9 +130,9 @@ export async function appendSigned(relay: Relay, auth: Authenticated, signed: Si
 }
 
 /**
- * An append no request signer vouches for (a dinner, a join, a self-authored device message, or the
- * decision an answer link confirms) is refused before the fold unless the circle already knows the
- * key it rests on: the join's invite key in invites, the self-authored device's identity in
+ * An append no request signer vouches for (a dinner, a join, an invite_cancel, a self-authored device
+ * message, or the decision an answer link confirms) is refused before the fold unless the circle
+ * already knows the key it rests on: the join's or the invite_cancel's invite key in invites, the self-authored device's identity in
  * admitted_keys, any other envelope's author as a device or mail key there, revoked or not, since
  * the fold reads a revoked key inside its cutoff. One indexed read, so a self-generated key costs
  * the relay no fold. The circle root is the one envelope that rests on nothing. Each refusal is the
@@ -141,7 +142,7 @@ async function checkBootstrapAuthor(relay: Relay, signed: SignedEnvelope, hash: 
   if (hash === relay.root) return;
   const { envelope } = signed;
   let known: boolean;
-  if (envelope.kind === "join") {
+  if (spendsInvite(envelope)) {
     known = (await relay.db.prepare("SELECT 1 AS found FROM invites WHERE key = ?").bind(envelope.author).first()) !== null;
   } else if (isSelfAuthoredDevice(signed)) {
     const identity = isObject(signed.body) ? signed.body["identity_key"] : undefined;
@@ -268,7 +269,7 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
   // position, whose author the retract rule reads off the row rather than a replay of the log.
   if (retractTarget !== undefined && log.retractAuthor !== undefined) fold.recordAuthor(retractTarget, log.retractAuthor);
   const author = fold.activeAuthor(envelope.author);
-  if (envelope.kind !== "join") checkChain(envelope, hash, author?.role === "mail", log);
+  if (!spendsInvite(envelope)) checkChain(envelope, hash, author?.role === "mail", log);
   if (log.daily >= relay.limits.max_appends_per_device_per_day) {
     throw new Refusal(429, "rate_limited", `this key has made ${relay.limits.max_appends_per_device_per_day} appends today`);
   }
@@ -329,7 +330,7 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
       statements.push(db.prepare("INSERT OR IGNORE INTO invites (key, dinner, expires_at, spent) VALUES (?, ?, ?, 0)").bind(guest.invite_key, hash, guest.expires_at));
     }
   }
-  if (envelope.kind === "join") statements.push(db.prepare("UPDATE invites SET spent = 1 WHERE key = ?").bind(envelope.author));
+  if (spendsInvite(envelope)) statements.push(db.prepare("UPDATE invites SET spent = 1 WHERE key = ?").bind(envelope.author));
   if (retractTarget !== undefined) statements.push(db.prepare("UPDATE envelopes SET body = NULL WHERE hash = ?").bind(retractTarget));
   if (along !== undefined) statements.push(...along(db));
   try {
@@ -344,8 +345,8 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
 }
 
 /**
- * The sequence and fork rules, over the log the check read. A join is its invite key's only
- * envelope, so the spent rule covers it. A retract naming a circle-state envelope is refused in
+ * The sequence and fork rules, over the log the check read. A join or an invite_cancel is its invite
+ * key's only envelope, so the spent rule covers it. A retract naming a circle-state envelope is refused in
  * check(): the fold is replayed from those bodies, so dropping one would leave the log unfoldable.
  */
 function checkChain(envelope: Envelope, hash: string, mail: boolean, log: LogReads): void {
@@ -355,6 +356,12 @@ function checkChain(envelope: Envelope, hash: string, mail: boolean, log: LogRea
   if (!mail && envelope.seq <= log.last) {
     throw new Refusal(422, "sequence_regression", `seq ${envelope.seq} is not greater than ${log.last}, the last held`);
   }
+}
+
+/** A join or an invite_cancel: the invite key's only envelope, which spends its invite. */
+function spendsInvite(envelope: Envelope): boolean {
+  // codegen-lint-ignore: the relay is TypeScript; the generated Kind is the node's OCaml, and these are the bootstrap kinds an invite key authors (docs/protocol.md)
+  return envelope.kind === "join" || envelope.kind === "invite_cancel";
 }
 
 /** A device message authored by the key it admits: the lost-laptop bootstrap, proved by the identity signature inside it. */

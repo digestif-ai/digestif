@@ -111,6 +111,7 @@ so it never lands in an argv or a shell history.
                                              sign, or name the admins
     digestif invite list                     the invites and their state
     digestif invite email <guest>            the email of an invite every admin signed, filled in, to send
+    digestif invite cancel <guest>           take back an open invite: no join on it is admitted afterward
     digestif join <dg1. token, text or link> set this machine up and join, in the terminal (Setup, below)
     digestif setup                           continue setup where it stopped: post the stored join, the
                                              service, the chosen agent's setup chat
@@ -330,7 +331,11 @@ from then, and records the invite in the ledger with the email as the admins sig
 second call for the same approval writes nothing. Every pass on that node raises one local notice
 for each such invite still to be sent, Send <guest>'s invite (`Invite_notice`,
 `Digest_lines.sync_send_invites`), whose page shows that email and its `mailto:` link; it is settled
-once the admin marks it sent, or once the guest joined, the invite was revoked or it expired. An invite to the admin role is followed by a
+once the admin marks it sent, or once the guest joined, the invite was revoked or it expired. Cancel
+invite on that page, or `digestif invite cancel <guest>`, takes the invite back at once
+(`Invite_cancel`): the invite key signs an `invite_cancel` every fold and relay spends the invite
+on, the keystore drops its secret half, the ledger records it cancelled and the notice settles; no
+other admin signs it. An invite to the admin role is followed by a
 promotion: once the guest's join folds, every pass's sync on that node files it
 (`Approved_invite.file_promotions`) and records it on the ledger, and one it could not file is
 tried again on the next pass.

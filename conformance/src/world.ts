@@ -140,6 +140,13 @@ export class World {
     return { member, signed };
   }
 
+  /** The host's withdrawal of an invite, signed by the invite key itself: like the join, its only
+   * envelope, seq 1, no prev, epoch 0, unsigned as a bootstrap append. Not yet sent. DIG-876 */
+  cancelFor(invitation: Invitation): SignedEnvelope {
+    // codegen-lint-ignore: the suite builds envelopes from docs/protocol.md alone, never from generated code
+    return signEnvelope(invitation.invite, { kind: "invite_cancel", body: { dinner: invitation.dinnerHash }, seq: 1, epoch: 0 });
+  }
+
   /** Invites and joins members in one step, on the given relays. */
   async members(names: string[], urls: string[] = this.urls): Promise<Member[]> {
     const members: Member[] = [];

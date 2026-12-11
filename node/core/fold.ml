@@ -41,6 +41,8 @@ type invite = {
   host_identity : string;
   expires_at : float;
   mutable spent_by : string option;
+  mutable cancelled_by : string option;
+      (** the invite_cancel that withdrew it: no join is admitted on it after *)
   replaces : Approval.replacement option;
       (** a re-invite's, once its admission verified: the join revokes it *)
 }
@@ -235,6 +237,7 @@ let record_dinner t ~hash ~author (d : Bodies.dinner) =
                 host_identity = d.host;
                 expires_at;
                 spent_by = None;
+                cancelled_by = None;
                 replaces = verified_replacement t g;
               }
         | None -> ())
@@ -511,6 +514,7 @@ let apply_join t entry =
           else if
             not (Bodies.join_signatures_valid ~invite_key:inv.invite_key j)
           then Rejected "bad_signature"
+          else if inv.cancelled_by <> None then Rejected "invite cancelled"
           else if inv.spent_by <> None then Rejected "invite already spent"
           else if
             match Time_fmt.to_unix entry.envelope.created_at with
@@ -545,6 +549,28 @@ let apply_join t entry =
             Option.iter
               (replace t entry ~by_identity:j.identity_key)
               inv.replaces;
+            Applied
+          end)
+
+(* An invite_cancel (protocol.md, invite_cancel): the invite key withdraws its own invite. Only the
+   holder of the invite's secret can sign it, the host who made the code or a guest declining it, so
+   it needs no other signature. It admits nobody and moves no epoch; it spends the invite, so no
+   join on it is admitted after it, and a cancel after a join is refused as spent. It is judged at
+   any time: cancelling an invite that already ran out changes nothing a join could reach. *)
+let apply_invite_cancel t entry =
+  match parse_body entry Bodies.parse_invite_cancel with
+  | Error m -> Rejected m
+  | Ok dinner_hash -> (
+      match Hashtbl.find_opt t.invites entry.envelope.author with
+      | None -> Waiting ("invite key " ^ entry.envelope.author)
+      | Some inv ->
+          if inv.dinner <> dinner_hash then
+            Rejected "the invite key belongs to another dinner"
+          else if inv.spent_by <> None then Rejected "invite already spent"
+          else if inv.cancelled_by <> None then
+            Rejected "invite already cancelled"
+          else begin
+            inv.cancelled_by <- Some entry.hash;
             Applied
           end)
 
@@ -781,6 +807,7 @@ let apply t entry =
   | "circle" -> Rejected "a circle envelope is only ever a circle's root"
   | "dinner" -> apply_dinner t entry
   | "join" -> apply_join t entry
+  | "invite_cancel" -> apply_invite_cancel t entry
   | "device" -> apply_device t entry
   | "revoke" -> apply_revoke t entry
   | "card" -> apply_card t entry

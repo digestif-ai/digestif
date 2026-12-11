@@ -265,8 +265,9 @@ let bootstrap_read t ~reader invite_key =
   if reader <> invite_key then err 401 "bad_signature"
   else
     match Hashtbl.find_opt f.invites invite_key with
-    | Some inv when inv.spent_by = None && inv.expires_at > Unix.gettimeofday ()
-      -> (
+    | Some inv
+      when inv.spent_by = None && inv.cancelled_by = None
+           && inv.expires_at > Unix.gettimeofday () -> (
         match List.find_opt (fun s -> s.hash = inv.dinner) t.items with
         | Some s ->
             Ok
