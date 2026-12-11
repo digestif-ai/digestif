@@ -397,7 +397,7 @@
         },
         {
           "name": "relay_refused",
-          "description": "A relay answered and refused one of this node's envelopes; source is the relay's url and detail the line naming the relay, what it refused and the version it runs when that is behind."
+          "description": "A relay answered and refused the sync's read or one of this node's envelopes; source is the relay's url and detail the line naming the relay, what it refused (this node, or the envelope) and the version it runs when that is behind."
         },
         {
           "name": "signing_refused",

@@ -3,9 +3,10 @@
    relay_unreachable. Every relay failing while the release channel cannot be reached either is
    this machine being offline, which is not a problem to fix and raises nothing. ISS-65273
 
-   A relay that answered with a refusal of one of this node's envelopes was reached: it is no
-   relay_unreachable, but its own problem, relay_refused, one per relay, whose line names the relay,
-   what it refused and the version it runs when that is behind the newest relay release. DIG-877 *)
+   A relay that answered with a refusal, of the sync's read or of one of this node's envelopes, was
+   reached: it is no relay_unreachable, but its own problem, relay_refused, one per relay, whose
+   line names the relay, what it refused (this node, or the envelope) and the version it runs when
+   that is behind the newest relay release. DIG-877 DIG-878 *)
 
 type verdict =
   | Reached_every_relay
@@ -50,13 +51,48 @@ let envelope_words kind =
       "your " ^ String.map (function '_' -> ' ' | c -> c) (K.to_string k)
   | Error _ -> "your " ^ kind
 
-(* "dinners.example.dev refused your invite: it runs relay 0.2.4". [behind] is the relay's
-   reported version when that is behind the newest relay release (Lag.behind). *)
+(* What a relay that refused the sync's read with [code] did, in the member's words: a suspended
+   circle (the relay_suspended fault says the same), a circle it does not host, a rate limit, or
+   this node not admitted. None for a code a read is not refused with. DIG-878 *)
+let read_code_words =
+  let module E = Ai_digestif_digestif_relay.Error_code in
+  function
+  | E.Circle_suspended -> Some "suspended this circle"
+  | E.Circle_unknown | E.Not_hosting -> Some "does not host this circle"
+  | E.Circle_moved | E.Moving -> Some "moved this circle to another address"
+  | E.Rate_limited -> Some "is limiting this node's requests"
+  | E.Stale_request -> Some "refused this node's clock"
+  | E.Not_admitted | E.Bad_signature | E.Replayed_nonce ->
+      Some "does not admit this node"
+  | E.Malformed | E.Sequence_regression | E.Fork | E.Too_large | E.Wrong_circle
+  | E.Retract_not_author | E.Not_mailer | E.Unknown_digest | E.Not_vouched
+  | E.Relay_full | E.Circle_full | E.Too_many_circles | E.Undefined _ ->
+      None
+
+(* The read refusal's words: its first code's, else its status's. *)
+let read_words (f : Digestif_core.Sync.refusal) =
+  let module E = Ai_digestif_digestif_relay.Error_code in
+  match
+    List.find_map
+      (fun c ->
+        Result.to_option (E.of_string c) |> Fun.flip Option.bind read_code_words)
+      f.codes
+  with
+  | Some w -> w
+  | None when f.status = 429 -> "is limiting this node's requests"
+  | None when f.status = 401 || f.status = 403 -> "does not admit this node"
+  | None -> "refused this node's read (" ^ string_of_int f.status ^ ")"
+
+(* "dinners.example.dev refused your invite: it runs relay 0.2.4", or "dinners.example.dev does not
+   admit this node". [behind] is the relay's reported version when that is behind the newest relay
+   release (Lag.behind). *)
 let refused_line ~(behind : string option option) ~relay
     (f : Digestif_core.Sync.refusal) =
+  let module S = Digestif_core.Sync in
   Digestif_relay_deploy.Lag.name relay
-  ^ " refused "
-  ^ envelope_words f.envelope_kind
+  ^ (match f.refused with
+    | S.Envelope { kind; _ } -> " refused " ^ envelope_words kind
+    | S.This_node -> " " ^ read_words f)
   ^
   match behind with
   | Some (Some v) -> ": it runs relay " ^ v

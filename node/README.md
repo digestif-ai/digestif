@@ -211,11 +211,12 @@ sync, sending, both checks of an edit, writing a note, the reading behavior's ex
 a behavior calls it through `digestif problem report|resolve`. The sync raises `relay_unreachable` only when
 a relay failed while another relay or the release channel answered: every relay and the channel
 failing together is the machine being offline, which raises nothing and leaves the record as it was
-(`Sync_health`). A relay that answered with a refusal of one of this node's envelopes (a 4xx) was
-reached: it raises `relay_refused` instead, one per relay keyed by its url, whose line names the
-relay, what it refused and the version it runs when that is behind the newest relay release
-("dinners.example.dev refused your invite: it runs relay 0.2.4"); the relay's next clean sync
-closes it. `GET /api/v0/problems?open=true` is
+(`Sync_health`). A relay that answered with a refusal (a 4xx), of the sync's read or of one of this
+node's envelopes, was reached: it raises `relay_refused` instead, one per relay keyed by its url,
+whose line names the relay, what it refused and the version it runs when that is behind the newest
+relay release ("dinners.example.dev refused your invite: it runs relay 0.2.4", "dinners.example.dev
+does not admit this node", "dinners.example.dev suspended this circle"); the relay's next clean sync
+closes it. `relay_unreachable` is a transport failure, a 5xx or a timeout. `GET /api/v0/problems?open=true` is
 what the top of the Feed reads, one line per open problem; a problem in writing, checking or sending
 a note is also an entry of that note's Log.
 

@@ -6,13 +6,10 @@
    dinners and joins it lacks and the self-authored device messages, which carry their own proof
    (replicate_relay). *)
 
-(* An own envelope a relay answered with a refusal: the relay is up, and would not take it. *)
-type refusal = {
-  envelope_kind : string;
-  hash : string;
-  status : int;
-  codes : string list;
-}
+(* What a relay answered with a refusal: one of this node's envelopes it would not take, or this
+   node itself, when it refused the sync's read. Either way the relay is up and answering. *)
+type refused = Envelope of { kind : string; hash : string } | This_node
+type refusal = { refused : refused; status : int; codes : string list }
 
 type relay_report = {
   relay : string;
@@ -26,8 +23,9 @@ type relay_report = {
           lacked and took from this node *)
   error : string option;
   refusal : refusal option;
-      (** the own envelope the relay answered with a refusal, behind [error];
-          None when the relay could not be read or did not answer *)
+      (** what the relay answered with a refusal, behind [error]: the read when
+          it refused that, else an own envelope it refused on a clean read; None
+          when the relay did not answer (a transport failure or a 5xx) *)
 }
 
 type report = {
@@ -285,18 +283,18 @@ type push = {
   refusal : refusal option;
 }
 
-(* The refusal behind a push's error, when the relay answered: a 4xx, never a transport failure or
-   a 5xx, which say the relay did not answer. *)
-let refusal_of (row : Log.row) = function
+(* The refusal behind an error, when the relay answered: a 4xx, never a transport failure or a 5xx,
+   which say the relay did not answer. *)
+let answered refused = function
   | Relay_client.Refused (status, errs) when status < 500 ->
-      Some
-        {
-          envelope_kind = row.signed.envelope.kind;
-          hash = row.hash;
-          status;
-          codes = List.map fst errs;
-        }
+      Some { refused; status; codes = List.map fst errs }
   | _ -> None
+
+let refusal_of (row : Log.row) =
+  answered (Envelope { kind = row.signed.envelope.kind; hash = row.hash })
+
+(* The refusal behind a read's error: the relay answered, and would not serve this node. *)
+let read_refusal = answered This_node
 
 (* Whether [row] is a device message admitting a key the circle already admits: dropping it loses
    nothing, so its dropped_own fault is resolved as it is raised. Every other drop loses what the
@@ -515,7 +513,7 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
           dropped = 0;
           replicated = 0;
           error = Some not_hosted_note;
-          refusal = None;
+          refusal = Option.bind error read_refusal;
         },
         false )
   | _ ->
@@ -542,10 +540,11 @@ let sync_relay ?on_stored (node : Node.t) transport ~key (r : Log.relay_row) =
         else (fetched, stored, error)
       in
       let read_clean = error = None in
-      (* A read error is what the report says, so the push's refusal stands only behind a clean read. *)
+      (* A read error is what the report says, so the push's refusal stands only behind a clean read;
+         a read the relay refused is the refusal itself. DIG-878 *)
       let error, refusal =
         match (error, push_error) with
-        | Some e, _ -> (Some (Relay_client.error_to_string e), None)
+        | Some e, _ -> (Some (Relay_client.error_to_string e), read_refusal e)
         | None, e -> (e, refusal)
       in
       Log.record_sync node.log r.url error;
