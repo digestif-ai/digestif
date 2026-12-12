@@ -71,12 +71,33 @@ let append_everywhere ?(transport = Relay_client.curl) (node : Node.t) c =
       (relay.url, result))
     (Log.relays node.log)
 
-(* Cancel the invite whose key is [invite_key]: open, in this host's ledger, and its secret half in
-   this node's keystore. Nothing goes to a relay here. *)
+(* A join on the invite this node's log already holds. The ledger hears of a join only when the
+   watcher observes it (Invite_node.sync), so a join stored since reads Open there while the fold
+   has already spent the invite, and would refuse the cancel. DIG-896 *)
+let not_joined (node : Node.t) ~invite_key ~guest_name =
+  match Hashtbl.find_opt (Node.fold node).invites invite_key with
+  | Some { spent_by = Some join; _ } ->
+      Error
+        (Printf.sprintf
+           "%s already joined with this invite (join %s); sync to see the \
+            join, then remove them from their member page instead"
+           guest_name join)
+  | _ -> Ok ()
+
+(* The fold's verdict on the stored invite_cancel: refused only when the fold rejected it. *)
+let accepted (node : Node.t) hash =
+  match List.assoc_opt hash (Node.fold node).rejected with
+  | None -> Ok ()
+  | Some why -> Error ("the invite cannot be cancelled: " ^ why)
+
+(* Cancel the invite whose key is [invite_key]: open, in this host's ledger and in this node's fold,
+   and its secret half in this node's keystore. Nothing goes to a relay here. *)
 let cancel ?(now = ptime_now ()) (node : Node.t) ~invite_key =
   let* ledger = Host_watch.load node.dir in
   let* ledger, record = Host_watch.cancel ledger ~invite_key ~now in
+  let* () = not_joined node ~invite_key ~guest_name:record.guest_name in
   let* hash, signed = envelope node ~now record in
+  let* () = accepted node hash in
   let* () = node.keystore.delete (Approved_invite.secret_name invite_key) in
   let* () = Host_watch.save node.dir ledger in
   Ok { record; hash; signed }
