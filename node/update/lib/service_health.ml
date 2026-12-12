@@ -458,18 +458,21 @@ let read ?(ops = default_ops ()) ~release dir =
   in
   let since = tcc_since ~now memory.tcc_until in
   let tcc, own = read_tcc ops ~dir ~since in
-  let memory =
+  (* The next pass starts where this one ended only once this window is kept in the history: a
+     window read but not written is read again, never skipped as though it were kept. *)
+  let recorded =
     match tcc with
-    | Read _ -> { memory with tcc_until = Some now }
-    | _ -> memory
+    | Read _ -> (
+        try
+          Tcc_history.record ~now dir ~since ~until:now
+            (List.map request_json own);
+          true
+        with Sys_error _ | Unix.Unix_error _ -> false)
+    | Not_read _ -> false
   in
-  (match tcc with
-  | Read _ -> (
-      try
-        Tcc_history.record ~now dir ~since ~until:now
-          (List.map request_json own)
-      with Sys_error _ | Unix.Unix_error _ -> ())
-  | Not_read _ -> ());
+  let memory =
+    if recorded then { memory with tcc_until = Some now } else memory
+  in
   (try save_memory dir memory with Sys_error _ | Unix.Unix_error _ -> ());
   { read_at = now; release; launcher; program; cdhash; tcc; last_exit }
 
