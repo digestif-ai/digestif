@@ -8192,6 +8192,35 @@ let test_service_health_keeps_own_tcc_history () =
     "a window that ended more than thirty days ago is dropped" 1
     (List.length (Tcc_history.load dir))
 
+(* A window read but not written to the history is read again by the next pass, never skipped:
+   the reading's cursor moves only once the window is kept. *)
+let test_service_health_rereads_tcc_window_not_kept () =
+  let dir = temp_dir () in
+  put_launcher dir;
+  let t0 = Option.get (Time_fmt.instant "2026-12-02T18:00:00-05:00") in
+  let clock = ref t0 in
+  let pass () =
+    ignore
+      (Service_health.read
+         ~ops:(service_machine ~log:(Ok (tcc_ndjson dir)) ~clock ())
+         ~release:"0.3.11" dir)
+  in
+  (* A directory where the history file goes: its write fails. *)
+  Unix.mkdir (Tcc_history.path dir) 0o755;
+  pass ();
+  Unix.rmdir (Tcc_history.path dir);
+  clock := t0 +. 300.;
+  pass ();
+  let windows = Tcc_history.load dir in
+  Alcotest.(check int) "one window" 1 (List.length windows);
+  Alcotest.(check (float 0.001))
+    "starts where the unwritten pass started, not where it ended"
+    (t0 +. 300. -. 86400.)
+    (List.hd windows).since;
+  Alcotest.(check int)
+    "and holds the request that pass read" 1
+    (List.length (List.hd windows).requests)
+
 let test_service_health_history_keeps_every_own_request () =
   let dir = temp_dir () in
   put_launcher dir;
@@ -8560,6 +8589,8 @@ let () =
             test_service_health_cap_keeps_own_requests;
           t "the TCC history keeps Digestif's own requests past the pass"
             test_service_health_keeps_own_tcc_history;
+          t "a TCC window not kept in the history is read again"
+            test_service_health_rereads_tcc_window_not_kept;
           t "the TCC history keeps every own request, past the cap"
             test_service_health_history_keeps_every_own_request;
           t "the TCC history's --since reads a person's time"
