@@ -868,9 +868,10 @@ Every signature is a signer's own act, made with `digestif-update sign --next`; 
 unattended. When a version waits, the fleet asks each signer: Mike through one Inbox request per
 waiting version, Roman through the sign issue on this repository. Mike's request names the command,
 `digestif-update sign --next` (`s` to sign, `d` to drop), and carries idempotent's signing check's
-reading of the version: the answer it recommends, the integrity, provenance and model review
-results, what landed and the diff. The reading signs nothing. The request closes by itself once the
-version is signed or a newer one replaces it.
+reading of the version: the answer it recommends, the result of each of its three checks (the
+update path, relay migrations and trust rules; integrity; provenance), what landed and the diff.
+The reading signs nothing. The request closes by itself once the version is signed or a newer one
+replaces it.
 
 A signer signs with one command, the same every time, from the `digestif-update` their own node
 holds, which the install puts on PATH (The commands on PATH). With the key downloaded from
