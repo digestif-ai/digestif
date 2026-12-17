@@ -293,14 +293,21 @@ message says is ever run, and a second run, whose one tool is the harness's shel
 MCP or sub-agent tool) and which starts in an empty directory, is handed only the work in the
 agent's own words, with code opening the body with who had the idea, the link to it and the check
 whoever takes the work runs first (whether it is already built or filed), and files it under the
-member's instructions without searching for it. Its link counts only on a tracker the Inbox
-prompt names, by a URL or host (and the owner or workspace it names there) or an owner/repo on
-GitHub; any other is refused and the work reads Could not file, so no steered run can hand an
-author a link of its own. An answer to a note past the brief and Rules waits as a draft reply, on the
+member's instructions without searching for it. A tracker refusal that names one place that
+makes the command right (the full name of the one repository it means) is that place: the run
+files there, and when it reports the one place without filing, code runs the filing once more
+handed it; only a refusal naming several real places, or none, leaves the idea unfiled. Its link
+counts only on a tracker the Inbox prompt names, by a URL or host (and the owner or workspace it
+names there) or an owner/repo on GitHub; any other is refused, so no steered run can hand an
+author a link of its own. Before an idea is told as not filed, a third run with the same shell,
+reading only, runs the check the body asks for: when the repository already does what the idea
+asks, the outcome is Already built, with what does it and how to use it, answered to the author
+as a reply to their note (within the brief and Rules, as a credit is); when the named tracker
+already holds it, Already filed; only otherwise Could not file. An answer to a note past the brief and Rules waits as a draft reply, on the
 note and on a work notice about it, which the member edits and sends as their own; on a work notice
 or a note with none, Draft a reply runs the agent on that one note at the next pass, and its draft
 is never sent. Code, never the agent's words, writes what came of each filing: a work notice to the
-member whose title starts with the outcome (Filed, Already filed, Could not file), naming the idea
+member whose title starts with the outcome (Filed, Already filed, Already built, Could not file), naming the idea
 and its author, with the link where it was filed, or already was, as a field of the item that its
 page and its row show as a link, and the same outcome and link added to the message's review line.
 A batch read again after a run the node did not record files no idea twice: the member's node keeps

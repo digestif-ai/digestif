@@ -238,7 +238,8 @@ A behavior writes nothing into the node's database and signs nothing. It hands i
   its answers, its drafts, its work notices and the credits for what it filed). Every outbound
   message passes the deny layer there too. The run that reads the batch has no tools; only the
   filing run, handed the work and never a message, runs with the harness's shell alone, in an empty
-  directory, and its link counts only on a tracker the Inbox prompt names.
+  directory, and its link counts only on a tracker the Inbox prompt names; when it files nothing,
+  the check run, handed the work and reading only, looks whether it is already built or filed.
 
 The writer is the coding agent the member chose at install (docs/design.md, Flows), recorded in the
 node's config with `digestif writer set <program>`, which is what a node running as the service

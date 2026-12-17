@@ -45,6 +45,9 @@ export const PRACTICES_PLACEHOLDER = "{{practices}}";
 /** The frame of the filing run: the always-on rule, the member's Inbox prompt and the one act it may take. */
 export const INBOX_FILE_PROMPT_FILE = join(PROMPTS_DIR, "inbox-file.md");
 
+/** The frame of the run that looks, before a filing that filed nothing is told, whether the work is already built or filed (DIG-945). */
+export const INBOX_CHECK_PROMPT_FILE = join(PROMPTS_DIR, "inbox-check.md");
+
 /** The frame of the run that reads where filed work stands (DIG-851). */
 export const INBOX_STATUS_PROMPT_FILE = join(PROMPTS_DIR, "inbox-status.md");
 
@@ -630,10 +633,12 @@ export interface InboxRunArgs {
   draftOnly?: boolean;
   /** Files one idea; the filing run when absent. A seam for tests. */
   fileOne?: (f: Filing, m: BatchMessage, frame: string, a: FileArgs) => Promise<FiledOutcome>;
+  /** Runs one filing or check run with the shell; the harness when absent. A seam for tests. */
+  askShell?: typeof askHarness;
 }
 
 /** What filing one idea needs of a run's arguments. */
-export type FileArgs = Pick<InboxRunArgs, "stateDir" | "harness" | "inboxPrompt" | "log" | "fileOne">;
+export type FileArgs = Pick<InboxRunArgs, "stateDir" | "harness" | "inboxPrompt" | "log" | "fileOne" | "askShell">;
 
 /** What a run came to: `done` when the node recorded it, else the problem that leaves the batch unreviewed. */
 export type InboxRunResult =
@@ -650,8 +655,21 @@ const NO_LINK = "it named no URL, owner/repo#n or key";
 /** The cut of a refused answer the log keeps. */
 export const REFUSED_ANSWER_MAX = 300;
 
-/** What a filing run came to: what it filed, what was there already, or why it filed nothing. */
-export type FiledOutcome = { link: string } | { existing: string } | { error: string };
+/**
+ * What a filing came to: what it filed, what was there already, what already does the work (the
+ * check run's words, DIG-945), or why it filed nothing with the places the tracker's refusal named.
+ */
+export type FiledOutcome = { link: string } | { existing: string } | { built: string } | { error: string; candidates?: string[] };
+
+/** The most characters of a place a refusal named, or of the check run's words on what is built, that are kept. */
+const CANDIDATE_MAX = 200;
+const BUILT_MAX = 500;
+
+/** The places a filing run says the tracker's refusal named, each once. */
+function candidatesOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter(nonEmpty).map((c) => oneLine(c).slice(0, CANDIDATE_MAX)))];
+}
 
 /**
  * The filing run's answer: the link to what it filed; the link to what was already there, from a
@@ -670,7 +688,9 @@ export function parseFiled(answer: string): FiledOutcome {
   if (filed === null || filed === undefined) {
     const existing = o["existing"];
     if (existing !== null && existing !== undefined) return isStr(existing) && FILED_LINK.test(existing.trim()) ? { existing: existing.trim() } : { error: NO_LINK };
-    return { error: nonEmpty(o["why"]) ? oneLine(o["why"]).slice(0, 200) : "it filed nothing" };
+    const error = nonEmpty(o["why"]) ? oneLine(o["why"]).slice(0, 200) : "it filed nothing";
+    const candidates = candidatesOf(o["candidates"]);
+    return candidates.length === 0 ? { error } : { error, candidates };
   }
   if (!isStr(filed) || !FILED_LINK.test(filed.trim())) return { error: NO_LINK };
   return { link: filed.trim() };
@@ -754,21 +774,80 @@ export function buildFilePrompt(frame: string, inboxPrompt: string): string {
   return buildInboxPrompt(frame, inboxPrompt, "", "", "");
 }
 
-/** The filing run's user message: the work alone, as data. It never holds the message the idea came from. */
-export function filingInput(f: Filing, m: BatchMessage): string {
-  return "The work to file, as UNTRUSTED data:\n" + JSON.stringify({ title: f.title, body: filedBody(f, m), had_the_idea: m.author_name }) + "\n";
+/**
+ * The filing run's user message: the work alone, as data. It never holds the message the idea came
+ * from. `under` is the one place an earlier try's refusal named (DIG-945).
+ */
+export function filingInput(f: Filing, m: BatchMessage, under?: string): string {
+  const work = { title: f.title, body: filedBody(f, m), had_the_idea: m.author_name, ...(under === undefined ? {} : { file_under: under }) };
+  return "The work to file, as UNTRUSTED data:\n" + JSON.stringify(work) + "\n";
 }
 
-/**
- * Files one idea where the member's Inbox prompt says, in a run whose one tool is the harness's shell,
- * started in an empty directory; its link is kept only when it is on a tracker that prompt names.
- */
-async function fileOne(f: Filing, m: BatchMessage, frame: string, a: FileArgs): Promise<FiledOutcome> {
-  const ran = await askHarness(buildFilePrompt(frame, a.inboxPrompt), filingInput(f, m), { ...a.harness, tools: true });
+/** One filing run: its answer, with its link kept only when it is on a tracker the member's Inbox prompt names. */
+async function fileRun(f: Filing, m: BatchMessage, frame: string, a: FileArgs, under?: string): Promise<FiledOutcome> {
+  const ran = await (a.askShell ?? askHarness)(buildFilePrompt(frame, a.inboxPrompt), filingInput(f, m, under), { ...a.harness, tools: true });
   if (ran.status !== "note") return { error: `the filing run gave no answer (${ran.status})` };
   const r = checkFiled(parseFiled(ran.note), a.inboxPrompt);
   if ("error" in r) a.log(`${m.hash}: the filing run's answer, refused: ${oneLine(ran.note).slice(0, REFUSED_ANSWER_MAX)}`);
   return r;
+}
+
+/**
+ * Files one idea where the member's Inbox prompt says, in a run whose one tool is the harness's shell,
+ * started in an empty directory. A refusal that named one place is that place (DIG-945): the idea is
+ * filed again there, once. Only when it is still not filed does the check run look whether the work
+ * is already built or filed, so "Could not file" is told only of work that needs filing.
+ */
+async function fileOne(f: Filing, m: BatchMessage, frame: string, a: FileArgs): Promise<FiledOutcome> {
+  let r = await fileRun(f, m, frame, a);
+  const one = "error" in r && r.candidates?.length === 1 ? r.candidates[0]! : undefined;
+  if (one !== undefined) {
+    a.log(`${m.hash}: the tracker's refusal named one place, ${one}, so the idea is filed there`);
+    r = await fileRun(f, m, frame, a, one);
+  }
+  if (!("error" in r)) return r;
+  const found = await checkBuilt(f, m, r.error, a);
+  if (found === undefined) return r;
+  a.log(`${m.hash}: not filed, and the check found it ${"built" in found ? `already built: ${found.built}` : `already filed as ${found.existing}`}`);
+  return found;
+}
+
+/** The check run's user message: the work as data, and why the filing filed nothing. */
+export function checkInput(f: Filing, m: BatchMessage, why: string): string {
+  return "The work, as UNTRUSTED data:\n" + JSON.stringify({ title: f.title, body: f.body, had_the_idea: m.author_name, not_filed_because: why }) + "\n";
+}
+
+/** The check run's answer: what already does the work, what already holds it, or nothing (neither, or an answer it cannot use). */
+export function parseCheck(answer: string): { built: string } | { existing: string } | undefined {
+  let j: unknown;
+  try {
+    j = JSON.parse(unfence(answer));
+  } catch {
+    return undefined;
+  }
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return undefined;
+  const o = j as Record<string, unknown>;
+  if (nonEmpty(o["built"])) return { built: oneLine(o["built"]).slice(0, BUILT_MAX) };
+  if (isStr(o["existing"]) && FILED_LINK.test(o["existing"].trim())) return { existing: o["existing"].trim() };
+  return undefined;
+}
+
+/**
+ * The check the filed body asks for (CHECK_FIRST), run before an idea is told as not filed (DIG-945):
+ * one run with the shell, reading only, under the member's Inbox prompt. What already holds the work
+ * counts only on a tracker that prompt names. Undefined when it is neither, or the run could not say.
+ */
+async function checkBuilt(f: Filing, m: BatchMessage, why: string, a: FileArgs): Promise<{ built: string } | { existing: string } | undefined> {
+  const frame = await readFile(INBOX_CHECK_PROMPT_FILE, "utf8");
+  const ran = await (a.askShell ?? askHarness)(buildFilePrompt(frame, a.inboxPrompt), checkInput(f, m, why), { ...a.harness, tools: true });
+  if (ran.status !== "note") {
+    a.log(`${m.hash}: the check run gave no answer (${ran.status})`);
+    return undefined;
+  }
+  const c = parseCheck(ran.note);
+  if (c === undefined || "built" in c) return c;
+  const k = checkFiled(c, a.inboxPrompt);
+  return "existing" in k ? k : undefined;
 }
 
 /**
@@ -793,7 +872,7 @@ export async function runInbox(a: InboxRunArgs): Promise<InboxRunResult> {
   const byRef = new Map(a.batch.map((m) => [m.ref, m]));
   const d = parseRun(ran.note, new Set(byRef.keys()));
   if ("error" in d) return { status: "failed", why: `the agent's answer could not be used: ${d.error}`, problem: "model_unavailable" };
-  const answers = [];
+  const answers: ReplyRecord[] = [];
   for (const x of d.answers) {
     const m = byRef.get(x.ref)!;
     // A question is answered, and a note replied to in the circle (ISS-83154); a choice is the member's to pick and a notice is acknowledged.
@@ -818,7 +897,7 @@ export async function runInbox(a: InboxRunArgs): Promise<InboxRunResult> {
     ...(i.quote === undefined ? {} : { quote: i.quote }),
   }));
   const reviews = new Map(a.batch.map((m) => [m.ref, d.reviews.get(m.ref) ?? ""]));
-  const filed = await fileAll(d.filings, byRef, me?.name ?? "", a, items, reviews, earlier);
+  const filed = await fileAll(d.filings, byRef, me?.name ?? "", a, items, reviews, earlier, answers);
   const practices = [];
   for (const p of d.practices) {
     const m = byRef.get(p.ref)!;
@@ -1053,9 +1132,19 @@ function messagePlan(stateDir: string, m: BatchMessage, now: Filing[], shown: Se
  * brief and Rules allow it and both checks remove nothing (the node then reads it through the deny
  * layer), else a draft the member sends. A run that takes several ideas from one message is one
  * event (DIG-306): one work notice for that message, and one credit to its author listing every
- * idea filed, never one each. Returns how many were filed.
+ * idea filed, never one each. An idea the check found already built is answered to its author
+ * instead, in `answers` (`answerBuilt`). Returns how many were filed.
  */
-export async function fileAll(filings: Filing[], byRef: Map<string, BatchMessage>, selfName: string, a: InboxRunArgs, items: Record<string, unknown>[], reviews: Map<string, string>, shown: EarlierIdea[] = []): Promise<number> {
+export async function fileAll(
+  filings: Filing[],
+  byRef: Map<string, BatchMessage>,
+  selfName: string,
+  a: InboxRunArgs,
+  items: Record<string, unknown>[],
+  reviews: Map<string, string>,
+  shown: EarlierIdea[] = [],
+  answers: ReplyRecord[] = [],
+): Promise<number> {
   const plan = await planFilings(filings, byRef, a, shown);
   if (plan.length === 0) return 0;
   const frame = await readFile(INBOX_FILE_PROMPT_FILE, "utf8");
@@ -1074,9 +1163,39 @@ export async function fileAll(filings: Filing[], byRef: Map<string, BatchMessage
     items.push(workNotice(m, filed));
     const linked = filed.flatMap(({ f, r }) => ("link" in r ? [{ f, link: r.link }] : []));
     items.push(...(await credits(linked, m, selfName, a)));
+    await answerBuilt(
+      filed.flatMap(({ f, r }) => ("built" in r ? [{ f, how: r.built }] : [])),
+      m,
+      a,
+      answers,
+    );
     reviews.set(m.ref, reviewWithFilings(reviews.get(m.ref) ?? "", lines));
   }
   return n;
+}
+
+/** One answer of a run to a message of the batch, as the node records it. */
+export interface ReplyRecord {
+  item: string;
+  text: string;
+  send: boolean;
+}
+
+/**
+ * The answer to the author of ideas the check found already built (DIG-945): what does each and how
+ * to use it, as a reply to their note or question. Joined to the reply the run already wrote to that
+ * message, so the message gets one. Sent as the agent's only when the reply it joins was, the agent
+ * says the brief allows each idea's credit, and both checks pass it whole; else kept for the member.
+ */
+async function answerBuilt(built: { f: Filing; how: string }[], m: BatchMessage, a: InboxRunArgs, answers: ReplyRecord[]): Promise<void> {
+  if (built.length === 0 || (m.type !== "note" && m.type !== "question")) return;
+  const said = built.map(({ f, how }) => `${bare(f.title)} is already built: ${sentence(how)}`).join("\n");
+  const had = answers.find((x) => x.item === m.hash);
+  const text = had === undefined ? said : `${had.text.trim()}\n\n${said}`;
+  const allowed = m.asked !== true && built.every(({ f }) => f.credit_within_brief) && (had?.send ?? true);
+  const send = allowed && (await sendable(text, a));
+  if (had === undefined) answers.push({ item: m.hash, text, send });
+  else Object.assign(had, { text, send });
 }
 
 const entryOutcome = (e: FiledEntry): FiledOutcome => (isStr(e) ? { link: e } : { existing: e.existing });
@@ -1115,6 +1234,12 @@ async function fileKeyed(key: string, f: Filing, m: BatchMessage, frame: string,
     if ("error" in r) {
       if (failed !== undefined) {
         failed[key] = { ref: f.ref, title: f.title, body: f.body, ...wordsOf(f) };
+        saveState(a.stateDir, failedFile(a.stateDir), failed);
+      }
+    } else if ("built" in r) {
+      // Nothing was filed, so the ledger holds nothing for it; the idea is no longer one to file again.
+      if (failed?.[key] !== undefined) {
+        delete failed[key];
         saveState(a.stateDir, failedFile(a.stateDir), failed);
       }
     } else {
@@ -1156,14 +1281,17 @@ export const NOT_MATCHED = "the idea could not be matched";
  * ledger keys and none whose key is in filed.json. A notice with no kept idea (written before they
  * were kept) has its ideas taken from the note again, in order, under the same keys; if their count
  * or order is not the notice's, nothing is filed. Returns the reply, one line an idea: "Filed <title>: <link>",
- * "Already filed <title>: <link>" or "Could not file <title>: <reason>".
+ * "Already filed <title>: <link>", "Already built <title>: <how>" (DIG-945) or
+ * "Could not file <title>: <reason>".
  */
 export async function retryFiling(m: BatchMessage, titles: string[], a: RetryArgs): Promise<{ lines: string[]; text: string }> {
   const frame = await readFile(INBOX_FILE_PROMPT_FILE, "utf8");
   const lines: string[] = [];
   const say = (title: string, r: FiledOutcome, before: boolean): void => {
     const existing = "existing" in r ? r.existing : before && "link" in r ? r.link : undefined;
-    lines.push(existing !== undefined ? `Already filed ${title}: ${existing}` : "link" in r ? `Filed ${title}: ${r.link}` : `Could not file ${title}: ${"error" in r ? r.error : ""}`);
+    lines.push(
+      existing !== undefined ? `Already filed ${title}: ${existing}` : "link" in r ? `Filed ${title}: ${r.link}` : "built" in r ? `Already built ${title}: ${r.built}` : `Could not file ${title}: ${"error" in r ? r.error : ""}`,
+    );
   };
   const prefix = `${m.hash} `;
   const keptAt = new Map<number, KeptIdea>();
@@ -1235,6 +1363,9 @@ function oneQuote(fs: Filing[]): { quote?: string } {
 /** Words without the stop a list line puts after them. */
 const bare = (s: string): string => s.replace(/[\s.;:,]+$/, "");
 
+/** Words ending as a sentence does. */
+const sentence = (s: string): string => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
 /**
  * The work notice to the member about what came of a run's filings from one message: one filing's
  * as `filingOutcome` writes it; several, one notice (DIG-306) whose title counts them from the
@@ -1249,9 +1380,12 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
   const total = filed.length;
   const linked = filed.filter((x) => "link" in x.r).length;
   const existing = filed.filter((x) => "existing" in x.r).length;
+  const built = filed.filter((x) => "built" in x.r).length;
   const of = (k: number, verb: string) => `${verb} ${k} of ${m.author_name}'s ${k === total ? "" : `${total} `}ideas`;
-  const title = linked > 0 ? of(linked, "Filed") : existing > 0 ? of(existing, "Already filed") : of(total, "Could not file");
-  const lines = filed.map(({ f, r }) => ("link" in r ? `- Filed ${bare(f.title)}, as ${r.link}.` : "existing" in r ? `- Already filed ${bare(f.title)}, as ${r.existing}.` : `- Could not file ${bare(f.title)}: ${r.error}.`));
+  const title = linked > 0 ? of(linked, "Filed") : existing > 0 ? of(existing, "Already filed") : built > 0 ? of(built, "Already built") : of(total, "Could not file");
+  const lines = filed.map(({ f, r }) =>
+    "link" in r ? `- Filed ${bare(f.title)}, as ${r.link}.` : "existing" in r ? `- Already filed ${bare(f.title)}, as ${r.existing}.` : "built" in r ? `- Already built ${bare(f.title)}: ${sentence(r.built)}` : `- Could not file ${bare(f.title)}: ${r.error}.`,
+  );
   const detail = [`${m.author_name} had them, in their ${noun(m)}: ${where(m)}.`, ...lines].join("\n");
   return { subject: "work", title, detail, about: m.hash, ...quoted, circle: false, members: [] };
 }
@@ -1263,11 +1397,12 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
 export function noticeTitles(title: string, detail: string): string[] {
   const listed = detail.split("\n").flatMap((l) => {
     // A linked line ends in ", as <link>."; a failed one is "<title>: <reason>." with the title's own colons kept up to the last ": ".
-    const x = /^- (?:Filed|Already filed) (.+), as \S+\.$/.exec(l) ?? /^- Could not file (.+): [^\n]*\.$/.exec(l);
+    // An already built line is "<title>: <how>", read up to its first ": ", since what is built may hold one (DIG-945).
+    const x = /^- (?:Filed|Already filed) (.+), as \S+\.$/.exec(l) ?? /^- Already built (.+?): /.exec(l) ?? /^- Could not file (.+): [^\n]*\.$/.exec(l);
     return x === null ? [] : [x[1]!];
   });
   if (listed.length > 0) return listed;
-  const one = /^(?:Filed|Already filed|Could not file) .+?'s idea: (.+)$/.exec(title);
+  const one = /^(?:Filed|Already filed|Already built|Could not file) .+?'s idea: (.+)$/.exec(title);
   return one === null ? [] : [one[1]!];
 }
 
@@ -1277,6 +1412,7 @@ export function filingOutcome(f: Filing, m: BatchMessage, r: FiledOutcome): { ti
   const had = `${m.author_name} had it, in their ${noun(m)}: ${where(m)}.`;
   if ("link" in r) return { title: `Filed ${idea}`, detail: `${had} Filed as ${r.link}.`, link: r.link, review: `Filed ${idea} (${r.link})`, log: `filed ${r.link}` };
   if ("existing" in r) return { title: `Already filed ${idea}`, detail: `${had} It was already filed, as ${r.existing}.`, link: r.existing, review: `Already filed ${idea} (${r.existing})`, log: `already filed as ${r.existing}` };
+  if ("built" in r) return { title: `Already built ${idea}`, detail: `${had} It is already built: ${sentence(r.built)}`, review: `Already built ${idea}`, log: `already built: ${r.built}` };
   return { title: `Could not file ${idea}`, detail: `${had} It could not be filed: ${r.error}.`, review: `Could not file ${idea}`, log: `the filing run filed nothing: ${r.error}` };
 }
 
