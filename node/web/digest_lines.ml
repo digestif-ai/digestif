@@ -29,24 +29,14 @@ let k_pause = "digest_told_pause_warning"
    once that no longer holds ([resolved]). *)
 type line = { text : string; tell : unit -> unit; about : string }
 
-(* DIG-944: the one repositories notice counts every repository that waits undecided, so it says
-   the whole job: a scan that finds repositories not told before supersedes it with a notice New
-   again ([raise_notices]), deciding one revises its count in place ([sync_repositories]), and it
-   clears once none waits ([resolved]). [k_repositories] holds the newest found_at told, so each
-   repository makes the notice New once. *)
-let repositories_subject = "repositories"
-
-let undecided_repositories (log : Log.t) =
-  match
-    Log.rows log
-      "SELECT COUNT(*) FROM ui_repositories WHERE status = 'undecided'" []
-  with
-  | [ [| n |] ] -> Some (Log.int n)
-  | _ -> None
-
-let repositories_title = function
-  | 1 -> "1 repository waits for you on your machine."
-  | n -> Printf.sprintf "%d repositories wait for you on your machine." n
+(* DIG-944: the one repositories notice (Repositories_notice) counts every repository that waits
+   undecided, so it says the whole job: a scan that finds repositories not told before supersedes it
+   with a notice New again ([raise_notices]), and deciding one revises its count or settles it in the
+   same request (Repositories_notice.sync, DIG-947). [k_repositories] holds the newest found_at told,
+   so each repository makes the notice New once. *)
+let repositories_subject = Repositories_notice.subject
+let undecided_repositories = Repositories_notice.undecided
+let repositories_title = Repositories_notice.title
 
 (* Undecided repositories found after the last ones told: the notice is raised again, counting
    every one that waits. *)
@@ -496,45 +486,11 @@ let sync_skipped (node : Node.t) ~now =
     in
     if told_now then Skipped.set_told log t
 
-(* DIG-944: at most one repositories notice is open, and its title counts what waits now. The newest
-   open one is kept, its count revised in place and never New again; any other is settled as
-   resolved, so notices raised one per scan before DIG-944 collapse into one on the first pass. A
-   scan finding repositories not told before settles it too, and raises one New again. *)
-let open_repositories (log : Log.t) =
-  Log.rows log
-    "SELECT id, title, detail FROM ui_items WHERE kind = 'notice' AND voice = \
-     'node' AND subject = ? AND done IS NULL ORDER BY created_at DESC, rowid \
-     DESC"
-    [ Log.s repositories_subject ]
-  |> List.filter_map (function
-    | [| id; title; detail |] ->
-        Some (Log.text id, Log.text title, Log.text_opt detail)
-    | _ -> None)
-
-let settle_repositories (log : Log.t) ~now ids =
-  List.iter
-    (fun id ->
-      Store.Items.settle log ~read:true id ~why:"resolved"
-        ~at:(Time_fmt.of_unix now))
-    ids
+let open_repositories = Repositories_notice.open_
+let settle_repositories = Repositories_notice.settle
 
 let sync_repositories (node : Node.t) ~now =
-  let log = node.log in
-  match (open_repositories log, undecided_repositories log) with
-  | [], _ | _, (None | Some 0) -> ()
-  | (id, title', detail) :: rest, Some n ->
-      let title = repositories_title n in
-      (if title <> title' then
-         let detail =
-           match detail with
-           | Some d when d <> "" -> d
-           | _ ->
-               Option.value
-                 (Item.notice_instruction repositories_subject)
-                 ~default:""
-         in
-         Store.Items.revise log id ~title ~detail ~fresh:false);
-      settle_repositories log ~now (List.map (fun (id, _, _) -> id) rest)
+  Repositories_notice.sync node.log ~now
 
 (* ISS-85467: the streak's notice says the newest failure. While a problem in reading is open its
    words follow the newest report, revised in place and never New again; once none is open the

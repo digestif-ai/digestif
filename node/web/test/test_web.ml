@@ -19703,6 +19703,86 @@ let repositories_notice_one_job () =
     [ "2 repositories wait for you on your machine." ]
     (List.map (fun (_, t, _) -> t) (open_ ()))
 
+(* DIG-947: three batches found on three passes leave one open repositories notice counting all of
+   them, and a PUT that decides the last undecided repository settles it, as resolved, before the
+   response returns: no pass runs between the decision and the Inbox. A PUT that leaves some
+   undecided recounts it in place, and an organization's All decides its repositories the same way. *)
+let repositories_notice_settles_on_decide () =
+  let n = demo () in
+  let log = n.Node.log in
+  let module L = Digest_lines in
+  let c = session n in
+  let real = Unix.gettimeofday () in
+  let day = 86400. in
+  Log.exec log "UPDATE ui_repositories SET status = 'approved'" [];
+  L.raise_notices n ~now:real;
+  let notices () =
+    Log.rows log
+      "SELECT id, title, done FROM ui_items WHERE subject = 'repositories'" []
+    |> List.map (function
+      | [| id; title; done_ |] ->
+          (Log.text id, Log.text title, Log.text_opt done_)
+      | _ -> Alcotest.fail "a row")
+  in
+  let open_ () =
+    List.filter_map
+      (fun (_, t, d) -> if d = None then Some t else None)
+      (notices ())
+  in
+  let id name = "github.com/acme-labs/" ^ name in
+  let undecided name at =
+    Log.exec log
+      "INSERT INTO ui_repositories (id, organization_id, name, status, \
+       found_at, paths) VALUES (?, 'github.com/acme-labs', ?, 'undecided', ?, \
+       '[]')"
+      Log.[ s (id name); s name; s (Time_fmt.of_unix at) ]
+  in
+  List.iteri
+    (fun i names ->
+      let at = real +. (float_of_int i *. day) in
+      List.iter (fun name -> undecided name (at -. 60.)) names;
+      L.raise_notices n ~now:at)
+    [ [ "b1" ]; [ "b2"; "b3" ]; [ "b4" ] ];
+  Alcotest.(check (list string))
+    "three batches, one notice counting all of them"
+    [ "4 repositories wait for you on your machine." ]
+    (open_ ());
+  let decide name status =
+    let st, r =
+      call n c ~meth:"PUT"
+        ~body:(`Assoc [ ("status", `String status) ])
+        ("repositories/" ^ enc (id name))
+    in
+    Alcotest.(check int) ("decide " ^ name) 200 st;
+    Alcotest.(check string) (name ^ " decided") status (s "status" r)
+  in
+  decide "b1" "approved";
+  decide "b2" "declined";
+  Alcotest.(check (list string))
+    "recounted in the request"
+    [ "2 repositories wait for you on your machine." ]
+    (open_ ());
+  decide "b3" "approved";
+  decide "b4" "approved";
+  Alcotest.(check (list string)) "settled in the request" [] (open_ ());
+  Alcotest.(check bool)
+    "every one settled as resolved" true
+    (List.for_all (fun (_, _, d) -> d = Some "resolved") (notices ()));
+  (* An organization's All decides what waits there, and settles the notice the same way. *)
+  undecided "b5" (real +. (3. *. day) -. 60.);
+  L.raise_notices n ~now:(real +. (3. *. day));
+  Alcotest.(check (list string))
+    "a later one raises one again"
+    [ "1 repository waits for you on your machine." ]
+    (open_ ());
+  let st, _ =
+    call n c ~meth:"PUT"
+      ~body:(`Assoc [ ("choice", `String "all_automatic") ])
+      ("organizations/" ^ enc "github.com/acme-labs")
+  in
+  Alcotest.(check int) "choose All" 200 st;
+  Alcotest.(check (list string)) "settled by the choice" [] (open_ ())
+
 (* ISS-71859: the rest of what clears a notice from the node. Repositories clear once none waits
    undecided, and count every one that waits (DIG-944). A pause warning stays open once the pause lands. A notice raised before what it told
    of was kept clears from the state now. Settling uses the pass's own time and drops what the
@@ -21306,6 +21386,8 @@ let () =
             digest_lines;
           Alcotest.test_case "the repositories notice is one job" `Quick
             repositories_notice_one_job;
+          Alcotest.test_case "deciding the last repository settles its notice"
+            `Quick repositories_notice_settles_on_decide;
           Alcotest.test_case "the Send invite notice" `Quick send_invite_notice;
           Alcotest.test_case "Cancel invite on the Send invite notice" `Quick
             cancel_invite_notice;

@@ -720,7 +720,7 @@ wire carries only what was sent, so words the member took out never reach a read
 | `note_ready`, `pause_coming` | notice, each saying only what the digest line it replaces says | the node | the member alone |
 | `mail_stopped` | notice: "Your mail has stopped", its detail naming the mailing relay and what lifts it; raised when no mail can be sealed to that relay (The digest, When the digest stops), settled once a digest can be | the node | the member alone |
 | `could_not_run` | notice: "Digestif could not run today.", its detail why in the member's words and then where it happened; raised once the date is over with no note, its last try failed, or when a note could not be checked or sent, told once for each problem and settled once the problems it told of close; its `path` the nightly note's log, `/settings/note-log` | the node | the member alone, and local |
-| `repositories` | notice: how many repositories wait undecided (`9 repositories wait for you on your machine.`), never a name; one at a time, raised New again when a scan finds repositories not told before, its count revised in place as they are decided, settled once none waits; its `path` `/settings/repositories/edit?status=undecided` | the node | the member alone, and local |
+| `repositories` | notice: how many repositories wait undecided (`9 repositories wait for you on your machine.`), never a name; one at a time, raised New again when a scan finds repositories not told before, its count revised in place in the request that decides one, settled by the request that decides the last; its `path` `/settings/repositories/edit?status=undecided` | the node | the member alone, and local |
 | `folder_access` | notice: "Digestif cannot open <folder>, where <n> of your session projects are", one per folder (Folder access, docs/design.md) | the node | the member alone, and local |
 | `skipped_projects` | notice: how many projects the newest reading did not read, and each folder it could not judge with why, leaving out a folder a `folder_access` notice already tells of | the node | the member alone, and local |
 | `inbox_agent_failed` | notice: "Your Inbox agent's last run failed.", its detail the error in the member's words; one a failure streak, reworded in place by a later failure of it, settled once a run succeeds; its `path` the run's log, `/settings/inbox-agent/log` | the node | the member alone, and local |
@@ -1344,8 +1344,9 @@ name; never the kind of failure, which a `could_not_run` says on the machine alo
 repositories is one notice, like the projects a reading skipped: the newest scan's replaces the one
 before. A scan that finds repositories not told before settles the open one and raises one New
 again whose title counts every repository waiting undecided, so the digest carries that count once,
-on the day they are found, and never a name. Deciding one revises the count in place, and the
-notice settles by itself once none waits. **Came in** and **Went out** give each note one line, its
+on the day they are found, and never a name. Deciding one (a repository's status, or an
+organization's choice) revises the count in place in the same request, and the request that decides
+the last one settles the notice, as resolved, before it returns. **Came in** and **Went out** give each note one line, its
 author and the note's first line of content, the line the Feed previews, never a bare heading: a
 note holding only headings reads `an empty note.`, and a status note says what its status means.
 The **On your machine** section keeps the lines that are not

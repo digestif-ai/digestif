@@ -1514,7 +1514,9 @@ module Checks = struct
     | entries -> ok (`List (List.map Yojson.Safe.from_string entries))
 end
 
-(* ISS-38778: repositories and commit authors (DES-37265, Repositories). *)
+(* ISS-38778: repositories and commit authors (DES-37265, Repositories). A choice or status that
+   decides a repository settles or recounts the repositories notice before the response returns
+   (Repositories_notice.sync), so the Inbox drops it the moment Undecided empties. DIG-947 *)
 module Repositories = struct
   module R = Store.Repositories
 
@@ -1594,6 +1596,7 @@ module Repositories = struct
         | Error e -> e
         | Ok choice ->
             R.set_choice (log c) id choice;
+            Repositories_notice.sync (log c) ~now:c.now;
             with_found_opt
               (R.organization (log c) id)
               (fun o -> ok (organization_json o)))
@@ -1657,6 +1660,7 @@ module Repositories = struct
         | Error e -> e
         | Ok status ->
             R.set_status (log c) id status;
+            Repositories_notice.sync (log c) ~now:c.now;
             with_found_opt
               (R.repository (log c) id)
               (fun r -> ok (repository_json r)))
