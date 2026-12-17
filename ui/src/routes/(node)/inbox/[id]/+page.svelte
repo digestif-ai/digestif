@@ -48,7 +48,8 @@
   // One item (DES-51007): what it says, then what the reader does with it. A draft is sent, edited in
   // place or discarded; a question is answered, and its asker closes it naming the answer that
   // unblocked them; a choice is picked; a notice or a choice takes replies, which join it as answers
-  // do. Reply, Archive and Mark unread are acts of the header's menu with the rest (ISS-88476).
+  // do. Reply, Archive and Mark unread are acts of the header's menu with the rest (ISS-88476), and Archive
+  // and Mark unread are buttons of their own where nothing else would share it (DIG-946).
   interface Props {
     data: PageData;
   }
@@ -175,11 +176,12 @@
   }
 
   // DIG-842: a credit that carries its ideas is shown as rows: its heading links the message they
-  // came from, it says nothing is asked, and Archive is a button of its own rather than in the menu.
+  // came from and it says nothing is asked.
   const ideas = $derived(item.ideas ?? []);
   const heading = $derived(ideas.length > 0 ? creditHeading(item, self) : undefined);
 
-  const menu = $derived.by(() => {
+  // The item's own acts (Edit, Discard, Reply, Close and its kin), which the header's ⋯ holds.
+  const itemActs = $derived.by(() => {
     const actions: Action[] = [];
     if (mode !== 'view') return actions;
     if (can.draft)
@@ -188,13 +190,6 @@
         { label: 'Discard', icon: trash, danger: true, onselect: () => (mode = 'discard') }
       );
     if (can.reply) actions.push({ label: 'Reply', icon: replyIcon, section: 'Reply', onselect: () => (mode = 'reply') });
-    if (can.archive && heading === undefined)
-      actions.push(
-        item.archived_at === undefined
-          ? { label: 'Archive', icon: archiveBox, section: 'Inbox', onselect: () => void archive() }
-          : { label: 'Move to Inbox', icon: inboxTray, section: 'Inbox', onselect: () => void moveBack() }
-      );
-    if (can.unread) actions.push({ label: 'Mark unread', icon: envelope, section: 'Inbox', onselect: () => void unread() });
     if (can.close) {
       if (item.answers.length > 0)
         actions.push({
@@ -212,10 +207,36 @@
     return actions;
   });
 
-  const menuBusy = $derived(
-    (submission.pending('archive') && (item.archived_at === undefined ? 'Archiving…' : 'Moving…')) ||
-      (submission.pending('unread') && 'Marking unread…')
-  );
+  // Archive (Move to Inbox once archived) and Mark unread, each with the verb it shows in flight.
+  const inboxActs = $derived.by(() => {
+    const acts: { action: Action; busy: string | false }[] = [];
+    if (mode !== 'view') return acts;
+    if (can.archive)
+      acts.push(
+        item.archived_at === undefined
+          ? {
+              action: { label: 'Archive', icon: archiveBox, section: 'Inbox', onselect: () => void archive() },
+              busy: submission.pending('archive') && 'Archiving…'
+            }
+          : {
+              action: { label: 'Move to Inbox', icon: inboxTray, section: 'Inbox', onselect: () => void moveBack() },
+              busy: submission.pending('archive') && 'Moving…'
+            }
+      );
+    if (can.unread)
+      acts.push({
+        action: { label: 'Mark unread', icon: envelope, section: 'Inbox', onselect: () => void unread() },
+        busy: submission.pending('unread') && 'Marking unread…'
+      });
+    return acts;
+  });
+
+  // DIG-946: where the Inbox acts would be all the ⋯ held (a notice, a question nobody asks you to
+  // close, a credit), they are labeled buttons of their own, so the header holds no unnamed control.
+  // Beside the item's own acts they are its less frequent ones, inside the ⋯ (ISS-88476).
+  const inboxButtons = $derived(itemActs.length === 0 || heading !== undefined);
+  const menu = $derived(inboxButtons ? itemActs : [...itemActs, ...inboxActs.map((a) => a.action)]);
+  const menuBusy = $derived(inboxButtons ? false : (inboxActs.find((a) => a.busy !== false)?.busy ?? false));
 
   const DONE: Record<ItemDone, string> = {
     [ItemDone.Answered]: 'You answered it.',
@@ -303,10 +324,12 @@
     {#if approval?.state === CircleApprovalState.Waiting}
       <Button busy={submission.pending('decline') && 'Declining…'} disabled={submission.busy()} onclick={decline}>{declineLabel}</Button>
     {/if}
-    {#if heading && can.archive && mode === 'view'}
-      <Button busy={menuBusy} disabled={submission.busy()} onclick={() => void (item.archived_at === undefined ? archive() : moveBack())}
-        >{item.archived_at === undefined ? 'Archive' : 'Move to Inbox'}</Button
-      >
+    {#if inboxButtons}
+      {#each inboxActs as { action, busy } (action.label)}
+        {#if 'onselect' in action}
+          <Button {busy} disabled={submission.busy()} onclick={action.onselect}>{action.label}</Button>
+        {/if}
+      {/each}
     {/if}
     <ActionMenu actions={menu} busy={menuBusy} disabled={submission.busy()} />
   {/snippet}
@@ -320,28 +343,26 @@
 {:else if approval}
   <p class="dg-muted -mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="item-subline">
     <StatusBadge wrap status={approvalBadge(approval, self)} />
-    <span
-      >From {approval.started_by.identity === self ? 'you' : approval.started_by.name.split(' ')[0]} · {clockTime(
-        approval.created_at
-      )}</span
-    >
+    <span>
+      From {approval.started_by.identity === self ? 'you' : approval.started_by.name.split(' ')[0]} · {clockTime(approval.created_at)}
+    </span>
   </p>
 {:else if heading}
   <p class="dg-muted -mt-2 mb-4 text-xs" data-testid="item-subline">
-    <span data-testid="item-sender"
-      >{from.lead.charAt(0).toUpperCase() + from.lead.slice(1)}
-      {#if from.agent}<AgentName author={from.agent} {self} />{/if}</span
-    >, {dayAndAge(item.created_at)}, {item.archived_at === undefined ? itemStatus(item.status).label : 'Archived'}
+    <span data-testid="item-sender">
+      {from.lead.charAt(0).toUpperCase() + from.lead.slice(1)}
+      {#if from.agent}<AgentName author={from.agent} {self} />{/if}
+    </span>, {dayAndAge(item.created_at)}, {item.archived_at === undefined ? itemStatus(item.status).label : 'Archived'}
   </p>
   {#if item.status !== ItemStatus.Draft}<p class="mb-3 text-sm" data-testid="item-nothing-asked">A notice: nothing is asked of you.</p>{/if}
 {:else}
   <p class="dg-muted -mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="item-subline">
     <StatusBadge status={item.archived_at === undefined ? itemStatus(item.status) : { label: 'Archived', tone: 'neutral' }} />
     <span>{itemKind(item)}</span>
-    <span data-testid="item-sender"
-      >{from.lead}
-      {#if from.agent}<AgentName author={from.agent} {self} />{/if}</span
-    >
+    <span data-testid="item-sender">
+      {from.lead}
+      {#if from.agent}<AgentName author={from.agent} {self} />{/if}
+    </span>
     <span>{itemTo(item, self)}</span>
     <span>{relativeTime(item.created_at)}</span>
     {#if item.reviewed_at}<span>reviewed {relativeTime(item.reviewed_at)}</span>{/if}
@@ -422,9 +443,9 @@
   <h2 class="dg-label mt-6 mb-2">Where it came from</h2>
   <figure class="dg-card p-4" data-testid="item-source">
     <blockquote class="text-sm break-words whitespace-pre-wrap">
-      {item.source.before}<mark class="rounded bg-amber-100 px-0.5 text-inherit dark:bg-amber-900/60" data-testid="item-source-quote"
-        >{item.source.quote}</mark
-      >{item.source.after}
+      {item.source.before}<mark class="rounded bg-amber-100 px-0.5 text-inherit dark:bg-amber-900/60" data-testid="item-source-quote">
+        {item.source.quote}
+      </mark>{item.source.after}
     </blockquote>
     <figcaption class="mt-3 text-sm"><a class="dg-link" href={href.message(item.about)}>The full message</a></figcaption>
   </figure>
@@ -456,9 +477,9 @@
         {@const who = answerer(r, self)}
         <li class="px-4 py-3" data-testid="item-note-reply">
           <p class="dg-muted mb-1 flex flex-wrap items-center gap-2 text-xs">
-            <span class="font-medium text-stone-900 dark:text-stone-100"
-              >{#if who.agent}<AgentName author={r.author} {self} />{:else}{who.name}{/if}</span
-            >
+            <span class="font-medium text-stone-900 dark:text-stone-100">
+              {#if who.agent}<AgentName author={r.author} {self} />{:else}{who.name}{/if}
+            </span>
             <span class="rounded border border-stone-200 px-1 dark:border-stone-700">reply to the note</span>
             <span>{relativeTime(r.created_at)}</span>
             {#if unblocked?.hash === r.hash}<span>· unblocked it</span>{/if}
@@ -494,9 +515,9 @@
   <div class="mt-6 border-t border-stone-200 pt-4 dark:border-stone-800">
     <p class="mb-2 text-sm">Discard this draft? Nothing was sent.</p>
     <div class="flex gap-2">
-      <Button variant="danger" busy={submission.pending('discard') && 'Discarding…'} disabled={submission.busy()} onclick={discard}
-        >Discard</Button
-      >
+      <Button variant="danger" busy={submission.pending('discard') && 'Discarding…'} disabled={submission.busy()} onclick={discard}>
+        Discard
+      </Button>
       <Button disabled={submission.busy()} onclick={() => (mode = 'view')}>Cancel</Button>
     </div>
   </div>
@@ -518,8 +539,10 @@
           variant="primary"
           type="submit"
           busy={submission.pending('reply') && 'Sending…'}
-          disabled={submission.busy() || reply.trim() === ''}>Send reply</Button
+          disabled={submission.busy() || reply.trim() === ''}
         >
+          Send reply
+        </Button>
       </div>
     </div>
   </form>
@@ -562,8 +585,10 @@
           variant="secondary"
           busy={submission.pending('ask-agent') && 'Asking…'}
           disabled={submission.busy() || notice.agent.disabled}
-          onclick={askAgent}>{notice.agent.label}</Button
+          onclick={askAgent}
         >
+          {notice.agent.label}
+        </Button>
       {:else}
         <Button variant="secondary" href={notice.agent.href}>{notice.agent.label}</Button>
       {/if}
@@ -575,8 +600,10 @@
         variant="secondary"
         busy={(submission.pending('retry-filing') || notice.retry.waiting) && 'Trying again…'}
         disabled={submission.busy() || notice.retry.waiting}
-        onclick={retryFiling}>{notice.retry.label}</Button
+        onclick={retryFiling}
       >
+        {notice.retry.label}
+      </Button>
     </div>
   {/if}
   <!-- Presses that end together share their time, so a reply is keyed by its place: replies only ever append, oldest first. -->
@@ -606,21 +633,25 @@
           variant={option.recommended ? 'primary' : 'secondary'}
           busy={submission.pending('pick-' + option.id) && 'Picking…'}
           disabled={submission.busy()}
-          onclick={() => pick(option.id)}>{option.label}</Button
+          onclick={() => pick(option.id)}
         >
+          {option.label}
+        </Button>
       {/each}
     {:else if can.markSent}
-      <Button variant="primary" busy={submission.pending('mark-sent') && 'Marking sent…'} disabled={submission.busy()} onclick={markSent}
-        >Mark sent</Button
-      >
+      <Button variant="primary" busy={submission.pending('mark-sent') && 'Marking sent…'} disabled={submission.busy()} onclick={markSent}>
+        Mark sent
+      </Button>
     {/if}
     {#if can.cancelInvite}
       <Button
         variant="danger"
         busy={submission.pending('cancel-invite') && 'Cancelling…'}
         disabled={submission.busy()}
-        onclick={cancelInvite}>Cancel invite</Button
+        onclick={cancelInvite}
       >
+        Cancel invite
+      </Button>
     {/if}
   </div>
   {#if item.reply_to}
@@ -649,9 +680,9 @@
       <div class="dg-card p-4">
         <textarea id="item-answer" class="dg-input min-h-24" bind:value={answer}></textarea>
         <div class="mt-3 flex justify-end">
-          <Button variant="primary" type="submit" busy={submission.pending('answer') && 'Answering…'} disabled={submission.busy()}
-            >Answer</Button
-          >
+          <Button variant="primary" type="submit" busy={submission.pending('answer') && 'Answering…'} disabled={submission.busy()}>
+            Answer
+          </Button>
         </div>
       </div>
     </form>

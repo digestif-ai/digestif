@@ -201,14 +201,14 @@ test('opening a New question makes it Read; Archive takes it out of the Inbox an
   await expect(page.getByTestId('item-subline')).toContainText('Read');
   await expect(page.getByTestId('item-answer')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Not for me' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  // DIG-946: with nothing else to do with it, Archive is a labeled button, not in an unnamed menu.
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Archive' }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await page.goto('/inbox?state=archived');
   await row(page, 'eval sets').getByRole('link').first().click();
   await expect(page.getByTestId('item-subline')).toContainText('Archived');
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Move to Inbox' }).click();
+  await page.getByRole('button', { name: 'Move to Inbox' }).click();
   await expect(page.getByTestId('item-subline')).toContainText('Read');
 });
 
@@ -297,8 +297,7 @@ test('work links what the review names, and Archive takes it out of the Inbox (I
     'https://github.com/digestif-ai/digestif/issues/312'
   );
   await expect(page.getByRole('button', { name: 'Acknowledge' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('button', { name: 'Archive' }).click();
   await expect(page).toHaveURL(/\/inbox$/);
 });
 
@@ -400,7 +399,6 @@ const reply = async (page: import('@playwright/test').Page, id: string, words: s
   await page.getByRole('button', { name: 'Send reply' }).click();
   await expect(page.getByTestId('item-answer').last()).toContainText(words);
 };
-const replyItem = (page: import('@playwright/test').Page) => page.getByRole('menuitem', { name: 'Reply' });
 
 test('a notice from a member is replied to from its menu, and the reply joins the notice (DIG-477, ISS-88476)', async ({ page }) => {
   await reply(page, 'itm-cy-notice', 'Thanks, I will update my branch.');
@@ -412,8 +410,9 @@ test('a notice from a member is replied to from its menu, and the reply joins th
 test('a question is answered, not replied to (DIG-477)', async ({ page }) => {
   await page.goto('/inbox/itm-question');
   await expect(page.getByRole('button', { name: 'Answer', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await expect(replyItem(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reply' })).toHaveCount(0);
 });
 
 test("an item from a member's agent takes a reply too (DIG-477)", async ({ page }) => {
@@ -426,8 +425,17 @@ test("an item from a member's agent takes a reply too (DIG-477)", async ({ page 
 test("the node's own notice takes no reply (DIG-477)", async ({ page }) => {
   await page.goto('/inbox/itm-repositories');
   await expect(page.getByTestId('item-subline')).toContainText('from your node');
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await expect(replyItem(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reply' })).toHaveCount(0);
+});
+
+test('a Could not file notice shows Move to Inbox and Mark unread as labeled buttons, with no unnamed menu (DIG-946)', async ({ page }) => {
+  await page.goto('/inbox/itm-unfiled');
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Move to Inbox' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Mark unread' }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
 });
 
 // DIG-484: the could_not_run notice says why on its page, and its button opens the nightly note's log,
