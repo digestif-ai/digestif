@@ -284,7 +284,7 @@ describe('a notice that needs the member (DIG-355)', () => {
       subject: ItemSubject.Repositories,
       voice: Voice.Node,
       author: mine,
-      title: '1 new repository waits for you on your machine.',
+      title: '1 repository waits for you on your machine.',
       detail: 'Decide whether Digestif may read it. Nothing is read until you say so.',
       local: true,
       path: '/settings/repositories/edit',

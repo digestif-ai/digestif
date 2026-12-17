@@ -3,8 +3,8 @@
    line off the machine says only what the circle could already know. They are the digest's
    "On your machine" section:
 
-   - New repositories: a scan found repositories that wait undecided. Only the count of the ones
-     not told before, never a name.
+   - New repositories: a scan found repositories not told before. The count of every one that
+     waits undecided, never a name (DIG-944).
    - A note waiting: a note waits for the member to approve, the first one in its own words while
      Onboarding, any other while Active.
    - A run that failed: the day's last try at a note failed, or a note could not be checked or sent.
@@ -29,7 +29,27 @@ let k_pause = "digest_told_pause_warning"
    once that no longer holds ([resolved]). *)
 type line = { text : string; tell : unit -> unit; about : string }
 
-(* Undecided repositories found after the last ones told, counted. *)
+(* DIG-944: the one repositories notice counts every repository that waits undecided, so it says
+   the whole job: a scan that finds repositories not told before supersedes it with a notice New
+   again ([raise_notices]), deciding one revises its count in place ([sync_repositories]), and it
+   clears once none waits ([resolved]). [k_repositories] holds the newest found_at told, so each
+   repository makes the notice New once. *)
+let repositories_subject = "repositories"
+
+let undecided_repositories (log : Log.t) =
+  match
+    Log.rows log
+      "SELECT COUNT(*) FROM ui_repositories WHERE status = 'undecided'" []
+  with
+  | [ [| n |] ] -> Some (Log.int n)
+  | _ -> None
+
+let repositories_title = function
+  | 1 -> "1 repository waits for you on your machine."
+  | n -> Printf.sprintf "%d repositories wait for you on your machine." n
+
+(* Undecided repositories found after the last ones told: the notice is raised again, counting
+   every one that waits. *)
 let repositories (log : Log.t) =
   let after = Store.config log k_repositories in
   match
@@ -39,18 +59,13 @@ let repositories (log : Log.t) =
       [ Log.opt after; Log.opt after ]
   with
   | [ [| n; latest |] ] when Log.int n > 0 ->
-      let n = Log.int n in
+      let all =
+        Option.value (undecided_repositories log) ~default:(Log.int n)
+      in
       Some
         {
-          about =
-            Option.value after ~default:""
-            ^ "|"
-            ^ Option.value (Log.text_opt latest) ~default:"";
-          text =
-            (if n = 1 then "1 new repository waits for you on your machine."
-             else
-               Printf.sprintf
-                 "%d new repositories wait for you on your machine." n);
+          about = "";
+          text = repositories_title all;
           tell =
             (fun () ->
               Option.iter
@@ -313,7 +328,8 @@ let k_about id = "digest_notice_about:" ^ id
 let words s = List.filter (( <> ) "") (String.split_on_char ' ' s)
 
 (* Whether what a notice of [subject] told of, [about], no longer holds: the notes it told of were
-   approved or dismissed, the problems closed, the repositories decided, the note it warned of went
+   approved or dismissed, the problems closed, no repository waits undecided (DIG-944: the
+   repositories notice counts them all, whatever it was raised for), the note it warned of went
    out or its 30 days began again. A pause warning stays open once the pause lands: the member is no
    longer Active then, and what it warned of happened. A notice raised before [about] was kept has
    none, and clears from the state now: no note waits, no problem on a note's job is open, no
@@ -322,23 +338,6 @@ let resolved ?halt (log : Log.t) ~now subject about =
   let open_problems () =
     Api.Problems.open_note_problems log
     |> List.map (fun (p : Store.Problems.problem) -> p.p_id)
-  in
-  let undecided ~after ~latest =
-    match
-      Log.rows log
-        "SELECT COUNT(*) FROM ui_repositories WHERE status = 'undecided' AND \
-         (? IS NULL OR ? = '' OR found_at > ?) AND (? IS NULL OR found_at <= \
-         ?)"
-        [
-          Log.opt after;
-          Log.opt after;
-          Log.opt after;
-          Log.opt latest;
-          Log.opt latest;
-        ]
-    with
-    | [ [| n |] ] -> Some (Log.int n)
-    | _ -> None
   in
   match (subject, about) with
   | "note_ready", about ->
@@ -373,16 +372,7 @@ let resolved ?halt (log : Log.t) ~now subject about =
       match Store.Pause.next log ~now with
       | None -> true
       | Some (n, from, _) -> Printf.sprintf "%s@%.0f" n.n_id from <> about)
-  | "repositories", Some about -> (
-      match String.index_opt about '|' with
-      | None -> false
-      | Some i -> (
-          let after = String.sub about 0 i in
-          let latest = String.sub about (i + 1) (String.length about - i - 1) in
-          match undecided ~after:(Some after) ~latest:(Some latest) with
-          | Some n -> n = 0
-          | None -> false))
-  | "repositories", None -> undecided ~after:None ~latest:None = Some 0
+  | "repositories", _ -> undecided_repositories log = Some 0
   | "inbox_agent_failed", _ -> reading_problems log = []
   | "mail_stopped", about -> Digestif_daily.Mail_stopped.unsealable log <> about
   | "folder_access", Some dir -> Folder_access.resolved log dir
@@ -506,6 +496,46 @@ let sync_skipped (node : Node.t) ~now =
     in
     if told_now then Skipped.set_told log t
 
+(* DIG-944: at most one repositories notice is open, and its title counts what waits now. The newest
+   open one is kept, its count revised in place and never New again; any other is settled as
+   resolved, so notices raised one per scan before DIG-944 collapse into one on the first pass. A
+   scan finding repositories not told before settles it too, and raises one New again. *)
+let open_repositories (log : Log.t) =
+  Log.rows log
+    "SELECT id, title, detail FROM ui_items WHERE kind = 'notice' AND voice = \
+     'node' AND subject = ? AND done IS NULL ORDER BY created_at DESC, rowid \
+     DESC"
+    [ Log.s repositories_subject ]
+  |> List.filter_map (function
+    | [| id; title; detail |] ->
+        Some (Log.text id, Log.text title, Log.text_opt detail)
+    | _ -> None)
+
+let settle_repositories (log : Log.t) ~now ids =
+  List.iter
+    (fun id ->
+      Store.Items.settle log ~read:true id ~why:"resolved"
+        ~at:(Time_fmt.of_unix now))
+    ids
+
+let sync_repositories (node : Node.t) ~now =
+  let log = node.log in
+  match (open_repositories log, undecided_repositories log) with
+  | [], _ | _, (None | Some 0) -> ()
+  | (id, title', detail) :: rest, Some n ->
+      let title = repositories_title n in
+      (if title <> title' then
+         let detail =
+           match detail with
+           | Some d when d <> "" -> d
+           | _ ->
+               Option.value
+                 (Item.notice_instruction repositories_subject)
+                 ~default:""
+         in
+         Store.Items.revise log id ~title ~detail ~fresh:false);
+      settle_repositories log ~now (List.map (fun (id, _, _) -> id) rest)
+
 (* ISS-85467: the streak's notice says the newest failure. While a problem in reading is open its
    words follow the newest report, revised in place and never New again; once none is open the
    streak is over, and the next failure raises a notice of its own. *)
@@ -571,6 +601,7 @@ let sync_send_invites (node : Node.t) ~now =
 let raise_notices (node : Node.t) ~now =
   clear_notices node ~now;
   sync_skipped node ~now;
+  sync_repositories node ~now;
   sync_agent_failed node;
   sync_send_invites node ~now;
   let c = Api.ctx_of node in
@@ -587,6 +618,11 @@ let raise_notices (node : Node.t) ~now =
       in
       match Api.Inbox.raise_notice c ~subject ~title:l.text ?detail () with
       | Ok id ->
+          if subject = repositories_subject then
+            settle_repositories node.log ~now
+              (List.filter_map
+                 (fun (o, _, _) -> if o = id then None else Some o)
+                 (open_repositories node.log));
           Store.set_config node.log (k_about id) l.about;
           l.tell ()
       | Error e ->

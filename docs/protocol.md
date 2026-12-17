@@ -720,7 +720,7 @@ wire carries only what was sent, so words the member took out never reach a read
 | `note_ready`, `pause_coming` | notice, each saying only what the digest line it replaces says | the node | the member alone |
 | `mail_stopped` | notice: "Your mail has stopped", its detail naming the mailing relay and what lifts it; raised when no mail can be sealed to that relay (The digest, When the digest stops), settled once a digest can be | the node | the member alone |
 | `could_not_run` | notice: "Digestif could not run today.", its detail why in the member's words and then where it happened; raised once the date is over with no note, its last try failed, or when a note could not be checked or sent, told once for each problem and settled once the problems it told of close; its `path` the nightly note's log, `/settings/note-log` | the node | the member alone, and local |
-| `repositories` | notice | the node | the member alone, and local |
+| `repositories` | notice: how many repositories wait undecided (`9 repositories wait for you on your machine.`), never a name; one at a time, raised New again when a scan finds repositories not told before, its count revised in place as they are decided, settled once none waits; its `path` `/settings/repositories/edit?status=undecided` | the node | the member alone, and local |
 | `folder_access` | notice: "Digestif cannot open <folder>, where <n> of your session projects are", one per folder (Folder access, docs/design.md) | the node | the member alone, and local |
 | `skipped_projects` | notice: how many projects the newest reading did not read, and each folder it could not judge with why, leaving out a folder a `folder_access` notice already tells of | the node | the member alone, and local |
 | `inbox_agent_failed` | notice: "Your Inbox agent's last run failed.", its detail the error in the member's words; one a failure streak, reworded in place by a later failure of it, settled once a run succeeds; its `path` the run's log, `/settings/inbox-agent/log` | the node | the member alone, and local |
@@ -1278,7 +1278,7 @@ is Read and stays on the Inbox page only.
   (A digest fits one append).
 - A notice carries `acknowledge`, one answer link that writes its Acknowledge (Items, Picks).
 - A local item never leaves the machine as an envelope, so nothing can answer it from the mail: the
-  digest carries its title, which says only a count (`1 new repository waits for you on your
+  digest carries its title, which says only a count (`1 repository waits for you on your
   machine.`), with `page` and no link. A `folder_access` notice's own title names its folder, so the
   digest carries it under a title its subject fixes, `Digestif cannot read some of your sessions on
   your machine.`, which names nothing. A `could_not_run` notice says why in its `detail` alone, and
@@ -1305,13 +1305,13 @@ is Read and stays on the Inbox page only.
   folders skipped for the same reasons are told once; a folder or reason not told before makes it
   New again; a reading that skips nothing settles it by itself.
 - **Ask your agent** hands such a notice to the member's agent as one plain-text message, with the
-  member's Inbox prompt above it. For a "1 new repository" notice it reads, line for line:
+  member's Inbox prompt above it. For a "1 repository" notice it reads, line for line:
 
   ```
   The member asks you about one notice in their Inbox.
   Item id: item-3f9c...
   Kind: notice
-  Title: 1 new repository waits for you on your machine.
+  Title: 1 repository waits for you on your machine.
   What the member does there: Decide whether Digestif may read it. Nothing is read until you say so.
   Page: /settings/repositories/edit?status=undecided
   Address, on the member's machine: http://127.0.0.1:7420/settings/repositories/edit?status=undecided
@@ -1340,7 +1340,12 @@ Inbox item or a section in it. **What the digest said On your machine is a notic
 new repositories waiting (local), a note ready to approve (`note_ready`), a run that could not
 (`could_not_run`, local) and a pause coming (`pause_coming`), each raised once, on the day it happens, in
 the words the line had, each saying only what the circle could already know (a count and never a
-name; never the kind of failure, which a `could_not_run` says on the machine alone). **Came in** and **Went out** give each note one line, its
+name; never the kind of failure, which a `could_not_run` says on the machine alone). New
+repositories is one notice, like the projects a reading skipped: the newest scan's replaces the one
+before. A scan that finds repositories not told before settles the open one and raises one New
+again whose title counts every repository waiting undecided, so the digest carries that count once,
+on the day they are found, and never a name. Deciding one revises the count in place, and the
+notice settles by itself once none waits. **Came in** and **Went out** give each note one line, its
 author and the note's first line of content, the line the Feed previews, never a bare heading: a
 note holding only headings reads `an empty note.`, and a status note says what its status means.
 The **On your machine** section keeps the lines that are not

@@ -102,7 +102,7 @@ test('Cancel drops every staged change, and a removed author is gone after Save'
 test('the New repositories notice opens the page under Undecided and leaves once none waits', async ({ page }) => {
   test.skip(process.env['DIGESTIF_NODE'] !== undefined, 'the node keeps items from ISS-52609; the mock plays them');
   await page.goto('/inbox');
-  const row = page.getByTestId('item-row').filter({ hasText: /new repositor/i });
+  const row = page.getByTestId('item-row').filter({ hasText: /repositor(y|ies) waits? for you/i });
   await expect(row).toHaveCount(1);
   await row.getByRole('link').first().click();
   await page.getByRole('link', { name: 'Open on your machine' }).click();
@@ -118,7 +118,7 @@ test('the New repositories notice opens the page under Undecided and leaves once
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Undecided 0' })).toBeVisible();
   await page.goto('/inbox');
-  await expect(page.getByTestId('item-row').filter({ hasText: /new repositor/i })).toHaveCount(0);
+  await expect(page.getByTestId('item-row').filter({ hasText: /repositor(y|ies) waits? for you/i })).toHaveCount(0);
 });
 
 // The Undecided view (DES-37153, settings-repositories-undecided): where the New repositories item

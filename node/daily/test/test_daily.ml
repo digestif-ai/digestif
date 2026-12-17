@@ -1374,7 +1374,7 @@ let on_your_machine () =
   let c = make_circle () in
   ready c;
   let told = ref 0 in
-  let line = "2 new repositories wait for you on your machine." in
+  let line = "2 repositories wait for you on your machine." in
   let machine ~now:_ : Daily_digest.machine =
     {
       paused = true;

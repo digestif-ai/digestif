@@ -224,7 +224,7 @@ export class MockItems {
     const stored = this.items.filter((x) => x.subject !== ItemSubject.Repositories);
     const held = this.items.find((x) => x.subject === ItemSubject.Repositories);
     if (n === 0 || held === undefined) return stored;
-    held.title = n === 1 ? 'A new repository waits on your machine' : String(n) + ' new repositories wait on your machine';
+    held.title = n === 1 ? '1 repository waits for you on your machine.' : String(n) + ' repositories wait for you on your machine.';
     return [held, ...stored];
   }
 

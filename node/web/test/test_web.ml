@@ -1472,6 +1472,7 @@ let digest_lines () =
   let has t = List.exists (fun l -> contains l t) (texts ()) in
   (* Start from nothing to tell. *)
   Log.exec log "DELETE FROM ui_problems" [];
+  Log.exec log "UPDATE ui_repositories SET status = 'approved'" [];
   S.set log "paused";
   tell ();
   let undecided id at =
@@ -1482,8 +1483,8 @@ let digest_lines () =
   in
   undecided "r1" (real -. 60.);
   Alcotest.(check bool)
-    "one new repository" true
-    (List.mem "1 new repository waits for you on your machine." (texts ()));
+    "one repository" true
+    (List.mem "1 repository waits for you on your machine." (texts ()));
   Alcotest.(check (option string))
     "repositories point at the Repositories page"
     (Some "/settings/repositories/edit?status=undecided")
@@ -1492,12 +1493,12 @@ let digest_lines () =
     "named by no line" false
     (List.exists (fun l -> contains l "prototype") (texts ()));
   tell ();
-  Alcotest.(check bool) "told once" false (has "new repositor");
+  Alcotest.(check bool) "told once" false (has "repositor");
   undecided "r2" (real -. 30.);
   undecided "r3" (real -. 20.);
   Alcotest.(check bool)
-    "only the new ones counted" true
-    (List.mem "2 new repositories wait for you on your machine." (texts ()));
+    "new ones count every one that waits" true
+    (List.mem "3 repositories wait for you on your machine." (texts ()));
   tell ();
   (* A run that failed: a problem opened on a note's job, once, its kind kept here. *)
   ignore
@@ -19617,9 +19618,93 @@ let skipped_json () =
     (Result.is_error
        (Skipped.of_json (Yojson.Safe.from_string {|{"projects":-1}|})))
 
-(* ISS-71859: the rest of what clears a notice from the node. Repositories clear once the ones
-   it counted are decided, read against the range it stored, the empty start on a fresh node
-   included. A pause warning stays open once the pause lands. A notice raised before what it told
+(* DIG-944: the repositories notice is one job, told once. Two scans on two days, each finding a
+   repository, leave one open notice counting both, New again for the second; deciding both
+   clears it. Notices raised one per scan before it collapse into one on the next pass. *)
+let repositories_notice_one_job () =
+  let n = demo () in
+  let log = n.Node.log in
+  let module L = Digest_lines in
+  let real = Unix.gettimeofday () in
+  let day = 86400. in
+  Log.exec log "UPDATE ui_repositories SET status = 'approved'" [];
+  L.raise_notices n ~now:real;
+  let open_ () =
+    Log.rows log
+      "SELECT id, title, read_at FROM ui_items WHERE subject = 'repositories' \
+       AND done IS NULL"
+      []
+    |> List.map (function
+      | [| id; title; read_at |] ->
+          (Log.text id, Log.text title, Log.text_opt read_at)
+      | _ -> Alcotest.fail "a row")
+  in
+  let undecided id at =
+    Log.exec log
+      "INSERT INTO ui_repositories (id, organization_id, name, status, \
+       found_at, paths) VALUES (?, 'acme-labs', ?, 'undecided', ?, '[]')"
+      Log.[ s id; s ("prototype-" ^ id); s (Time_fmt.of_unix at) ]
+  in
+  let decide id =
+    Log.exec log "UPDATE ui_repositories SET status = 'approved' WHERE id = ?"
+      [ Log.s id ]
+  in
+  Alcotest.(check int) "none to start" 0 (List.length (open_ ()));
+  undecided "d1" (real -. 60.);
+  L.raise_notices n ~now:real;
+  let first =
+    match open_ () with
+    | [ (id, "1 repository waits for you on your machine.", _) ] -> id
+    | _ -> Alcotest.fail "one notice, counting one"
+  in
+  Store.Items.read log first ~at:(Time_fmt.of_unix real);
+  undecided "d2" (real +. day -. 60.);
+  L.raise_notices n ~now:(real +. day);
+  (match open_ () with
+  | [ (id, title, read_at) ] ->
+      Alcotest.(check bool) "a notice of its own" true (id <> first);
+      Alcotest.(check string)
+        "counting both" "2 repositories wait for you on your machine." title;
+      Alcotest.(check (option string)) "New again" None read_at
+  | l -> Alcotest.failf "one open notice, not %d" (List.length l));
+  L.raise_notices n ~now:(real +. day);
+  Alcotest.(check int) "told once" 1 (List.length (open_ ()));
+  decide "d1";
+  L.raise_notices n ~now:(real +. day);
+  Alcotest.(check (list string))
+    "its count follows"
+    [ "1 repository waits for you on your machine." ]
+    (List.map (fun (_, t, _) -> t) (open_ ()));
+  decide "d2";
+  L.raise_notices n ~now:(real +. day);
+  Alcotest.(check int)
+    "cleared once both are decided" 0
+    (List.length (open_ ()));
+  (* Notices standing from before DIG-944, one per scan, collapse into one. *)
+  undecided "d3" (real -. 30.);
+  undecided "d4" (real -. 20.);
+  let c = Api.ctx_of n in
+  List.iter
+    (fun title ->
+      ignore
+        (ok
+           (Api.Inbox.raise_notice c ~subject:"repositories" ~title
+              ?detail:(Item.notice_instruction "repositories")
+              ())))
+    [
+      "1 new repository waits for you on your machine.";
+      "1 new repository waits for you on your machine.";
+    ];
+  Log.set_config log L.k_repositories (Time_fmt.of_unix real);
+  Alcotest.(check int) "two standing" 2 (List.length (open_ ()));
+  L.raise_notices n ~now:(real +. day);
+  Alcotest.(check (list string))
+    "one, counting both"
+    [ "2 repositories wait for you on your machine." ]
+    (List.map (fun (_, t, _) -> t) (open_ ()))
+
+(* ISS-71859: the rest of what clears a notice from the node. Repositories clear once none waits
+   undecided, and count every one that waits (DIG-944). A pause warning stays open once the pause lands. A notice raised before what it told
    of was kept clears from the state now. Settling uses the pass's own time and drops what the
    notice told of. *)
 let inbox_node_notices_settle () =
@@ -19689,9 +19774,7 @@ let inbox_node_notices_settle () =
     "Decide whether Digestif may read it. Nothing is read until you say so."
     (s "detail" (item first));
   Alcotest.(check (option string))
-    "the range starts empty"
-    (Some ("|" ^ Time_fmt.of_unix (real -. 60.)))
-    (about first);
+    "it tells of every one that waits" (Some "") (about first);
   L.raise_notices n ~now:real;
   status "New while it waits undecided" "new" first;
   decide "f1";
@@ -19705,17 +19788,26 @@ let inbox_node_notices_settle () =
      with
     | [ [| d |] ] -> Log.text_opt d
     | _ -> None);
-  (* A later one, counted after the last told: one found before that range is not its own. *)
+  (* A later one: one found before the last told raises nothing new, but is counted, and the notice
+     clears only once every one is decided. DIG-944 *)
   undecided "f2" (real -. 30.);
   L.raise_notices n ~now:real;
   let second = raised "repositories" in
   undecided "f0" (real -. 90.);
   L.raise_notices n ~now:real;
-  status "New while the one it counted waits" "new" second;
+  status "New while one waits" "new" second;
+  Alcotest.(check string)
+    "counted in place" "2 repositories wait for you on your machine."
+    (s "title" (item second));
   decide "f2";
   L.raise_notices n ~now:real;
-  resolved "settled once the one in its range is decided" second;
+  status "open while another waits" "new" second;
+  Alcotest.(check string)
+    "its count follows" "1 repository waits for you on your machine."
+    (s "title" (item second));
   decide "f0";
+  L.raise_notices n ~now:real;
+  resolved "settled once every one is decided" second;
   (* A pause warning stays once the pause lands. *)
   let added text =
     let before = List.map (fun (w : N.note) -> w.n_id) (N.waiting log) in
@@ -21212,6 +21304,8 @@ let () =
           Alcotest.test_case "the Paused ask" `Quick paused_ask;
           Alcotest.test_case "the digest's lines without an ask" `Quick
             digest_lines;
+          Alcotest.test_case "the repositories notice is one job" `Quick
+            repositories_notice_one_job;
           Alcotest.test_case "the Send invite notice" `Quick send_invite_notice;
           Alcotest.test_case "Cancel invite on the Send invite notice" `Quick
             cancel_invite_notice;
