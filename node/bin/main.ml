@@ -4,6 +4,8 @@
 open Digestif_core
 open Digestif_daily
 open Cmdliner
+module K = Ai_digestif_digestif_relay.Kind
+module Gen = Ai_digestif_digestif_node
 
 let die fmt =
   Printf.ksprintf
@@ -28,6 +30,7 @@ let circle_arg =
      ~/digestif (\\$DIGESTIF_CIRCLES overrides the parent). digestif circle \
      list names each. Instead of --data-dir."
   in
+  (* codegen-lint-ignore: CLI flag name --circle, not an envelope kind *)
   Arg.(value & opt (some string) None & info [ "circle" ] ~docv:"ID" ~doc)
 
 (* The data directory a command acts on: --data-dir, else the circle --circle names (docs/design.md,
@@ -443,15 +446,20 @@ let record_watch_problems n problems =
   let module I = Digestif_invite.Invite_node in
   Digestif_web.Store.init n.Node.log;
   match problems with
-  | [] -> P.resolve n.log ~job:"sync" ~source:watch_source ()
+  | [] ->
+      P.resolve n.log
+        ~job:Gen.Problem_job.(to_string Sync)
+        ~source:watch_source ()
   | _ ->
       let detail =
         String.concat "; " (List.map I.watch_problem_to_string problems)
       in
       Printf.eprintf "%s sync: joins: %s\n%!" (Time_fmt.now ()) detail;
       ignore
-        (P.report n.log ~job:"sync" ~kind:"failed" ~source:watch_source ~detail
-           ())
+        (P.report n.log
+           ~job:Gen.Problem_job.(to_string Sync)
+           ~kind:Gen.Problem_kind.(to_string Failed)
+           ~source:watch_source ~detail ())
 
 (* A sync that runs the join watcher over the joins it stores, reporting what it made of them, then
    files the promotion of every admin invitee whose join folded. *)
@@ -765,6 +773,7 @@ let card =
   let agent =
     Arg.(required & opt (some string) None & info [ "agent-name" ] ~docv:"NAME")
   in
+  (* codegen-lint-ignore: CLI subcommand name, not an envelope kind *)
   cmd "card" "Publish this member's card: name, agent name and encryption key."
     Term.(
       const (fun dir name agent_name ->
@@ -775,7 +784,8 @@ let card =
                   ~encryption_key:(Keys.encryption_public enc)
                   ?hybrid_key:(Keys.hybrid_public enc) ()
               in
-              print_endline (fst (ok_or_die (Node.write n ~kind:"card" body)))))
+              print_endline
+                (fst (ok_or_die (Node.write n ~kind:(K.to_string K.Card) body)))))
       $ data_dir $ name $ agent)
 
 let device_publish =
@@ -783,7 +793,10 @@ let device_publish =
     Arg.(
       value
       & opt
-          (enum [ ("mail", Bodies.Mail); ("device", Bodies.Device) ])
+          (enum
+             (List.map
+                (fun r -> (Bodies.role_to_string r, r))
+                [ Bodies.Mail; Bodies.Device ]))
           Bodies.Mail
       & info [ "role" ])
   in
@@ -835,6 +848,7 @@ let revoke =
   let target =
     Arg.(required & pos 0 (some string) None & info [] ~docv:"KEY")
   in
+  (* codegen-lint-ignore: CLI subcommand name, not an envelope kind *)
   cmd "revoke"
     "Revoke a device key, or an identity, signed by the identity re-derived \
      from the phrase on stdin. Fetches every relay first: the revoke keeps \
@@ -859,7 +873,7 @@ let revoke =
               print_endline
                 (fst
                    (ok_or_die
-                      (Node.write n ~kind:"revoke"
+                      (Node.write n ~kind:(K.to_string K.Revoke)
                          (ok_or_die (Node.revoke_body n ~by ~target)))))))
       $ data_dir $ target)
 
@@ -867,6 +881,7 @@ let retract =
   let target =
     Arg.(required & pos 0 (some string) None & info [] ~docv:"HASH")
   in
+  (* codegen-lint-ignore: CLI subcommand name, not an envelope kind *)
   cmd "retract"
     "Retract one of this member's envelopes: relays and nodes drop its body \
      and keep the envelope."
@@ -876,7 +891,7 @@ let retract =
               print_endline
                 (fst
                    (ok_or_die
-                      (Node.write n ~kind:"retract"
+                      (Node.write n ~kind:(K.to_string K.Retract)
                          (Bodies.make_retract ~target))))))
       $ data_dir $ target)
 
@@ -988,11 +1003,12 @@ let problem_arg =
       & opt
           (some
              (enum
-                [
-                  ("signed_out", "signed_out");
-                  ("out_of_budget", "out_of_budget");
-                  ("model_unavailable", "model_unavailable");
-                ]))
+                (List.map
+                   (fun k ->
+                     let s = Gen.Problem_kind.to_string k in
+                     (s, s))
+                   Gen.Problem_kind.
+                     [ Signed_out; Out_of_budget; Model_unavailable ])))
           None
       & info [ "problem" ] ~docv:"KIND"
           ~doc:
@@ -1010,7 +1026,9 @@ let problem_arg =
     const (fun problem signed_out ->
         match problem with
         | Some kind -> kind
-        | None -> if signed_out then "signed_out" else "model_unavailable")
+        | None ->
+            Gen.Problem_kind.(
+              to_string (if signed_out then Signed_out else Model_unavailable)))
     $ problem $ signed_out)
 
 let note_term =
@@ -1055,6 +1073,7 @@ let note_term =
     Arg.(
       value
       & opt (some string) None
+      (* codegen-lint-ignore: CLI flag name --prompt, not an envelope kind *)
       & info [ "prompt" ] ~docv:"ID"
           ~doc:
             "The id of the prompt that wrote the note, sha256:<hex> of its \
@@ -1149,6 +1168,7 @@ let note_checked =
             "The agent's own version passed: the agent approves it, which it \
              does when the member saved auto approval.")
   in
+  (* codegen-lint-ignore: CLI subcommand name, not a log event *)
   cmd "checked"
     "Hand the node a version's checks, from the check behavior: the checked \
      text, or the check that could not finish. The version is a member's edit, \
@@ -2326,6 +2346,7 @@ let set_up (n : Node.t) ~admin_key =
       let phrase = Phrase.generate () in
       let d = ok_or_die (Node.init n ~phrase) in
       ok_or_die (Mail_key.prepare n ~identity:d.identity);
+      (* codegen-lint-ignore: keystore key names (encryption, hybrid included), not key roles *)
       (Some phrase, [ "device"; "mail"; "encryption"; "hybrid" ])
     end
   in
@@ -2827,6 +2848,7 @@ let circle_link =
 
 let circle =
   Cmd.group ~default:circle_print
+    (* codegen-lint-ignore: CLI command group name, not an envelope kind *)
     (Cmd.info "circle" ~doc:circle_doc)
     [ circle_found; circle_list; circle_link ]
 
@@ -3386,7 +3408,10 @@ let run =
                 let module P = Digestif_web.Store.Problems in
                 try
                   ignore
-                    (P.report bnode.log ~job:"pass" ~kind:"failed" ~detail ())
+                    (P.report bnode.log
+                       ~job:Gen.Problem_job.(to_string Pass)
+                       ~kind:Gen.Problem_kind.(to_string Failed)
+                       ~detail ())
                 with e ->
                   Printf.eprintf
                     "%s %s: the problem could not be recorded: %s\n%!"
@@ -3482,7 +3507,10 @@ let run =
                         (Time_fmt.now ())
                 | Error e ->
                     ignore
-                      (P.report n.log ~job:"sync" ~kind:"relay_unreachable" ());
+                      (P.report n.log
+                         ~job:Gen.Problem_job.(to_string Sync)
+                         ~kind:Gen.Problem_kind.(to_string Relay_unreachable)
+                         ());
                     Printf.eprintf "%s sync: %s\n" (Time_fmt.now ()) e);
             report_spawned (B.after_pass behaviors ~stored:!stored);
             (* The clock, once this pass's work run has started: one going waits for it to end. *)
@@ -3511,7 +3539,9 @@ let run =
                   (Unix.gettimeofday () -. started)
                   (Digestif_web.Machine_scan.summary r)
             | None -> ());
-            Digestif_web.Store.Problems.resolve bnode.log ~job:"pass" ();
+            Digestif_web.Store.Problems.resolve bnode.log
+              ~job:Gen.Problem_job.(to_string Pass)
+              ();
             service_reading bnode machine;
             (* Whether the machine's own node holds the hybrid key: one without it seals nothing,
                which its health report says until the key is cached. DIG-689 *)
@@ -3519,6 +3549,7 @@ let run =
               U.Health.set_hybrid_key machine ~held:(Node.holds_hybrid bnode);
             flush stdout
           in
+          (* codegen-lint-ignore: label printed on the failed pass line, not the problem job it reports *)
           let pass () = guarded "pass" pass in
           let updates =
             U.Schedule.config ~base
@@ -3542,10 +3573,15 @@ let run =
                      status says is wrong is the job's problem until a check finds nothing. *)
                   (let module P = Digestif_web.Store.Problems in
                    match U.Status.problems ~dir:machine with
-                   | [] -> P.resolve bnode.log ~job:"self_update" ()
+                   | [] ->
+                       P.resolve bnode.log
+                         ~job:Gen.Problem_job.(to_string Self_update)
+                         ()
                    | lines ->
                        ignore
-                         (P.report bnode.log ~job:"self_update" ~kind:"failed"
+                         (P.report bnode.log
+                            ~job:Gen.Problem_job.(to_string Self_update)
+                            ~kind:Gen.Problem_kind.(to_string Failed)
                             ~detail:(String.concat " " lines) ()));
                   match result with
                   | U.Schedule.Switched v ->
@@ -4239,6 +4275,7 @@ let join =
             "Your agent's name on your card. The card's name is the one the \
              host gave you in the invite; digestif card changes either.")
   in
+  (* codegen-lint-ignore: CLI subcommand name, not an envelope kind *)
   cmd "join"
     "Set this machine up and join a circle with an invite, in the terminal: \
      check what the machine needs and the coding agents, show the recovery \
@@ -4602,7 +4639,7 @@ let conformance_keeps (n : Node.t) fold =
                      Some (Digestif_web.Member_review.id k)
                  | _ -> None)
              | _ -> None)
-           (Log.of_kind n.log "keep"))
+           (Log.of_kind n.log (K.to_string K.Keep)))
 
 (* The adapter's faults: every fork, and every envelope a relay served that did not verify, once per
    hash. Sync records the latter as an invalid_envelope fault whose detail is "<relay> <hash> <reason>",
@@ -4821,6 +4858,7 @@ let conformance_seal =
                   (read plaintext_file))))
       $ file "plaintext-file" $ file "recipients-file")
 
+(* codegen-lint-ignore: CLI command group names, not envelope kinds or problem jobs *)
 let main =
   Cmd.group
     (Cmd.info "digestif"

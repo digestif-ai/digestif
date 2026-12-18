@@ -1,7 +1,7 @@
 // Relay cases: run over HTTP against any relay URL configured with the test circle's root.
 import { keepBody, namedItemBody, pickBody, relayReleaseBody, releaseRecallBody, releaseRevocationBody, retractBody, revokeBody, summaryBody } from "../bodies.ts";
 import { jcs, type Json } from "../encoding.ts";
-import { envelopeHash, isCircleState, signEnvelope, verifyEnvelope, type Kind, type SignedEnvelope, type StoredEnvelope } from "../envelope.ts";
+import { envelopeHash, isCircleState, KIND, signEnvelope, verifyEnvelope, type Kind, type SignedEnvelope, type StoredEnvelope } from "../envelope.ts";
 import { accepted, check, equal, errorCodes, ok, refused, type Case } from "../harness.ts";
 import { Signer } from "../keys.ts";
 import { sendRaw } from "../request.ts";
@@ -40,6 +40,8 @@ async function hashes(world: World, url: string): Promise<Map<string, StoredEnve
 
 const NOT_ADMITTED = [401, 422];
 
+// codegen-lint-ignore: each case asserts the error codes and key roles a relay must answer as docs/protocol.md
+// writes them, never derived from generated code, so the suite cannot drift with the code it judges
 export const relayCases: Case<World>[] = [
   {
     id: "relay.circle.root",
@@ -159,8 +161,8 @@ export const relayCases: Case<World>[] = [
       const [m] = await world.members(["fork"], [world.relay(0)]);
       const device = m!.device;
       const epoch = await world.epoch();
-      const first = device.peek("summary", summaryBody(`fork first (${world.tag})`), epoch);
-      const second = device.peek("summary", summaryBody(`fork second (${world.tag})`), epoch);
+      const first = device.peek(KIND.summary, summaryBody(`fork first (${world.tag})`), epoch);
+      const second = device.peek(KIND.summary, summaryBody(`fork second (${world.tag})`), epoch);
       const client = world.client(world.relay(0), device);
       accepted(await client.append(first), "first envelope at seq 1");
       refused(await client.append(second), [422], "fork", "second envelope at seq 1");
@@ -190,12 +192,12 @@ export const relayCases: Case<World>[] = [
     async run(world) {
       const [m] = await world.members(["mail"], [world.relay(0)]);
       const mail = await world.addDevice(m!, "mail", [world.relay(0)]);
-      const choice = await world.post(world.host.device, "the choice", [world.relay(0)], "item", namedItemBody([m!.identity.key], "choice"));
+      const choice = await world.post(world.host.device, "the choice", [world.relay(0)], KIND.item, namedItemBody([m!.identity.key], "choice"));
       const item = envelopeHash(choice.envelope);
       const client = world.client(world.relay(0), mail);
       const epoch = await world.epoch();
       for (const seq of [5, 3, 4]) {
-        const pick = signEnvelope(mail.signer, { kind: "decision", body: pickBody(item, `option ${seq}`), seq, prev: item, epoch });
+        const pick = signEnvelope(mail.signer, { kind: KIND.decision, body: pickBody(item, `option ${seq}`), seq, prev: item, epoch });
         accepted(await client.append(pick), `mail key pick at seq ${seq}`);
       }
     },
@@ -276,17 +278,17 @@ export const relayCases: Case<World>[] = [
       const epoch = await world.epoch(url);
       const target = lost.key;
       const by = m!.identity;
-      const foreign = replacement.peek("revoke", revokeBody(by, target, { [lost.key]: lost.seq, [other!.device.key]: other!.device.seq }), epoch);
+      const foreign = replacement.peek(KIND.revoke, revokeBody(by, target, { [lost.key]: lost.seq, [other!.device.key]: other!.device.seq }), epoch);
       refused(await client.append(foreign), [422], "malformed", "a revoke whose after_seq names another member's device");
-      const bare = replacement.peek("revoke", { target, by: by.key, signature: by.sign(jcs({ target, by: by.key })) }, epoch);
+      const bare = replacement.peek(KIND.revoke, { target, by: by.key, signature: by.sign(jcs({ target, by: by.key })) }, epoch);
       refused(await client.append(bare), [422], "malformed", "a revoke with no after_seq");
       const identity = by.key;
-      const deviceAsMail = replacement.peek("revoke", revokeBody(by, identity, {}, { [lost.key]: [] }), epoch);
+      const deviceAsMail = replacement.peek(KIND.revoke, revokeBody(by, identity, {}, { [lost.key]: [] }), epoch);
       refused(await client.append(deviceAsMail), [422], "malformed", "a revoke whose mail_read names a device key");
-      const foreignMail = replacement.peek("revoke", revokeBody(by, target, { [lost.key]: lost.seq }, { [mail.key]: [] }), epoch);
+      const foreignMail = replacement.peek(KIND.revoke, revokeBody(by, target, { [lost.key]: lost.seq }, { [mail.key]: [] }), epoch);
       refused(await client.append(foreignMail), [422], "malformed", "a revoke whose mail_read names a mail key it does not stop");
       const noMailRead = { target, by: by.key, after_seq: { [lost.key]: lost.seq } };
-      const withoutMail = replacement.peek("revoke", { ...noMailRead, signature: by.sign(jcs(noMailRead)) }, epoch);
+      const withoutMail = replacement.peek(KIND.revoke, { ...noMailRead, signature: by.sign(jcs(noMailRead)) }, epoch);
       refused(await client.append(withoutMail), [422], "malformed", "a revoke with no mail_read");
     },
   },
@@ -348,7 +350,7 @@ export const relayCases: Case<World>[] = [
       const url = world.relay(0);
       const [admin, member] = await world.members(["keep admin", "kept member"], [url]);
       const body = keepBody([admin!.identity.key, member!.identity.key], world.tag);
-      const keep = admin!.device.next("keep", body, await world.epoch(url));
+      const keep = admin!.device.next(KIND.keep, body, await world.epoch(url));
       accepted(await world.client(url, admin!.device).append(keep), "the keep");
       const served = await world.client(url, member!.device).fetchAll();
       const got = served.find((s) => s.hash === envelopeHash(keep.envelope));
@@ -620,10 +622,10 @@ export const relayCases: Case<World>[] = [
       const [poster] = await world.members(["release revocation poster"], [url]);
       const client = world.client(url, poster!.device);
       const epoch = await world.epoch(url);
-      const bare = poster!.device.peek("release_revocation", { document: "not a list of signatures", signatures: "none" }, epoch);
+      const bare = poster!.device.peek(KIND.release_revocation, { document: "not a list of signatures", signatures: "none" }, epoch);
       refused(await client.append(bare), [422], "malformed", "a release_revocation whose signatures is not a list");
       const body = releaseRevocationBody(Signer.random(), `{"revoked_key":"conformance (${world.tag})"}`);
-      const revocation = poster!.device.next("release_revocation", body, epoch);
+      const revocation = poster!.device.next(KIND.release_revocation, body, epoch);
       accepted(await client.append(revocation), "a release_revocation signed by a key no relay knows");
       const hash = envelopeHash(revocation.envelope);
       const [newcomer] = await world.members(["release revocation newcomer"], [url]);
@@ -641,10 +643,10 @@ export const relayCases: Case<World>[] = [
       const [poster] = await world.members(["release recall poster"], [url]);
       const client = world.client(url, poster!.device);
       const epoch = await world.epoch(url);
-      const bare = poster!.device.peek("release_recall", { document: "not a list of signatures", signatures: "none" }, epoch);
+      const bare = poster!.device.peek(KIND.release_recall, { document: "not a list of signatures", signatures: "none" }, epoch);
       refused(await client.append(bare), [422], "malformed", "a release_recall whose signatures is not a list");
       const body = releaseRecallBody(Signer.random(), `{"version":"0.0.1","reason":"conformance (${world.tag})"}`);
-      const recall = poster!.device.next("release_recall", body, epoch);
+      const recall = poster!.device.next(KIND.release_recall, body, epoch);
       accepted(await client.append(recall), "a release_recall signed by a key no relay knows");
       const hash = envelopeHash(recall.envelope);
       const [newcomer] = await world.members(["release recall newcomer"], [url]);
@@ -662,13 +664,13 @@ export const relayCases: Case<World>[] = [
       const [poster] = await world.members(["relay release poster"], [url]);
       const client = world.client(url, poster!.device);
       const epoch = await world.epoch(url);
-      const bare = poster!.device.peek("relay_release", { document: "not a list of signatures", signatures: "none" }, epoch);
+      const bare = poster!.device.peek(KIND.relay_release, { document: "not a list of signatures", signatures: "none" }, epoch);
       refused(await client.append(bare), [422], "malformed", "a relay_release whose signatures is not a list");
-      const unsigned = poster!.device.peek("relay_release", { signatures: [] }, epoch);
+      const unsigned = poster!.device.peek(KIND.relay_release, { signatures: [] }, epoch);
       refused(await client.append(unsigned), [422], "malformed", "a relay_release with no document");
       const manifest = `{"format":"digestif-relay-release-v1","version":"0.0.1","notes":"conformance (${world.tag})"}`;
       const body = relayReleaseBody(Signer.random(), manifest);
-      const announcement = poster!.device.next("relay_release", body, epoch);
+      const announcement = poster!.device.next(KIND.relay_release, body, epoch);
       accepted(await client.append(announcement), "a relay_release signed by a key no relay knows");
       const hash = envelopeHash(announcement.envelope);
       const [newcomer] = await world.members(["relay release newcomer"], [url]);
@@ -686,8 +688,8 @@ export const relayCases: Case<World>[] = [
       const [poster] = await world.members(["signer set poster"], [url]);
       const client = world.client(url, poster!.device);
       const epoch = await world.epoch(url);
-      refused(await client.append(poster!.device.peek("signer_set", { document: "not a list of signatures", signatures: "none" }, epoch)), [422], "malformed", "a signer_set whose signatures is not a list");
-      refused(await client.append(poster!.device.peek("signer_set", { signatures: [] }, epoch)), [422], "malformed", "a signer_set with no document");
+      refused(await client.append(poster!.device.peek(KIND.signer_set, { document: "not a list of signatures", signatures: "none" }, epoch)), [422], "malformed", "a signer_set whose signatures is not a list");
+      refused(await client.append(poster!.device.peek(KIND.signer_set, { signatures: [] }, epoch)), [422], "malformed", "a signer_set with no document");
     },
   },
   {
@@ -707,13 +709,13 @@ export const relayCases: Case<World>[] = [
       const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
       const promotion = world.adminSet([...sitting, [third!, thirdKey]], all);
       try {
-        await world.post(world.host.device, "", [url], "signer_set", promotion);
+        await world.post(world.host.device, "", [url], KIND.signer_set, promotion);
         accepted(
           await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, early!.identity.key, [early!.device])),
           "the promoted admin's revoke of a member while seated",
         );
-        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, all));
-        accepted(await world.client(url, third!.device).append(third!.device.next("signer_set", promotion, await world.epoch(url))), "the promotion posted again");
+        await world.post(world.host.device, "", [url], KIND.signer_set, world.adminSet(sitting, all));
+        accepted(await world.client(url, third!.device).append(third!.device.next(KIND.signer_set, promotion, await world.epoch(url))), "the promotion posted again");
         refused(
           await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device])),
           NOT_ADMITTED,
@@ -723,7 +725,7 @@ export const relayCases: Case<World>[] = [
         check(!isRevoked(await circleOf(world, url), member!.identity.key), "the member is not revoked");
       } finally {
         // Leave the set the release signers, bound, whatever the relay folded, for every later case.
-        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, all, new Date(Date.now() + 1)));
+        await world.post(world.host.device, "", [url], KIND.signer_set, world.adminSet(sitting, all, new Date(Date.now() + 1)));
       }
     },
   },
@@ -743,7 +745,7 @@ export const relayCases: Case<World>[] = [
       const sitting: Array<[Member, Signer]> = [[first!, firstKey!], [second!, secondKey!]];
       try {
         for (const body of world.malformedAdminSets([...sitting, [third!, thirdKey]], [firstKey!, secondKey!, thirdKey])) {
-          accepted(await world.client(url, third!.device).append(third!.device.next("signer_set", body, await world.epoch(url))), "a malformed promotion, which a relay stores");
+          accepted(await world.client(url, third!.device).append(third!.device.next(KIND.signer_set, body, await world.epoch(url))), "a malformed promotion, which a relay stores");
         }
         refused(
           await world.client(url, third!.device).append(await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device])),
@@ -754,7 +756,7 @@ export const relayCases: Case<World>[] = [
         check(!isRevoked(await circleOf(world, url), member!.identity.key), "the member is not revoked");
       } finally {
         // Leave the set the release signers, bound, whatever the relay folded, for every later case.
-        await world.post(world.host.device, "", [url], "signer_set", world.adminSet(sitting, [firstKey!, secondKey!, thirdKey], new Date(Date.now() + 1)));
+        await world.post(world.host.device, "", [url], KIND.signer_set, world.adminSet(sitting, [firstKey!, secondKey!, thirdKey], new Date(Date.now() + 1)));
       }
     },
   },
@@ -767,14 +769,14 @@ export const relayCases: Case<World>[] = [
       const [poster] = await world.members(["prompt poster"], [url]);
       const client = world.client(url, poster!.device);
       const epoch = await world.epoch(url);
-      refused(await client.append(poster!.device.peek("prompt", { suggestion: "sha256:00", text: 7 }, epoch)), [422], "malformed", "a prompt whose text is not a string");
-      refused(await client.append(poster!.device.peek("prompt", { text: "Write it. {{always_on_rules}}" }, epoch)), [422], "malformed", "a prompt with no suggestion");
+      refused(await client.append(poster!.device.peek(KIND.prompt, { suggestion: "sha256:00", text: 7 }, epoch)), [422], "malformed", "a prompt whose text is not a string");
+      refused(await client.append(poster!.device.peek(KIND.prompt, { text: "Write it. {{always_on_rules}}" }, epoch)), [422], "malformed", "a prompt with no suggestion");
       // A relay checks only that the prompt's suggestion is a string, so any item stands in for the
       // suggestion choice, which a node seals to its judges.
-      const item = poster!.device.next("item", { to: "circle", item: { kind: "question", voice: "person", title: `Which prompt? (${world.tag})`, detail: "" } }, epoch);
+      const item = poster!.device.next(KIND.item, { to: "circle", item: { kind: "question", voice: "person", title: `Which prompt? (${world.tag})`, detail: "" } }, epoch);
       accepted(await client.append(item), "the item the prompt adopts");
       const body = { suggestion: envelopeHash(item.envelope), text: "Write it. {{always_on_rules}}", change: `conformance (${world.tag})` };
-      const prompt = poster!.device.next("prompt", body, epoch);
+      const prompt = poster!.device.next(KIND.prompt, body, epoch);
       accepted(await client.append(prompt), "a prompt adopting the suggestion");
       const [newcomer] = await world.members(["prompt newcomer"], [url]);
       const served = await world.client(url, newcomer!.device).fetchAll();
@@ -792,19 +794,19 @@ export const relayCases: Case<World>[] = [
       const [asker, reader] = await world.members(["item asker", "item reader"], [url]);
       const epoch = await world.epoch(url);
       const itemBody = { to: "circle", item: { kind: "question", voice: "person", title: `Who has run evals on a laptop? (${world.tag})`, detail: "" } };
-      const item = asker!.device.next("item", itemBody, epoch);
+      const item = asker!.device.next(KIND.item, itemBody, epoch);
       accepted(await world.client(url, asker!.device).append(item), "a circle question");
       const answerBody = { item: envelopeHash(item.envelope), text: "I have, with a small harness.", voice: "agent" };
-      const answer = reader!.device.next("item_answer", answerBody, epoch);
+      const answer = reader!.device.next(KIND.item_answer, answerBody, epoch);
       accepted(await world.client(url, reader!.device).append(answer), "an answer from another member");
       const closeBody = { item: envelopeHash(item.envelope), closed: true, answer: envelopeHash(answer.envelope), voice: "agent" };
-      const close = asker!.device.next("item_close", closeBody, epoch);
+      const close = asker!.device.next(KIND.item_close, closeBody, epoch);
       accepted(await world.client(url, asker!.device).append(close), "the asker's close naming the answer");
       const served = await world.client(url, reader!.device).fetchAll();
       const sent: Array<[SignedEnvelope, Json, string]> = [
-        [item, itemBody, "item"],
-        [answer, answerBody, "item_answer"],
-        [close, closeBody, "item_close"],
+        [item, itemBody, KIND.item],
+        [answer, answerBody, KIND.item_answer],
+        [close, closeBody, KIND.item_close],
       ];
       for (const [signed, body, what] of sent) {
         const got = served.find((s) => s.hash === envelopeHash(signed.envelope));
@@ -824,7 +826,7 @@ export const relayCases: Case<World>[] = [
       const body = {
         sealed: { alg: "x25519-hkdf-sha256-a256gcm", recipients: [{ key: "x25519:AA", ephemeral: "x25519:AA", wrapped: "AA" }], nonce: "AA", ciphertext: `conformance-${world.tag}` },
       };
-      const list = m!.device.next("deny_list", body, await world.epoch(url));
+      const list = m!.device.next(KIND.deny_list, body, await world.epoch(url));
       accepted(await world.client(url, m!.device).append(list), "the deny list");
       const served = await world.client(url, phone).fetchAll();
       const got = served.find((s) => s.hash === envelopeHash(list.envelope));
@@ -846,7 +848,7 @@ export const relayCases: Case<World>[] = [
         program: { read: true, is_launcher: true, program: "launcher/Digestif", inside_data_dir: true },
         last_exit: { read: true, reason: null, code: "0", codesigning: false, tag: `conformance-${world.tag}` },
       };
-      const reading = m!.device.next("service_health", body, await world.epoch(url));
+      const reading = m!.device.next(KIND.service_health, body, await world.epoch(url));
       accepted(await world.client(url, m!.device).append(reading), "the service reading");
       const served = await world.client(url, other!.device).fetchAll();
       const got = served.find((s) => s.hash === envelopeHash(reading.envelope));
@@ -868,7 +870,7 @@ export const relayCases: Case<World>[] = [
         const signed = m!.device.peek(kind as Kind, { sealed: `conformance ${kind}` }, epoch);
         refused(await client.append(signed), [422], "malformed", `a ${kind}`);
       }
-      accepted(await client.append(m!.device.next("item", namedItemBody([m!.identity.key], "after the refusals"), epoch)), "an item from the same member");
+      accepted(await client.append(m!.device.next(KIND.item, namedItemBody([m!.identity.key], "after the refusals"), epoch)), "an item from the same member");
     },
   },
   {
@@ -881,7 +883,7 @@ export const relayCases: Case<World>[] = [
       const second = await world.addDevice(m!, "device", [url]);
       const note = await world.post(m!.device, "to be retracted", [url]);
       const target = envelopeHash(note.envelope);
-      accepted(await world.client(url, second).append(second.next("retract", retractBody(target), await world.epoch(url))), "the retract");
+      accepted(await world.client(url, second).append(second.next(KIND.retract, retractBody(target), await world.epoch(url))), "the retract");
       const stored = (await hashes(world, url)).get(target);
       check(stored !== undefined, "the relay still serves the retracted envelope");
       check(stored.body === undefined || stored.body === null, "the retracted body is dropped");
@@ -898,7 +900,7 @@ export const relayCases: Case<World>[] = [
       const [author, other] = await world.members(["retract target author", "retract interloper"], [url]);
       const note = await world.post(author!.device, "not yours to retract", [url]);
       const target = envelopeHash(note.envelope);
-      const retract = other!.device.next("retract", retractBody(target), await world.epoch(url));
+      const retract = other!.device.next(KIND.retract, retractBody(target), await world.epoch(url));
       refused(await world.client(url, other!.device).append(retract), [422], "retract_not_author", "retract by another identity");
       const stored = (await hashes(world, url)).get(target);
       check(stored?.body !== undefined && stored.body !== null, "the target keeps its body");
@@ -914,10 +916,10 @@ export const relayCases: Case<World>[] = [
       const [m] = await world.members(["oversized"], [url]);
       const client = world.client(url, m!.device);
       const epoch = await world.epoch(url);
-      const big = m!.device.peek("summary", summaryBody(`oversized (${world.tag})`, "x".repeat(max + 1)), epoch);
+      const big = m!.device.peek(KIND.summary, summaryBody(`oversized (${world.tag})`, "x".repeat(max + 1)), epoch);
       check(Buffer.byteLength(jcs(big)) > max, "the oversized append exceeds the cap");
       refused(await client.append(big), [413, 422], "too_large", "the oversized append");
-      const fits = m!.device.next("summary", summaryBody(`fits (${world.tag})`, "x".repeat(Math.floor(max / 2))), epoch);
+      const fits = m!.device.next(KIND.summary, summaryBody(`fits (${world.tag})`, "x".repeat(Math.floor(max / 2))), epoch);
       accepted(await client.append(fits), "an append at half the cap");
     },
   },
@@ -932,12 +934,12 @@ export const relayCases: Case<World>[] = [
       const client = world.client(url, m!.device);
       const epoch = await world.epoch(url);
       for (let n = 1; n <= cap; n++) {
-        const result = await client.append(m!.device.next("summary", summaryBody(`cap ${n} (${world.tag})`), epoch));
+        const result = await client.append(m!.device.next(KIND.summary, summaryBody(`cap ${n} (${world.tag})`), epoch));
         if (result.status !== 201) {
           throw new Error(`append ${n} of ${cap} answered ${result.status} ${errorCodes(result).join(",")}; the cap is ${cap}`);
         }
       }
-      refused(await client.append(m!.device.next("summary", summaryBody(`cap over (${world.tag})`), epoch)), [429], "rate_limited", `append ${cap + 1}`);
+      refused(await client.append(m!.device.next(KIND.summary, summaryBody(`cap over (${world.tag})`), epoch)), [429], "rate_limited", `append ${cap + 1}`);
     },
   },
 ];

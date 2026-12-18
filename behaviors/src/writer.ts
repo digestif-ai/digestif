@@ -87,6 +87,8 @@ export interface WriterOptions {
 export type WriteResult =
   | { status: "note"; note: string }
   | { status: "empty" }
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; these are the harness run's statuses, which share names with the node's problem kinds
   | { status: "signed_out" }
   | { status: "out_of_budget" }
   | { status: "hung"; quietMs: number }
@@ -100,10 +102,14 @@ export type WriteResult =
  * login, the budget spent, or anything else the model did not answer. A usage limit is reported as
  * model_unavailable, with a detail naming the limit and when the run tries again (usageLimitDetail).
  */
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; AgentProblem is the subset of the node API's problem_kind a harness run reports
 export type AgentProblem = "signed_out" | "out_of_budget" | "model_unavailable";
 
 /** A run's problem kind, for a result that is not an answer. */
 export function agentProblem(r: WriteResult): AgentProblem {
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; the node API's problem kinds a harness run reports
   return r.status === "signed_out" || r.status === "out_of_budget" ? r.status : "model_unavailable";
 }
 
@@ -635,6 +641,8 @@ export async function askHarness(system: string, input: string, options: Harness
     if (r.hung) return { status: "hung", quietMs };
     if (r.spawnError !== undefined) {
       const message = `cannot run the harness: ${r.spawnError}`;
+      // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+      // so it cannot import ui/src/generated; these are the harness run's statuses, which share names with the node's problem kinds
       return { status: "failed", message, why: message };
     }
     const result = answerOf(agent, r.code, r.stdout);

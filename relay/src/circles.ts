@@ -10,7 +10,7 @@ import { isoTime } from "../../conformance/src/encoding.ts";
 import { HEADER_VOUCHER, readVoucher, VOUCHER_TTL_MS } from "../../conformance/src/voucher.ts";
 import { loadKey } from "./db.ts";
 import type { HostingLimits } from "./env.ts";
-import { moving, Refusal } from "./errors.ts";
+import { Code, moving, Refusal } from "./errors.ts";
 import { circleDatabase } from "./store.ts";
 
 export const CIRCLE_PREFIX = "/c/";
@@ -38,7 +38,7 @@ export function circlePath(path: string): { root: string; rest: string } | undef
   if (!path.startsWith(CIRCLE_PREFIX)) return undefined;
   const hex = path.slice(CIRCLE_PREFIX.length, CIRCLE_PREFIX.length + 64);
   const rest = path.slice(CIRCLE_PREFIX.length + 64);
-  if (!HEX.test(hex) || (rest !== "" && !rest.startsWith("/"))) throw new Refusal(404, "circle_unknown", `${path} names no circle: a circle's address is /c/<the 64 hex digits of its root>`);
+  if (!HEX.test(hex) || (rest !== "" && !rest.startsWith("/"))) throw new Refusal(404, Code.circle_unknown, `${path} names no circle: a circle's address is /c/<the 64 hex digits of its root>`);
   return { root: `sha256:${hex}`, rest };
 }
 
@@ -116,7 +116,7 @@ export function databaseFor(env: Env, row: HostedRow): D1Database {
 
 /** A suspended circle answers 410 at every route; a draining one refuses writes until it has moved. */
 export function checkState(row: HostedRow, writing: boolean): void {
-  if (row.state === "suspended") throw new Refusal(410, "circle_suspended", `this relay's operator suspended circle ${shortRoot(row.root)}`);
+  if (row.state === "suspended") throw new Refusal(410, Code.circle_suspended, `this relay's operator suspended circle ${shortRoot(row.root)}`);
   if (writing && row.store === "draining") throw moving();
 }
 
@@ -156,7 +156,7 @@ export interface Opened {
  */
 export async function found(env: Env, founding: Founding): Promise<Opened> {
   const { root, hosting, now } = founding;
-  if (!hosting.hosting) throw new Refusal(403, "not_hosting", "this relay's operator has stopped it hosting new circles");
+  if (!hosting.hosting) throw new Refusal(403, Code.not_hosting, "this relay's operator has stopped it hosting new circles");
   const voucher = await vouched(env, founding);
   const registry = env.DB;
   const since = isoTime(new Date(now.getTime() - MEMBER_WINDOW_MS));
@@ -181,7 +181,7 @@ export async function found(env: Env, founding: Founding): Promise<Opened> {
   if (row !== undefined) return { row, opened: opened.meta.changes > 0 };
   if (opened.meta.changes === 0) {
     await checkMemberLimit(registry, voucher, since, hosting, now);
-    throw new Refusal(507, "relay_full", `this relay's circles hold their whole share of its storage; another ${hosting.circle_storage} bytes would pass ${hosting.relay_storage}`);
+    throw new Refusal(507, Code.relay_full, `this relay's circles hold their whole share of its storage; another ${hosting.circle_storage} bytes would pass ${hosting.relay_storage}`);
   }
   throw new Error(`circle ${root} has no registry row after it opened`);
 }
@@ -194,7 +194,7 @@ async function checkMemberLimit(registry: D1Database, voucher: { circle: string;
     .first<{ n: number; first: string | null }>();
   if (recent !== null && recent.n >= hosting.circles_per_member) {
     const next = recent.first === null ? now : new Date(Date.parse(recent.first) + MEMBER_WINDOW_MS);
-    throw new Refusal(429, "too_many_circles", `this member has opened ${recent.n} circles on this relay in 30 days; the next opens on ${isoTime(next).slice(0, 10)}`);
+    throw new Refusal(429, Code.too_many_circles, `this member has opened ${recent.n} circles on this relay in 30 days; the next opens on ${isoTime(next).slice(0, 10)}`);
   }
 }
 
@@ -250,25 +250,25 @@ export async function forgetFounding(env: Env, root: string, mark: string): Prom
  */
 async function vouched(env: Env, founding: Founding): Promise<{ circle: string; identity: string }> {
   const header = founding.request.headers.get(HEADER_VOUCHER);
-  if (header === null) throw new Refusal(403, "not_vouched", "a new circle is hosted only for a member of a circle this relay hosts: the founding append carries their Digestif-Voucher");
+  if (header === null) throw new Refusal(403, Code.not_vouched, "a new circle is hosted only for a member of a circle this relay hosts: the founding append carries their Digestif-Voucher");
   const voucher = readVoucher(header);
-  if (typeof voucher === "string") throw new Refusal(403, "not_vouched", voucher);
-  if (voucher.root !== founding.root) throw new Refusal(403, "not_vouched", "the voucher names another root");
+  if (typeof voucher === "string") throw new Refusal(403, Code.not_vouched, voucher);
+  if (voucher.root !== founding.root) throw new Refusal(403, Code.not_vouched, "the voucher names another root");
   const hosts = new Set([founding.url.host, new URL(baseOf(env, founding.url)).host]);
-  if (!hosts.has(voucher.relay)) throw new Refusal(403, "not_vouched", `the voucher names relay ${voucher.relay}, not ${[...hosts].join(" or ")}`);
+  if (!hosts.has(voucher.relay)) throw new Refusal(403, Code.not_vouched, `the voucher names relay ${voucher.relay}, not ${[...hosts].join(" or ")}`);
   const expires = Date.parse(voucher.expires_at);
   const now = founding.now.getTime();
-  if (Number.isNaN(expires) || expires <= now) throw new Refusal(403, "not_vouched", "the voucher has expired");
-  if (expires > now + VOUCHER_TTL_MS + founding.skewSeconds * 1000) throw new Refusal(403, "not_vouched", "the voucher is good for longer than ten minutes");
+  if (Number.isNaN(expires) || expires <= now) throw new Refusal(403, Code.not_vouched, "the voucher has expired");
+  if (expires > now + VOUCHER_TTL_MS + founding.skewSeconds * 1000) throw new Refusal(403, Code.not_vouched, "the voucher is good for longer than ten minutes");
   const circle =
     voucher.circle === founding.root
       ? undefined
       : voucher.circle === founding.home
         ? await homeRow(env, voucher.circle, founding.hosting, founding.now)
         : await hostedRow(env.DB, voucher.circle);
-  if (circle === undefined || circle.state !== "open") throw new Refusal(403, "not_vouched", "the voucher names no open circle this relay hosts");
+  if (circle === undefined || circle.state !== "open") throw new Refusal(403, Code.not_vouched, "the voucher names no open circle this relay hosts");
   const key = await loadKey(databaseFor(env, circle), voucher.key);
-  if (key === undefined || key.role !== "device" || key.revoked_at !== undefined) throw new Refusal(403, "not_vouched", "the voucher's key is not an admitted device of the circle it names");
+  if (key === undefined || key.role !== "device" || key.revoked_at !== undefined) throw new Refusal(403, Code.not_vouched, "the voucher's key is not an admitted device of the circle it names");
   return { circle: voucher.circle, identity: key.identity };
 }
 

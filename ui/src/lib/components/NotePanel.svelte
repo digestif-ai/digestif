@@ -2,6 +2,7 @@
   import { goto, invalidateAll } from '$app/navigation';
   import {
     NoteProgressState,
+    NoteStatus,
     NoteStep,
     type LogEntry,
     type Message,
@@ -36,7 +37,7 @@
   let { message, note, newer, versions, log }: Props = $props();
   const version = $derived(note.version);
   const progress = $derived(note.progress);
-  const waiting = $derived(note.status === 'waiting' && progress === undefined);
+  const waiting = $derived(note.status === NoteStatus.Waiting && progress === undefined);
   /** Two versions for a suggestion this member judges (ISS-51009): approving or editing one is the pick. */
   const pair = $derived(note.pair);
 
@@ -139,7 +140,7 @@
 {#if progress === undefined}
   <p class="mb-3 flex items-center gap-2 text-sm" data-testid="note-status">
     <StatusBadge status={messageStatus(message.status)} />
-    {#if note.status === 'approved' || note.status === 'auto_approved'}<StatusBadge status={noteStatus(note.status)} />{/if}
+    {#if note.status === NoteStatus.Approved || note.status === NoteStatus.AutoApproved}<StatusBadge status={noteStatus(note.status)} />{/if}
     {#if version !== undefined && pair === undefined}<span class="dg-muted">Version {version.number}</span>{/if}
   </p>
 {/if}

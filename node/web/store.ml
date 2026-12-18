@@ -3,6 +3,8 @@
    launch tokens and sessions. Tables beside the log in the same SQLite file; envelopes stay in Log. *)
 
 open Digestif_core
+module K = Ai_digestif_digestif_relay.Kind
+module Gen = Ai_digestif_digestif_node
 
 let schema =
   {|
@@ -693,38 +695,16 @@ end
    source add to one open problem rather than a new one. Each job keeps its own retry; this is only
    how its failure is seen, by the note's Log, the header of Notes and the status note alike. *)
 module Problems = struct
-  let jobs =
-    [
-      "sync";
-      "read_circle";
-      "write_version";
-      "pii_check";
-      "rules_check";
-      "send";
-      "source";
-      "learnings";
-      "self_update";
-      "pull_request";
-      "pass";
-    ]
-
-  let kinds =
-    [
-      "signed_out";
-      "model_unavailable";
-      "out_of_budget";
-      "source_failed";
-      "relay_unreachable";
-      "relay_refused";
-      "signing_refused";
-      "failed";
-    ]
+  let jobs = List.map Gen.Problem_job.to_string Gen.Problem_job.all
+  let kinds = List.map Gen.Problem_kind.to_string Gen.Problem_kind.all
 
   (* The jobs a work run is: the status note is could_not_run while one is open. *)
-  let work_run_jobs = [ "write_version"; "pii_check"; "rules_check" ]
+  let work_run_jobs =
+    Gen.Problem_job.(
+      List.map to_string [ Write_version; Pii_check; Rules_check ])
 
   (* The jobs that write, check or send a note: a problem opened on one is a run that could not. *)
-  let note_jobs = work_run_jobs @ [ "send" ]
+  let note_jobs = work_run_jobs @ [ Gen.Problem_job.(to_string Send) ]
 
   let init (log : Log.t) =
     Log.check log.db
@@ -979,9 +959,13 @@ CREATE INDEX IF NOT EXISTS ui_repositories_status_sort ON ui_repositories (statu
     Log.check log.db (Sqlite3.exec log.db indexes)
 
   (* organization_choice, repository_status and author_label, as the spec spells them. *)
-  let choices = [ "all_automatic"; "all"; "chosen" ]
-  let statuses = [ "approved"; "declined"; "undecided" ]
-  let labels = [ "yours"; "your_fleet" ]
+  let choices =
+    List.map Gen.Organization_choice.to_string Gen.Organization_choice.all
+
+  let statuses =
+    List.map Gen.Repository_status.to_string Gen.Repository_status.all
+
+  let labels = List.map Gen.Author_label.to_string Gen.Author_label.all
 
   type organization = {
     o_id : string;
@@ -1150,7 +1134,9 @@ CREATE INDEX IF NOT EXISTS ui_repositories_status_sort ON ui_repositories (statu
 
   (* What an organization's choice makes of a repository found in it later. *)
   let status_for_new choice =
-    if choice = "all_automatic" then "approved" else "undecided"
+    if choice = Gen.Organization_choice.(to_string All_automatic) then
+      Gen.Repository_status.(to_string Approved)
+    else Gen.Repository_status.(to_string Undecided)
 
   (* Folds one scan in. The first scan proposes everything it found approved, under All
      repositories with new ones read automatically: the value is there, and unchecking is one
@@ -1187,7 +1173,10 @@ CREATE INDEX IF NOT EXISTS ui_repositories_status_sort ON ui_repositories (statu
               match organization log f.f_org_id with
               | Some o -> o.choice
               | None ->
-                  let choice = if first then "all_automatic" else "chosen" in
+                  let choice =
+                    Gen.Organization_choice.(
+                      to_string (if first then All_automatic else Chosen))
+                  in
                   Log.exec log
                     "INSERT INTO ui_organizations (id, name, choice, found_at, \
                      sort_key) VALUES (?, ?, ?, ?, ?)"
@@ -1252,7 +1241,7 @@ CREATE INDEX IF NOT EXISTS ui_repositories_status_sort ON ui_repositories (statu
     Log.transaction log (fun () ->
         Log.exec log "UPDATE ui_organizations SET choice = ? WHERE id = ?"
           [ Log.s choice; Log.s id ];
-        if choice <> "chosen" then
+        if choice <> Gen.Organization_choice.(to_string Chosen) then
           Log.exec log
             "UPDATE ui_repositories SET status = 'approved' WHERE \
              organization_id = ? AND status = 'undecided'"
@@ -1647,6 +1636,7 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
   (* ISS-51009: the suggestion a note judges, and the prompt that wrote each version. *)
   let init (log : Log.t) =
     Log.check log.db (Sqlite3.exec log.db schema);
+    (* codegen-lint-ignore: SQLite column names added to ui_notes, not item subjects *)
     add_columns log
       [
         ("ui_notes", "suggestion", "TEXT");
@@ -1839,7 +1829,10 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
     | [ r ] -> Some (version_of r)
     | _ -> None
 
-  let passed v = v.pii = "passed" && v.rules = "passed"
+  let passed v =
+    (v.pii = Gen.Check_state.(to_string Passed))
+    && v.rules = Gen.Check_state.(to_string Passed)
+
   let b x = Log.i (if x then 1 else 0)
 
   let insert_version (log : Log.t) v =
@@ -1899,8 +1892,8 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
         edited_version_id = None;
         submitted = None;
         v_text = Some text;
-        pii = "passed";
-        rules = "passed";
+        pii = Gen.Check_state.(to_string Passed);
+        rules = Gen.Check_state.(to_string Passed);
         removed = false;
         approve = false;
         learned = true;
@@ -1935,9 +1928,14 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
                 v with
                 v_text = None;
                 submitted = Some text;
-                pii = (if check = "pii" then "could_not_finish" else "running");
+                pii =
+                  (if check = "pii" then
+                     Gen.Check_state.(to_string Could_not_finish)
+                   else Gen.Check_state.(to_string Running));
                 rules =
-                  (if check = "rules" then "could_not_finish" else "running");
+                  (if check = "rules" then
+                     Gen.Check_state.(to_string Could_not_finish)
+                   else Gen.Check_state.(to_string Running));
               }
         in
         insert_version log v;
@@ -1991,8 +1989,8 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
         edited_version_id = None;
         submitted = None;
         v_text = Some text;
-        pii = "passed";
-        rules = "passed";
+        pii = Gen.Check_state.(to_string Passed);
+        rules = Gen.Check_state.(to_string Passed);
         removed = false;
         approve = false;
         learned = true;
@@ -2021,8 +2019,8 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
         edited_version_id = Some edited;
         submitted = Some text;
         v_text = None;
-        pii = "running";
-        rules = "running";
+        pii = Gen.Check_state.(to_string Running);
+        rules = Gen.Check_state.(to_string Running);
         removed = false;
         approve;
         learned = false;
@@ -2359,7 +2357,7 @@ end
    store is first opened, at install, and again by any note going out and by Unpause. It is read
    only while Active: Onboarding sends nothing, and Paused stops it until Unpause sets it again. *)
 module Stages = struct
-  let stages = [ "onboarding"; "active"; "paused" ]
+  let stages = List.map Gen.Stage.to_string Gen.Stage.all
   let k_stage = "ui_stage"
   let k_clock = "ui_clock_set_at"
   let k_read_mark = "ui_read_mark"
@@ -2368,13 +2366,13 @@ module Stages = struct
   let stage log =
     match config log k_stage with
     | Some s when List.mem s stages -> s
-    | _ -> "onboarding"
+    | _ -> Gen.Stage.(to_string Onboarding)
 
   let set log s =
     if not (List.mem s stages) then invalid_arg ("stage: " ^ s);
     set_config log k_stage s
 
-  let active log = stage log = "active"
+  let active log = stage log = Gen.Stage.(to_string Active)
   let reset_clock ~now log = set_config log k_clock (Printf.sprintf "%.3f" now)
   let clock_set_at log = Option.bind (config log k_clock) float_of_string_opt
 
@@ -2390,7 +2388,8 @@ module Stages = struct
   (* A note is going out: the first approved one ends Onboarding, so it already carries Active.
      Answers the stage the note carries. *)
   let going_out log =
-    if stage log = "onboarding" then set log "active";
+    if stage log = Gen.Stage.(to_string Onboarding) then
+      set log Gen.Stage.(to_string Active);
     stage log
 
   (* What the reading agent has been handed: the newest envelope's local order when its run was
@@ -2422,14 +2421,16 @@ module Stages = struct
       ("SELECT " ^ Log.envelope_columns
      ^ " FROM envelopes WHERE local_order > ? AND kind IN ("
       ^ String.concat ", "
-          (List.map (fun k -> "'" ^ k ^ "'") ("item" :: Content.feed_kinds))
+          (List.map
+             (fun k -> "'" ^ k ^ "'")
+             (K.to_string K.Item :: Content.feed_kinds))
       ^ ") ORDER BY local_order")
       [ Log.i (read_mark log) ]
     |> List.map Log.row_of
     |> List.exists (fun (r : Log.row) ->
         (not (List.mem r.signed.envelope.author own))
         && not
-             (r.signed.envelope.kind = "summary"
+             (r.signed.envelope.kind = K.to_string K.Summary
              && Content.status_of r.signed.body <> None))
 end
 
@@ -2438,7 +2439,7 @@ end
    A request is refused while one holds, and a request one comes to hold lapses (Behaviors.after_pass),
    so it never keeps the node passing nor fires later unasked. DIG-212 *)
 let nightly_run_refusal log =
-  if Stages.stage log = "paused" then
+  if Stages.stage log = Gen.Stage.(to_string Paused) then
     Some ("paused", "Writing is paused; resume it to write a note.")
   else if Notes.waiting log <> [] then
     Some
@@ -2475,7 +2476,7 @@ CREATE TABLE IF NOT EXISTS ui_note_readable (
   let waits = 30.0 *. day
   let warns = 3.0 *. day
   let init (log : Log.t) = Log.check log.db (Sqlite3.exec log.db schema)
-  let paused log = Stages.stage log = "paused"
+  let paused log = Stages.stage log = Gen.Stage.(to_string Paused)
   let float_config log k = Option.bind (config log k) float_of_string_opt
   let since log = if paused log then float_config log k_since else None
 
@@ -2492,7 +2493,7 @@ CREATE TABLE IF NOT EXISTS ui_note_readable (
     if not (Stages.active log) then false
     else begin
       Log.transaction log (fun () ->
-          Stages.set log "paused";
+          Stages.set log Gen.Stage.(to_string Paused);
           set_config log k_since (Printf.sprintf "%.3f" now);
           set_config log k_reason reason);
       true
@@ -2503,7 +2504,7 @@ CREATE TABLE IF NOT EXISTS ui_note_readable (
     if not (paused log) then false
     else begin
       Log.transaction log (fun () ->
-          Stages.set log "active";
+          Stages.set log Gen.Stage.(to_string Active);
           set_config log k_unpaused (Printf.sprintf "%.3f" now);
           Stages.reset_clock ~now log);
       true
@@ -2917,6 +2918,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      itself no more. *)
   let init (log : Log.t) =
     Log.check log.db (Sqlite3.exec log.db schema);
+    (* codegen-lint-ignore: SQLite column names added to ui_items, not item subjects *)
     add_columns log
       [
         ("ui_items", "adopted", "TEXT");
@@ -3021,7 +3023,12 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
 
   (* ISS-88476: an item is a draft, New or Read; settling it never takes it out of the Inbox, an
      Archive does. "done" stays in the spec's enum for readers of older nodes and is never read. *)
-  let statuses = [ "draft"; "new"; "read" ]
+  let statuses =
+    Gen.Item_status.(
+      List.filter
+        (function Draft | New | Read -> true | Done | Undefined _ -> false)
+        all
+      |> List.map to_string)
 
   type row = {
     id : string;
@@ -3522,16 +3529,16 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
               Log.int retracted = 1 )
       | _ -> None)
 
-  let kinds = [ "item"; "item_answer"; "item_close"; "decision" ]
+  let kinds = K.(List.map to_string [ Item; Item_answer; Item_close; Decision ])
 
   (* The [kind] envelopes (one of [kinds]) the index has no row for yet, read past its watermark
      (Index_mark); [Index_mark.settle] once the pass has indexed them. *)
   let unindexed (log : Log.t) kind =
     let table =
-      match kind with
-      | "item" -> "ui_items"
-      | "item_answer" -> "ui_item_answers"
-      | "item_close" -> "ui_item_closes"
+      match K.of_string kind with
+      | Ok K.Item -> "ui_items"
+      | Ok K.Item_answer -> "ui_item_answers"
+      | Ok K.Item_close -> "ui_item_closes"
       | _ -> "ui_item_picks"
     in
     Index_mark.read log ~table kind
@@ -3745,10 +3752,10 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
     let where = " AND " ^ cond in
     Index_mark.forget ?authors log
       [
-        ("item", "ui_items", "kind IS NULL AND local = 0");
-        ("item_answer", "ui_item_answers", "item IS NULL");
-        ("item_close", "ui_item_closes", "item IS NULL");
-        ("decision", "ui_item_picks", "item IS NULL");
+        (K.to_string K.Item, "ui_items", "kind IS NULL AND local = 0");
+        (K.to_string K.Item_answer, "ui_item_answers", "item IS NULL");
+        (K.to_string K.Item_close, "ui_item_closes", "item IS NULL");
+        (K.to_string K.Decision, "ui_item_picks", "item IS NULL");
       ];
     Log.exec log
       ("DELETE FROM ui_items WHERE kind IS NULL AND local = 0" ^ where)
@@ -3841,16 +3848,22 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
      'node' OR r.author IS NOT ?) AND (r.kind IN ('question', 'choice') OR \
      r.subject = 'approval')))"
 
-  let states = [ "you"; "others"; "archived" ]
+  let states =
+    Gen.Item_state.(
+      List.filter
+        (function
+          | You | Others | Archived -> true | Done | Undefined _ -> false)
+        all
+      |> List.map to_string)
 
   (* ISS-88476: the Inbox's views of [me]'s items. Waiting on you is an ask of theirs in their
      Inbox; Waiting on others is their own open question or choice short of an answer, which
      [in_inbox] leaves out, so it alone reads past it; Archived is what they archived. *)
   let state_condition me state =
     let p = inbox_params (Some me) in
-    match state with
-    | "archived" -> ("(r.archived_at IS NOT NULL AND " ^ not_adoption ^ ")", [])
-    | "others" ->
+    match Gen.Item_state.of_string state with
+    | Ok Archived -> ("(r.archived_at IS NOT NULL AND " ^ not_adoption ^ ")", [])
+    | Ok Others ->
         ( "(r.archived_at IS NULL AND " ^ waiting_on_others ^ ")",
           [ Log.opt (Some me) ] )
     | _ ->
@@ -3881,9 +3894,10 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       | _, Some [] -> Some ("0", [])
       | None, Some l ->
           (* With no member known, nothing is theirs: Archived, else Waiting on you. *)
-          let by_status = function
-            | "archived" -> Some "r.archived_at IS NOT NULL"
-            | "you" -> Some "r.archived_at IS NULL"
+          let by_status s =
+            match Gen.Item_state.of_string s with
+            | Ok Archived -> Some "r.archived_at IS NOT NULL"
+            | Ok You -> Some "r.archived_at IS NULL"
             | _ -> None
           in
           Some
@@ -4046,7 +4060,7 @@ CREATE INDEX IF NOT EXISTS ui_item_picks_item ON ui_item_picks (item, created_un
       match me with
       | None -> (not_adoption, [])
       | Some m ->
-          let others, p = state_condition m "others" in
+          let others, p = state_condition m Gen.Item_state.(to_string Others) in
           ( "(" ^ in_inbox ^ " OR " ^ others
             ^ " OR r.archived_at IS NOT NULL) AND " ^ not_adoption,
             inbox_params (Some m) @ p )
@@ -4286,7 +4300,8 @@ CREATE INDEX IF NOT EXISTS ui_approval_answers_approval ON ui_approval_answers (
      its watermark (Index_mark). *)
   let unindexed (log : Log.t) kind =
     let table =
-      if kind = "approval" then "ui_approvals" else "ui_approval_answers"
+      if kind = K.to_string K.Approval then "ui_approvals"
+      else "ui_approval_answers"
     in
     Index_mark.read log ~table kind
 
@@ -4297,8 +4312,10 @@ CREATE INDEX IF NOT EXISTS ui_approval_answers_approval ON ui_approval_answers (
     let where = " AND " ^ cond in
     Index_mark.forget ?authors log
       [
-        ("approval", "ui_approvals", "readable = 0");
-        ("approval_answer", "ui_approval_answers", "approval IS NULL");
+        (K.to_string K.Approval, "ui_approvals", "readable = 0");
+        ( K.to_string K.Approval_answer,
+          "ui_approval_answers",
+          "approval IS NULL" );
       ];
     Log.exec log ("DELETE FROM ui_approvals WHERE readable = 0" ^ where) p;
     Log.exec log
@@ -4591,10 +4608,14 @@ CREATE TABLE IF NOT EXISTS ui_reply_drafts (
       [ Log.s hash; Log.s status; Log.s at; Log.opt why ]
 
   let ask_draft (log : Log.t) hash ~at =
-    set_draft log hash ~status:"asked" ~at ~why:None
+    set_draft log hash
+      ~status:Gen.Reply_draft_status.(to_string Asked)
+      ~at ~why:None
 
   let fail_draft (log : Log.t) hash ~at ~why =
-    set_draft log hash ~status:"failed" ~at ~why:(Some why)
+    set_draft log hash
+      ~status:Gen.Reply_draft_status.(to_string Failed)
+      ~at ~why:(Some why)
 
   let end_draft (log : Log.t) hash =
     Log.exec log "DELETE FROM ui_reply_drafts WHERE hash = ?" [ Log.s hash ]
@@ -4621,11 +4642,12 @@ CREATE TABLE IF NOT EXISTS ui_reply_drafts (
          [ Log.s status ])
 
   (* Whether a draft the member asked for waits for a read run to be handed it. *)
-  let drafts_waiting (log : Log.t) = hashes_with log "asked" <> []
+  let drafts_waiting (log : Log.t) =
+    hashes_with log Gen.Reply_draft_status.(to_string Asked) <> []
 
   (* The drafts a read run is handed: every asked one, now drafting. *)
   let hand_drafts (log : Log.t) ~at =
-    let hs = hashes_with log "asked" in
+    let hs = hashes_with log Gen.Reply_draft_status.(to_string Asked) in
     List.iter (fun h -> set_draft log h ~status:"drafting" ~at ~why:None) hs;
     hs
 
@@ -4696,7 +4718,8 @@ CREATE INDEX IF NOT EXISTS ui_filing_retries_item ON ui_filing_retries (item);
          [ Log.s status ])
 
   (* Whether a press waits for a read run to be handed it. *)
-  let waiting (log : Log.t) = with_status log "asked" <> []
+  let waiting (log : Log.t) =
+    with_status log Gen.Item_retry_status.(to_string Asked) <> []
 
   let set (log : Log.t) id ~status ~at ~reply =
     Log.exec log
@@ -4705,7 +4728,7 @@ CREATE INDEX IF NOT EXISTS ui_filing_retries_item ON ui_filing_retries (item);
 
   (* The presses a read run is handed: every asked one, now handed. *)
   let hand (log : Log.t) ~at =
-    let ps = with_status log "asked" in
+    let ps = with_status log Gen.Item_retry_status.(to_string Asked) in
     List.iter (fun p -> set log p.p_id ~status:"handed" ~at ~reply:None) ps;
     ps
 
@@ -4714,14 +4737,19 @@ CREATE INDEX IF NOT EXISTS ui_filing_retries_item ON ui_filing_retries (item);
   let answer (log : Log.t) id ~at ~reply =
     match List.find_opt (fun p -> p.p_id = id) (with_status log "handed") with
     | Some _ ->
-        set log id ~status:"answered" ~at ~reply:(Some reply);
+        set log id
+          ~status:Gen.Item_retry_status.(to_string Answered)
+          ~at ~reply:(Some reply);
         true
     | None -> false
 
   (* A read run that ended: every press it was handed and did not answer failed, with [why]. *)
   let settle (log : Log.t) ~at ~why =
     List.iter
-      (fun p -> set log p.p_id ~status:"failed" ~at ~reply:(Some why))
+      (fun p ->
+        set log p.p_id
+          ~status:Gen.Item_retry_status.(to_string Failed)
+          ~at ~reply:(Some why))
       (with_status log "handed")
 end
 
@@ -4949,6 +4977,7 @@ end
 
 (* The columns of these tables that name an envelope, moved with it when the node re-signs an own
    envelope a relay never took (Node.drop_refused), and the daily digest's re-sign check. *)
+(* codegen-lint-ignore: SQLite table and column names (ui_items.item, ui_approval_answers.approval), not envelope kinds *)
 let register_hash_columns () =
   Digestif_daily.Store.register_hash_columns ();
   Digestif_daily.Daily_digest.register_resign_check ();

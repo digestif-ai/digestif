@@ -4,7 +4,7 @@ import { HEADER_KEY } from "../../conformance/src/request.ts";
 import { authenticateWith, spendNonce, verifyRequest } from "./auth.ts";
 import { ENVELOPE_COLUMNS, KEY_COLUMNS, keyJson, keyStateOf, storedOf, type EnvelopeRow, type KeyRow } from "./db.ts";
 import type { Relay } from "./env.ts";
-import { empty, json, Refusal } from "./errors.ts";
+import { Code, empty, json, Refusal } from "./errors.ts";
 import { RELAY_VERSION, relayVersionField } from "./version.ts";
 
 function integer(value: string | null, fallback: number): number {
@@ -61,7 +61,7 @@ export async function circle(relay: Relay, request: Request, url: URL): Promise<
  * for all three; another signer is 401.
  */
 export async function invite(relay: Relay, request: Request, url: URL, inviteKey: string): Promise<Response> {
-  if (request.headers.get(HEADER_KEY) !== inviteKey) throw new Refusal(401, "not_admitted", "the bootstrap read is signed by the invite key it names");
+  if (request.headers.get(HEADER_KEY) !== inviteKey) throw new Refusal(401, Code.not_admitted, "the bootstrap read is signed by the invite key it names");
   const verified = verifyRequest(relay, request, url, "");
   const row = await relay.db.prepare("SELECT dinner, expires_at, spent FROM invites WHERE key = ?").bind(inviteKey).first<{ dinner: string; expires_at: string; spent: number }>();
   if (row === null || row.spent !== 0 || Date.parse(row.expires_at) <= relay.now.getTime()) return empty(404);

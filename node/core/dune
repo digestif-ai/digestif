@@ -3,6 +3,7 @@
  (public_name digestif-node.core)
  (libraries
   digestif
+  digestif-node.api
   mirage-crypto-ec
   mirage-crypto-rng
   mirage-crypto-rng.unix

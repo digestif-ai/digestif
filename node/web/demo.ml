@@ -4,6 +4,8 @@
    Dee are keys this module generates and signs for. Nothing here talks to a relay. *)
 
 open Digestif_core
+module K = Ai_digestif_digestif_relay.Kind
+module Gen = Ai_digestif_digestif_node
 
 let ( let* ) = Result.bind
 let hours h = h *. 3600.0
@@ -284,7 +286,8 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
     }
   in
   let* root =
-    write ada.device ~created_at:(at 600.) "dinner"
+    write ada.device ~created_at:(at 600.)
+      K.(to_string Dinner)
       (Bodies.dinner_json
          {
            host = id ada;
@@ -302,7 +305,8 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   Node.set_root node root;
   let join m inv h =
     let sg =
-      Envelope.create ~key:inv ~seq:1 ~created_at:(at h) ~epoch:0 ~kind:"join"
+      Envelope.create ~key:inv ~seq:1 ~created_at:(at h) ~epoch:0
+        ~kind:K.(to_string Join)
         (Bodies.make_join ~invite_key:inv ~dinner_hash:root ~identity:m.identity
            ~device:m.device)
     in
@@ -312,7 +316,8 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   let* _ = join cy ic 590. in
   let* _ = join dee idee 580. in
   let card m h =
-    write m.device ~created_at:(at h) "card"
+    write m.device ~created_at:(at h)
+      K.(to_string Card)
       (Bodies.make_card ~name:m.name ~agent_name:m.agent
          ~encryption_key:(enc_public m) ?hybrid_key:(Keys.hybrid_public m.enc)
          ())
@@ -324,11 +329,13 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   let fay = other "Fay Kim" "Pax" in
   (* relay-1 mails: the Add a phone page links its phone web app. *)
   let* _ =
-    write ada.device ~created_at:(at 599.8) "relay"
+    write ada.device ~created_at:(at 599.8)
+      K.(to_string Relay)
       (Bodies.make_relay ~url:"https://relay-1.example" ~mailer:true ())
   in
   let* dinner2 =
-    write ada.device ~created_at:(at 48.) "dinner"
+    write ada.device ~created_at:(at 48.)
+      K.(to_string Dinner)
       (Bodies.dinner_json
          {
            host = id ada;
@@ -342,26 +349,36 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
   (* Fay joined from the second dinner and has written nothing yet: she is Onboarding. Eve's
      invite is not used yet: she is an Invited row of Members. *)
   let fay_join =
-    Envelope.create ~key:ifay ~seq:1 ~created_at:(at 40.) ~epoch:0 ~kind:"join"
+    Envelope.create ~key:ifay ~seq:1 ~created_at:(at 40.) ~epoch:0
+      ~kind:K.(to_string Join)
       (Bodies.make_join ~invite_key:ifay ~dinner_hash:dinner2
          ~identity:fay.identity ~device:fay.device)
   in
   let* _ = Node.import node fay_join in
   let* _ = card fay 39.9 in
   let summary ?(stage = "active") m h ~voice text =
-    write m.device ~created_at:(at h) "summary"
+    write m.device ~created_at:(at h)
+      K.(to_string Summary)
       (Content.summary_body ~text ~voice ~stage ())
   in
   let status_note m h ~stage status =
-    write m.device ~created_at:(at h) "summary"
+    write m.device ~created_at:(at h)
+      K.(to_string Summary)
       (Content.status_body ~status ~stage)
   in
   (* Cy's machine could not run today, and Dee pressed Pause. *)
-  let* _ = status_note cy 8. ~stage:"active" "could_not_run" in
-  let* _ = status_note dee 90. ~stage:"paused" "paused" in
+  let* _ =
+    status_note cy 8. ~stage:"active" Gen.Status_note.(to_string Could_not_run)
+  in
+  let* _ =
+    status_note dee 90. ~stage:"paused" Gen.Status_note.(to_string Paused)
+  in
   (* Ben's note waited a day for his approval before it went out: the Feed threads the two
      (ISS-85464). *)
-  let* _ = status_note ben 29. ~stage:"active" "waiting_for_approval" in
+  let* _ =
+    status_note ben 29. ~stage:"active"
+      Gen.Status_note.(to_string Waiting_for_approval)
+  in
   let* ben_note =
     summary ben 5. ~voice:"agent"
       "Worked on: a retry queue for the importer.\n\
@@ -405,8 +422,9 @@ let seed ?(now = Unix.gettimeofday ()) ?(phrase = ada_phrase) ?(member = Active)
     Store.Stages.set log "active";
     Store.Stages.reset_clock ~now log;
     Store.add_outbound log
-      (outbound ~h:3. ~kind:"summary" ~reply_to:question
-         ~refused_rule:"deny: domain" "refused");
+      (outbound ~h:3.
+         ~kind:K.(to_string Summary)
+         ~reply_to:question ~refused_rule:"deny: domain" "refused");
     let entry =
       Store.add_deny log ~created_at:(at 300.) ~kind:"domain"
         ~value:"internal.example.com" ()

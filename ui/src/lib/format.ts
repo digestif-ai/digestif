@@ -7,14 +7,12 @@ import type {
   MessageStatus,
   Problem,
   ProblemJob,
-  ProblemKind,
   PromptPick,
   RoundResult,
   SourceKind,
-  SuggestionStatus,
-  Voice
+  SuggestionStatus
 } from '#generated/ai-digestif-digestif-node.ts';
-import { ApprovalSetting } from '#generated/ai-digestif-digestif-node.ts';
+import { ApprovalSetting, Check, LogEvent, ProblemKind, RemovalCause, Voice } from '#generated/ai-digestif-digestif-node.ts';
 
 /** The only colors in the UI. Every status maps to one tone; kinds stay plain text. */
 export type Tone = 'neutral' | 'good' | 'warn' | 'bad' | 'info';
@@ -76,11 +74,12 @@ const CAUSE: Record<string, string> = {
  * the member's own node only, and a detector's removal has none (docs/design.md, The checks).
  */
 export function logPassages(e: LogEntry): string[] {
-  if (e.event !== 'checked') return [];
+  if (e.event !== LogEvent.Checked) return [];
   return (e.removals ?? []).flatMap((r) => r.passages ?? []);
 }
 
-const removalCause = (r: LogRemoval): string => (r.cause === 'detector' ? (r.detector ?? 'a detector') : (CAUSE[r.cause] ?? r.cause));
+const removalCause = (r: LogRemoval): string =>
+  r.cause === RemovalCause.Detector ? (r.detector ?? 'a detector') : (CAUSE[r.cause] ?? r.cause);
 
 /**
  * The checked entries of one version in one line: each check once, PII first, its removals summed
@@ -89,7 +88,7 @@ const removalCause = (r: LogRemoval): string => (r.cause === 'detector' ? (r.det
  */
 export function checkedLine(entries: LogEntry[]): string {
   const checks = new Map<string, Map<string, LogRemoval>>();
-  for (const check of ['pii', 'rules']) {
+  for (const check of [Check.Pii, Check.Rules]) {
     if (!entries.some((e) => e.check === check)) continue;
     const summed = new Map<string, LogRemoval>();
     for (const e of entries.filter((x) => x.check === check)) {
@@ -102,7 +101,7 @@ export function checkedLine(entries: LogEntry[]): string {
     checks.set(check, summed);
   }
   const parts = [...checks].map(([check, summed]) => {
-    const name = check === 'pii' ? 'PII check' : 'Rules check';
+    const name = check === Check.Pii ? 'PII check' : 'Rules check';
     if (summed.size === 0) return name + ' nothing removed';
     return name + ' removed ' + [...summed.values()].map((r) => String(r.count) + ' (' + removalCause(r) + ', ' + r.part + ')').join(', ');
   });
@@ -127,13 +126,13 @@ export function logRows(log: LogEntry[]): LogRow[] {
   const rows: LogRow[] = [];
   for (let i = 0; i < log.length;) {
     const e = log[i]!;
-    if (e.event !== 'checked') {
+    if (e.event !== LogEvent.Checked) {
       rows.push({ at: e.at, line: logLine(e), passages: [] });
       i++;
       continue;
     }
     let j = i + 1;
-    while (j < log.length && log[j]!.event === 'checked' && log[j]!.version_id === e.version_id) j++;
+    while (j < log.length && log[j]!.event === LogEvent.Checked && log[j]!.version_id === e.version_id) j++;
     const group = log.slice(i, j);
     const at = group.map((g) => g.at).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
     rows.push({ at, line: checkedLine(group), passages: group.flatMap(logPassages) });
@@ -144,36 +143,36 @@ export function logRows(log: LogEntry[]): LogRow[] {
 
 /** One Log entry in words: by part and by what it broke; the passages removed are logPassages. */
 export function logLine(e: LogEntry): string {
-  const check = e.check === 'pii' ? 'PII check' : 'Rules check';
+  const check = e.check === Check.Pii ? 'PII check' : 'Rules check';
   switch (e.event) {
-    case 'read':
+    case LogEvent.Read:
       return 'Read ' + (e.sources ?? []).map((s) => String(s.items) + ' from ' + s.label).join(', ');
-    case 'written':
+    case LogEvent.Written:
       return 'Written by your agent';
-    case 'edited':
+    case LogEvent.Edited:
       return 'You edited it';
-    case 'checked':
+    case LogEvent.Checked:
       return checkedLine([e]);
-    case 'could_not_finish':
+    case LogEvent.CouldNotFinish:
       return (
         check +
         ' could not finish' +
         (e.problem === undefined ? '' : ': ' + PROBLEM_KIND[e.problem]) +
         (e.retry_at === undefined ? '' : '; it runs again ' + clockTime(e.retry_at))
       );
-    case 'approved':
+    case LogEvent.Approved:
       return 'You approved it';
-    case 'auto_approved':
+    case LogEvent.AutoApproved:
       return 'Auto approved';
-    case 'dismissed':
+    case LogEvent.Dismissed:
       return 'You dismissed it';
-    case 'shared':
+    case LogEvent.Shared:
       return 'Shared with the circle';
-    case 'signing_refused':
+    case LogEvent.SigningRefused:
       return 'Not sent: the check at signing refused it';
-    case 'learnings_updated':
+    case LogEvent.LearningsUpdated:
       return 'Learnings updated from your edit';
-    case 'problem':
+    case LogEvent.Problem:
       return e.problem === undefined ? 'A problem' : 'A problem: ' + PROBLEM_KIND[e.problem];
     default:
       return 'A problem';
@@ -218,8 +217,8 @@ const PROBLEM_SUBJECT: Record<ProblemKind, string> = {
 
 /** What a problem is, as the top of Feed says it: the kind, or the job when it failed otherwise. */
 function problemSubject(p: Problem): string {
-  if (p.kind === 'source_failed' && p.source !== undefined) return p.source + ' could not be read';
-  if (p.kind === 'failed') return PROBLEM_JOB[p.job] + ' failed';
+  if (p.kind === ProblemKind.SourceFailed && p.source !== undefined) return p.source + ' could not be read';
+  if (p.kind === ProblemKind.Failed) return PROBLEM_JOB[p.job] + ' failed';
   return PROBLEM_SUBJECT[p.kind];
 }
 
@@ -259,7 +258,7 @@ export function problemLines(problems: Problem[], now: Date = new Date()): Probl
   const lines: { at: string; line: ProblemLine }[] = [];
   for (const p of problems) {
     if (p.closed_at !== undefined) continue;
-    if (p.kind === 'relay_refused' && p.detail !== undefined) {
+    if (p.kind === ProblemKind.RelayRefused && p.detail !== undefined) {
       lines.push({ at: p.first_seen_at, line: { text: p.detail } });
       continue;
     }
@@ -294,7 +293,7 @@ export const sourceKind = (k: SourceKind): string => SOURCE_KIND[k];
 
 /** Mike and Athena are two voices: the person by name, the agent by its own name alone (ISS-85463). */
 export function speaker(voice: Voice, author: { name: string; agent_name: string }): string {
-  return voice === 'person' ? author.name : author.agent_name;
+  return voice === Voice.Person ? author.name : author.agent_name;
 }
 
 /** Whose agent it is, said where its name is: "Your agent", "Ben Ortiz's agent". */

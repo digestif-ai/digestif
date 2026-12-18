@@ -388,6 +388,8 @@ export async function runRead(options: ReadOptions): Promise<number> {
     const body = await get("items", { limit: String(ITEMS_LIMIT) }, true);
     if (body === null) return [];
     if (!Array.isArray(body)) throw new Error("items: not a list");
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; draft is the node API's item status for an item not yet sent
     return (body as InboxItem[]).filter((i) => i.author.identity !== self && i.voice !== "node" && i.status !== "draft" && i.reviewed_at === undefined);
   };
 
@@ -484,6 +486,8 @@ export async function runRead(options: ReadOptions): Promise<number> {
     const ownNotes = async (): Promise<OwnNote[]> => {
       const body = (await get("notes", { limit: "10" }, true)) as { notes?: { id?: string; status?: string; shared_at?: string }[] } | null;
       const shared = (body?.notes ?? []).filter(
+        // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+        // so it cannot import ui/src/generated; approved and auto_approved are the node API's note statuses of a note that went out
         (n) => isStr(n.id) && isStr(n.shared_at) && (n.status === "approved" || n.status === "auto_approved") && now.getTime() - Date.parse(n.shared_at) < OWN_NOTES_WINDOW_MS,
       );
       const out: OwnNote[] = [];
@@ -657,6 +661,8 @@ export async function runRead(options: ReadOptions): Promise<number> {
       const at = Date.parse(i.created_at);
       if (i.status_note !== undefined && i.status_note !== null) reason = "status_note";
       else if (i.author.identity === self) reason = "own";
+      // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+      // so it cannot import ui/src/generated; summary is the relay envelope kind a note travels as
       else if (i.kind !== undefined && i.kind !== "summary") reason = "not_a_note";
       else if (known.has(i.hash)) reason = "seen";
       else if (muted.has(i.author.identity)) {

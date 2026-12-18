@@ -16,6 +16,7 @@
    nothing. *)
 
 open Digestif_core
+module Subject = Ai_digestif_digestif_node.Item_subject
 
 let k_repositories = "digest_told_repositories_found_at"
 let k_notes = "digest_told_notes_waiting"
@@ -165,7 +166,9 @@ let could_not_run_detail (log : Log.t) about =
   |> Option.map (fun p ->
       Api.Problems.note_sentence p
       ^ " "
-      ^ Option.value (Item.notice_instruction "could_not_run") ~default:"")
+      ^ Option.value
+          (Item.notice_instruction Subject.(to_string Could_not_run))
+          ~default:"")
 
 (* ISS-85467: the Inbox agent's run failed. One notice a failure streak, from the first problem in
    reading the circle until none is open: a later failure of the same streak, of any kind, revises
@@ -173,7 +176,7 @@ let could_not_run_detail (log : Log.t) about =
    succeeds closes the problem and so the notice ([resolved]). Local, since its words carry the
    error as the run reported it. [k_agent_failed] holds the streak's start while it is told. *)
 let k_agent_failed = "digest_told_inbox_agent_failed"
-let agent_failed_subject = "inbox_agent_failed"
+let agent_failed_subject = Subject.(to_string Inbox_agent_failed)
 let agent_failed_title = "Your Inbox agent's last run failed."
 
 let reading_problems (log : Log.t) =
@@ -240,7 +243,7 @@ let pause_coming (log : Log.t) ~now =
 let folder_access (log : Log.t) =
   List.map
     (fun ((dir, _) as f) ->
-      ( "folder_access",
+      ( Subject.(to_string Folder_access),
         {
           text = Folder_access.title f;
           about = dir;
@@ -286,7 +289,7 @@ let invites_halted (node : Node.t) =
 
 (* DIG-848: the mailing relay has no hybrid key to seal any mail to, so the reason the member would
    be mailed is a notice from their node: one per stop, settled once a digest can be sealed. *)
-let mail_stopped_subject = "mail_stopped"
+let mail_stopped_subject = Subject.(to_string Mail_stopped)
 let k_mail_stopped = "digest_told_mail_stopped"
 
 let mail_stopped (log : Log.t) =
@@ -305,11 +308,11 @@ let notices (log : Log.t) ~now =
   List.filter_map
     (fun (subject, line) -> Option.map (fun l -> (subject, l)) line)
     [
-      ("repositories", repositories log);
-      ("note_ready", notes_waiting log);
-      ("could_not_run", could_not_run log);
+      (Subject.(to_string Repositories), repositories log);
+      (Subject.(to_string Note_ready), notes_waiting log);
+      (Subject.(to_string Could_not_run), could_not_run log);
       (agent_failed_subject, agent_failed log);
-      ("pause_coming", pause_coming log ~now);
+      (Subject.(to_string Pause_coming), pause_coming log ~now);
       (mail_stopped_subject, mail_stopped log);
     ]
   @ folder_access log
@@ -329,8 +332,8 @@ let resolved ?halt (log : Log.t) ~now subject about =
     Api.Problems.open_note_problems log
     |> List.map (fun (p : Store.Problems.problem) -> p.p_id)
   in
-  match (subject, about) with
-  | "note_ready", about ->
+  match (Subject.of_string subject, about) with
+  | Ok Subject.Note_ready, about ->
       let waiting =
         Store.Notes.waiting log
         |> List.filter (fun (n : Store.Notes.note) ->
@@ -340,13 +343,13 @@ let resolved ?halt (log : Log.t) ~now subject about =
       let told = words (Option.value about ~default:"") in
       if told = [] then waiting = []
       else not (List.exists (fun id -> List.mem id waiting) told)
-  | "could_not_run", Some about ->
+  | Ok Subject.Could_not_run, Some about ->
       let open_ = open_problems () in
       not (List.exists (fun id -> List.mem id open_) (words about))
-  | "could_not_run", None -> open_problems () = []
-  | "pause_coming", _ when not (Store.Stages.active log) -> false
-  | "pause_coming", None -> Store.Pause.warning log ~now = None
-  | "pause_coming", Some about -> (
+  | Ok Subject.Could_not_run, None -> open_problems () = []
+  | Ok Subject.Pause_coming, _ when not (Store.Stages.active log) -> false
+  | Ok Subject.Pause_coming, None -> Store.Pause.warning log ~now = None
+  | Ok Subject.Pause_coming, Some about -> (
       let note_id =
         match String.rindex_opt about '@' with
         | Some i -> String.sub about 0 i
@@ -362,12 +365,13 @@ let resolved ?halt (log : Log.t) ~now subject about =
       match Store.Pause.next log ~now with
       | None -> true
       | Some (n, from, _) -> Printf.sprintf "%s@%.0f" n.n_id from <> about)
-  | "repositories", _ -> undecided_repositories log = Some 0
-  | "inbox_agent_failed", _ -> reading_problems log = []
-  | "mail_stopped", about -> Digestif_daily.Mail_stopped.unsealable log <> about
-  | "folder_access", Some dir -> Folder_access.resolved log dir
-  | "folder_access", None -> Folder_access.refused_folders log = []
-  | "invites_halted", about -> (
+  | Ok Subject.Repositories, _ -> undecided_repositories log = Some 0
+  | Ok Subject.Inbox_agent_failed, _ -> reading_problems log = []
+  | Ok Subject.Mail_stopped, about ->
+      Digestif_daily.Mail_stopped.unsealable log <> about
+  | Ok Subject.Folder_access, Some dir -> Folder_access.resolved log dir
+  | Ok Subject.Folder_access, None -> Folder_access.refused_folders log = []
+  | Ok Subject.Invites_halted, about -> (
       match (halt, about) with
       | None, _ -> true
       | Some (_, now_about), Some told -> now_about <> told
@@ -419,7 +423,7 @@ let clear_notices (node : Node.t) ~now =
    fresh one when none is open; a folder that clears drops out of its words; and once a reading
    skips nothing it settles by itself, as resolved. What was told is pruned to what still holds, so
    a folder that clears and is skipped again later is told again. *)
-let skipped_subject = "skipped_projects"
+let skipped_subject = Subject.(to_string Skipped_projects)
 
 let open_skipped (log : Log.t) =
   Log.rows log
@@ -566,7 +570,7 @@ let raise_notices (node : Node.t) ~now =
       let detail =
         if subject = agent_failed_subject then
           agent_failed_detail (reading_problems node.log)
-        else if subject = "could_not_run" then
+        else if subject = Subject.(to_string Could_not_run) then
           could_not_run_detail node.log l.about
         else if subject = mail_stopped_subject then
           Some (Digestif_daily.Mail_stopped.relay_detail l.about)
@@ -587,7 +591,7 @@ let raise_notices (node : Node.t) ~now =
     (notices node.log ~now
     @
     match invites_halted node with
-    | Some l -> [ ("invites_halted", l) ]
+    | Some l -> [ (Subject.(to_string Invites_halted), l) ]
     | None -> [])
 
 (* ISS-51009 (docs/design.md, Suggesting a change to the note prompt): a suggestion this member

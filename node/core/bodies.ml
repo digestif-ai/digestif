@@ -161,8 +161,9 @@ let circle_json ~admins ~host ~name ~guests ~relays () : Yojson.Safe.t =
    None for a dinner root, whose circle's admissions are judged by the release signer set. Each
    admin has a name and an ed25519 key, at least one, none twice. DIG-277 *)
 let circle_admins ~kind j : (Approval.signer list option, string) result =
-  match (kind, get "admins" j) with
-  | "circle", Some (`List (_ :: _ as l)) ->
+  let module K = Ai_digestif_digestif_relay.Kind in
+  match (K.of_string kind, get "admins" j) with
+  | Ok K.Circle, Some (`List (_ :: _ as l)) ->
       let* admins =
         List.fold_right
           (fun a acc ->
@@ -183,24 +184,25 @@ let circle_admins ~kind j : (Approval.signer list option, string) result =
       if List.length (List.sort_uniq String.compare keys) <> List.length keys
       then Error "the admins name a key twice"
       else Ok (Some admins)
-  | "circle", Some _ -> Error "admins is a non-empty list"
-  | "circle", None -> Error "a circle root names its admins"
+  | Ok K.Circle, Some _ -> Error "admins is a non-empty list"
+  | Ok K.Circle, None -> Error "a circle root names its admins"
   | _ -> Ok None
 
 (* The envelope that lists invites, read as one shape whatever its kind: a dinner as parse_dinner
    reads it, or a circle root, whose name is the [label] and whose [date] is "", since no dinner
    founded it. *)
 let parse_listing ~kind j =
-  match kind with
-  | "dinner" -> parse_dinner j
-  | "circle" ->
+  let module K = Ai_digestif_digestif_relay.Kind in
+  match K.of_string kind with
+  | Ok K.Dinner -> parse_dinner j
+  | Ok K.Circle ->
       let meta = Option.value (get "circle" j) ~default:(`Assoc []) in
       let* name = str "name" meta in
       if String.trim name = "" then Error "a circle needs a name"
       else
         let* host, guests, relays = parse_guest_list j in
         Ok { host; date = ""; label = name; guests; relays }
-  | k -> Error ("not a circle or a dinner: " ^ k)
+  | Ok _ | Error _ -> Error ("not a circle or a dinner: " ^ kind)
 
 (* join, authored by the invite key *)
 
@@ -230,7 +232,7 @@ let join_device_claim ~identity_key ~device_key : Yojson.Safe.t =
     [
       ("identity_key", `String identity_key);
       ("device_key", `String device_key);
-      ("role", `String "device");
+      ("role", `String Ai_digestif_digestif_relay.Key_role.(to_string Device));
     ]
 
 let make_join ~(invite_key : Crypto.signing_key) ~dinner_hash
@@ -286,16 +288,21 @@ let parse_invite_cancel j = str "dinner" j
 
 type role = Identity | Device | Mail
 
-let role_to_string = function
-  | Identity -> "identity"
-  | Device -> "device"
-  | Mail -> "mail"
+let role_to_string r =
+  let module R = Ai_digestif_digestif_relay.Key_role in
+  R.to_string
+    (match r with
+    | Identity -> R.Identity
+    | Device -> R.Device
+    | Mail -> R.Mail)
 
-let role_of_string = function
-  | "device" -> Some Device
-  | "mail" -> Some Mail
-  | "identity" -> Some Identity
-  | _ -> None
+let role_of_string s =
+  let module R = Ai_digestif_digestif_relay.Key_role in
+  match R.of_string s with
+  | Ok R.Device -> Some Device
+  | Ok R.Mail -> Some Mail
+  | Ok R.Identity -> Some Identity
+  | Ok (R.Undefined _) | Error _ -> None
 
 type device = {
   d_identity_key : string;

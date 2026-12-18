@@ -18,6 +18,7 @@ import {
   type Json,
   type Sealed
 } from '#lib/mail.ts';
+import { ItemKind } from '#generated/ai-digestif-digestif-node.ts';
 import { Kind } from '#generated/ai-digestif-digestif-relay.ts';
 import type { DenyEntry } from '#lib/deny.ts';
 import type { Enrollment, PhoneKeys } from './keystore.ts';
@@ -49,15 +50,19 @@ export interface PhoneReader {
   hybridCard?: string;
 }
 
+// codegen-lint-ignore: the To field's value for an item addressed to the whole circle
+// (docs/protocol.md, Items, To), not the circle envelope kind.
+export const TO_CIRCLE = 'circle';
+
 /**
  * One entry of the member's Inbox on the phone (docs/protocol.md, Items): a question, a choice or a
  * notice addressed to the circle or sealed to the member by name.
  */
 export interface PhoneItem {
   hash: string;
-  kind: 'question' | 'choice' | 'notice';
+  kind: ItemKind;
   /** Who it is addressed to: the circle, or the identities it names. */
-  to: 'circle' | string[];
+  to: typeof TO_CIRCLE | string[];
   /** On a named item, everyone who reads it: the identities `to` names and its author. */
   readers: PhoneReader[];
   /** Which of the circle's uses it serves: `paused` is the Paused choice, `join` the join choice. */
@@ -108,7 +113,7 @@ export const QUESTION_LAPSE_MS = 7 * 86_400_000;
 
 /** Closed by its author, or by the clock: a choice at its deadline, an unanswered question a week on, a reopened item a week after the reopen. */
 export function itemClosed(i: PhoneItem, now = Date.now()): boolean {
-  const at = i.lapses ?? (i.kind === 'choice' ? i.deadline : undefined);
+  const at = i.lapses ?? (i.kind === ItemKind.Choice ? i.deadline : undefined);
   return i.closed || (at !== undefined && Date.parse(at) <= now);
 }
 
@@ -148,7 +153,7 @@ export async function findEnrollment(keys: PhoneKeys, envelopes: Stored[]): Prom
   const me = keyTextEd25519(keys.ed25519);
   for (const s of envelopes) {
     const b = obj(s.body);
-    if (s.envelope.kind !== 'device' || b === undefined || str(b['key']) !== me || b['enrollment'] === undefined) continue;
+    if (s.envelope.kind !== Kind.Device || b === undefined || str(b['key']) !== me || b['enrollment'] === undefined) continue;
     try {
       if (!(await verifyDevice(b as unknown as Parameters<typeof verifyDevice>[0]))) continue;
       const e = await openEnrollment(keys.sealing, keys.x25519, { enrollment: b['enrollment'] as unknown as Sealed }, keys.hybrid);
@@ -314,8 +319,8 @@ async function admit(envelopes: Stored[], excluded: Set<string>): Promise<{ keys
     const b = obj(s.body);
     if (b === undefined || excluded.has(s.hash)) continue;
     switch (s.envelope.kind) {
-      case 'circle':
-      case 'dinner': {
+      case Kind.Circle:
+      case Kind.Dinner: {
         const host = str(b['host']);
         if (host === undefined) break;
         if (!a.keys.has(s.envelope.author)) a.keys.set(s.envelope.author, { identity: host, role: 'device', revoked: false });
@@ -323,16 +328,18 @@ async function admit(envelopes: Stored[], excluded: Set<string>): Promise<{ keys
         applied.push(s);
         break;
       }
-      case 'join': {
+      case Kind.Join: {
         const id = str(b['identity_key']);
         const d = str(b['device_key']);
+        // codegen-lint-ignore: the join body's dinner field, not the dinner envelope kind.
         const dinner = str(b['dinner']);
+
         if (id === undefined || d === undefined) break;
         a.keys.set(d, { identity: id, role: 'device', revoked: false });
         if (dinner !== undefined && !a.joins.has(id)) a.joins.set(id, { dinner, at: s.envelope.created_at });
         break;
       }
-      case 'device': {
+      case Kind.Device: {
         const id = str(b['identity_key']);
         const k = str(b['key']);
         const role = str(b['role']);
@@ -342,7 +349,7 @@ async function admit(envelopes: Stored[], excluded: Set<string>): Promise<{ keys
         applied.push(s);
         break;
       }
-      case 'revoke':
+      case Kind.Revoke:
         revokes.push(s);
         break;
     }
@@ -365,7 +372,7 @@ async function admit(envelopes: Stored[], excluded: Set<string>): Promise<{ keys
  * root, its circle envelope or else its first dinner, is never left out.
  */
 async function identities(envelopes: Stored[]): Promise<Keys> {
-  const root = (envelopes.find((s) => s.envelope.kind === 'circle') ?? envelopes.find((s) => s.envelope.kind === 'dinner'))?.hash;
+  const root = (envelopes.find((s) => s.envelope.kind === Kind.Circle) ?? envelopes.find((s) => s.envelope.kind === Kind.Dinner))?.hash;
   const excluded = new Set<string>();
   for (;;) {
     const { keys, applied } = await admit(envelopes, excluded);
@@ -393,7 +400,7 @@ interface Card {
 function cards(keys: Keys, envelopes: Stored[]): Map<string, Card> {
   const out = new Map<string, Card & { at: string }>();
   for (const s of envelopes) {
-    if (s.envelope.kind !== 'card') continue;
+    if (s.envelope.kind !== Kind.Card) continue;
     const id = speaker(keys, s);
     const b = obj(s.body);
     const key = str(b?.['encryption_key']);
@@ -430,9 +437,9 @@ const options = (p: Obj): ItemOption[] =>
   });
 
 /** An item's To (docs/protocol.md, Items, To): the circle, or a non-empty list of identities. */
-function toOf(b: Obj | undefined): 'circle' | string[] | undefined {
+function toOf(b: Obj | undefined): typeof TO_CIRCLE | string[] | undefined {
   const to = b?.['to'];
-  if (to === 'circle') return 'circle';
+  if (to === TO_CIRCLE) return TO_CIRCLE;
   if (!Array.isArray(to) || to.length === 0) return undefined;
   const ids = to.map(str);
   return ids.every((x) => x !== undefined) ? (ids as string[]) : undefined;
@@ -448,18 +455,19 @@ async function readItem(e: Enrollment, s: Stored, author: string, card: Map<stri
   if (!isZForm(s.envelope.created_at)) return undefined;
   const b = obj(s.body);
   const to = toOf(b);
-  if (to === undefined || (to === 'circle' ? author === e.identity : !to.includes(e.identity))) return undefined;
-  const p = to === 'circle' ? obj(b?.['item']) : await open(e, b?.['sealed']);
+  if (to === undefined || (to === TO_CIRCLE ? author === e.identity : !to.includes(e.identity))) return undefined;
+  const p = to === TO_CIRCLE ? obj(b?.['item']) : await open(e, b?.['sealed']);
   const kind = str(p?.['kind']);
   const title = str(p?.['title']);
-  if (p === undefined || title === undefined || (kind !== 'question' && kind !== 'choice' && kind !== 'notice')) return undefined;
+  if (p === undefined || title === undefined || (kind !== ItemKind.Question && kind !== ItemKind.Choice && kind !== ItemKind.Notice))
+    return undefined;
   const subject = str(p['subject']);
-  const opts = kind === 'choice' ? options(p) : [];
+  const opts = kind === ItemKind.Choice ? options(p) : [];
   const fallback = str(p['default']);
   const deadline = str(p['deadline']);
-  if (kind === 'choice' && (opts.length < 2 || !opts.some((o) => o.id === fallback))) return undefined;
+  if (kind === ItemKind.Choice && (opts.length < 2 || !opts.some((o) => o.id === fallback))) return undefined;
   // A choice's deadline is in the protocol's Z form or the item is unreadable, as on the node (DIG-555).
-  if (kind === 'choice' && p['deadline'] != null && !(deadline !== undefined && isZForm(deadline))) return undefined;
+  if (kind === ItemKind.Choice && p['deadline'] != null && !(deadline !== undefined && isZForm(deadline))) return undefined;
   const named = (identity: string): PhoneReader => {
     const c = card.get(identity);
     return {
@@ -474,13 +482,13 @@ async function readItem(e: Enrollment, s: Stored, author: string, card: Map<stri
     hash: s.hash,
     kind,
     to,
-    readers: to === 'circle' ? [] : [...new Set([author, ...to])].map(named),
+    readers: to === TO_CIRCLE ? [] : [...new Set([author, ...to])].map(named),
     ...(subject === undefined ? {} : { subject }),
     title,
     detail: str(p['detail']) ?? '',
     options: opts,
-    ...(kind === 'choice' && fallback !== undefined ? { default: fallback } : {}),
-    ...(kind === 'choice' && deadline !== undefined ? { deadline } : {}),
+    ...(kind === ItemKind.Choice && fallback !== undefined ? { default: fallback } : {}),
+    ...(kind === ItemKind.Choice && deadline !== undefined ? { deadline } : {}),
     created_at: s.envelope.created_at,
     author,
     ...(by.name === undefined ? {} : { authorName: by.name }),
@@ -504,7 +512,7 @@ async function decisions(
 ): Promise<Map<string, { option: string; at: string; hash: string }[]>> {
   const out = new Map<string, { option: string; at: string; hash: string }[]>();
   for (const s of envelopes) {
-    if (s.envelope.kind !== 'decision' || !mine(s) || !isZForm(s.envelope.created_at)) continue;
+    if (s.envelope.kind !== Kind.Decision || !mine(s) || !isZForm(s.envelope.created_at)) continue;
     const b = obj(s.body);
     const named = str(b?.['item']);
     const option = str((await open(e, b?.['sealed']))?.['option']);
@@ -528,7 +536,7 @@ async function follow(e: Enrollment, s: Stored): Promise<{ item: string; fields:
 }
 
 /** Whether [identity] reads [i]: its author, everyone it names, and on a circle item every member. */
-const reads = (i: PhoneItem, identity: string): boolean => identity === i.author || i.to === 'circle' || i.to.includes(identity);
+const reads = (i: PhoneItem, identity: string): boolean => identity === i.author || i.to === TO_CIRCLE || i.to.includes(identity);
 
 /** The answers to each question by one of its readers, oldest first. */
 async function answers(
@@ -540,7 +548,7 @@ async function answers(
 ): Promise<Map<string, PhoneAnswer[]>> {
   const out = new Map<string, PhoneAnswer[]>();
   for (const s of envelopes) {
-    if (s.envelope.kind !== 'item_answer') continue;
+    if (s.envelope.kind !== Kind.ItemAnswer) continue;
     const author = speaker(keys, s);
     const f = await follow(e, s);
     const q = f === undefined ? undefined : questions.get(f.item);
@@ -576,7 +584,7 @@ async function closes(
 ): Promise<Map<string, { closed: boolean; at: string }>> {
   const read = new Map<string, { closed: boolean; person: boolean; at: string; hash: string }[]>();
   for (const s of envelopes) {
-    if (s.envelope.kind !== 'item_close' || !isZForm(s.envelope.created_at)) continue;
+    if (s.envelope.kind !== Kind.ItemClose || !isZForm(s.envelope.created_at)) continue;
     const f = await follow(e, s);
     const item = f?.item;
     if (item === undefined || authors.get(item) === undefined || speaker(keys, s) !== authors.get(item)) continue;
@@ -614,17 +622,17 @@ async function inbox(e: Enrollment, envelopes: Stored[], keys: Keys): Promise<Ph
   for (const s of envelopes) {
     const author = speaker(keys, s);
     if (author === undefined) continue;
-    const read = s.envelope.kind === 'item' ? await readItem(e, s, author, card) : undefined;
+    const read = s.envelope.kind === Kind.Item ? await readItem(e, s, author, card) : undefined;
     if (read !== undefined) out.push(read);
   }
   const picks = await decisions(e, by(keys, e.identity), envelopes);
   const closed = await closes(e, keys, envelopes, new Map(out.map((i) => [i.hash, i.author])));
-  const said = await answers(e, keys, card, envelopes, new Map(out.filter((i) => i.kind === 'question').map((i) => [i.hash, i])));
+  const said = await answers(e, keys, card, envelopes, new Map(out.filter((i) => i.kind === ItemKind.Question).map((i) => [i.hash, i])));
   for (const i of out) {
     const stands = closed.get(i.hash);
     // A reopen by the author that stands starts a new week from its signed time (DIG-88).
     const reopened = stands !== undefined && !stands.closed ? Date.parse(stands.at) : undefined;
-    if (i.kind === 'question') {
+    if (i.kind === ItemKind.Question) {
       i.answers = said.get(i.hash) ?? [];
       i.answered = i.answers.some((a) => a.author === e.identity);
       // Only an answer signed before the lapse counts; a later one is listed and reopens nothing (DIG-544).
@@ -641,7 +649,7 @@ async function inbox(e: Enrollment, envelopes: Stored[], keys: Keys): Promise<Ph
       if ((stands === undefined || !stands.closed) && !i.answers.some(inTime)) {
         i.lapses = new Date(lapse).toISOString();
       }
-    } else if (i.kind === 'choice' && reopened !== undefined) {
+    } else if (i.kind === ItemKind.Choice && reopened !== undefined) {
       // A reopened choice keeps its deadline and closes at the earlier of it and the new week, whoever
       // picked: the phone reads no other reader's pick (DIG-88).
       const week = reopened + QUESTION_LAPSE_MS;
@@ -649,7 +657,7 @@ async function inbox(e: Enrollment, envelopes: Stored[], keys: Keys): Promise<Ph
     }
     // The first pick of an option the item offers counts, before a choice's deadline; a notice takes only an Acknowledge.
     const first = (picks.get(i.hash) ?? []).find((d) =>
-      i.kind === 'notice'
+      i.kind === ItemKind.Notice
         ? d.option === ACKNOWLEDGE
         : i.options.some((o) => o.id === d.option) && (i.deadline === undefined || Date.parse(d.at) < Date.parse(i.deadline))
     );
@@ -671,7 +679,7 @@ export async function pausedSince(e: Enrollment, all: Stored[]): Promise<string 
 function paused(e: Enrollment, envelopes: Stored[], keys: Keys): string | undefined {
   const mine = by(keys, e.identity);
   const summaries = envelopes
-    .filter((s) => s.envelope.kind === 'summary' && mine(s))
+    .filter((s) => s.envelope.kind === Kind.Summary && mine(s))
     .sort((a, b) => b.envelope.created_at.localeCompare(a.envelope.created_at));
   if (str(obj(summaries[0]?.body)?.['stage']) !== 'paused') return undefined;
   const note = summaries.find((s) => str(obj(s.body)?.['status']) === 'paused');
@@ -698,7 +706,7 @@ export async function denyLayer(e: Enrollment, all: Stored[]): Promise<DenyLayer
 async function deny(e: Enrollment, envelopes: Stored[], keys: Keys): Promise<DenyLayer | undefined> {
   const mine = by(keys, e.identity);
   const lists = envelopes
-    .filter((s) => s.envelope.kind === 'deny_list' && mine(s))
+    .filter((s) => s.envelope.kind === Kind.DenyList && mine(s))
     .sort((a, b) => b.envelope.created_at.localeCompare(a.envelope.created_at) || b.hash.localeCompare(a.hash));
   for (const s of lists) {
     const p = await open(e, obj(s.body)?.['sealed']);

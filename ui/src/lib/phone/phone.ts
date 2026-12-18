@@ -1,8 +1,10 @@
 // The phone web app's one read and its writes: what the relay holds for this phone, and a decision
 // or an answer signed on the phone's own chain (docs/protocol.md, The phone, Items, Picks, Answers).
+import { ItemKind } from '#generated/ai-digestif-digestif-node.ts';
+import { Kind } from '#generated/ai-digestif-digestif-relay.ts';
 import { denyCheck } from '#lib/deny.ts';
 import { pickBody, published, sealPublished, signEnvelope, type Published } from '#lib/mail.ts';
-import { chainEnd, findEnrollment, view, type DenyLayer, type PhoneItem } from './circle.ts';
+import { chainEnd, findEnrollment, TO_CIRCLE, view, type DenyLayer, type PhoneItem } from './circle.ts';
 import { enrollment, phoneKeys, saveEnrollment, type Enrollment, type PhoneKeys } from './keystore.ts';
 import { sync } from './log.ts';
 import { append, circle, type Stored } from './relay.ts';
@@ -59,7 +61,7 @@ export interface Naming {
 export async function answerBody(e: Enrollment, item: PhoneItem, option: string, naming: Naming = {}): Promise<object | string> {
   const me = own(e);
   if (me === undefined) return REPAIR_WORDS;
-  if (item.kind === 'notice' || item.author === e.identity) return pickBody([me], item.hash, option, naming);
+  if (item.kind === ItemKind.Notice || item.author === e.identity) return pickBody([me], item.hash, option, naming);
   if (item.authorCard === undefined) return 'The member who wrote this choice has no card to seal a pick to.';
   const author = published(item.authorHybridCard);
   if (author === undefined) return noHybridWords('The member who wrote this choice');
@@ -105,14 +107,14 @@ export async function itemAnswerBody(
   naming: Naming = {}
 ): Promise<object | string> {
   const words = text.trim();
-  if (item.kind !== 'question') return 'Only a question takes an answer.';
-  if (item.to === 'circle' && deny === undefined) return CIRCLE_ANSWER_ON_MACHINE;
+  if (item.kind !== ItemKind.Question) return 'Only a question takes an answer.';
+  if (item.to === TO_CIRCLE && deny === undefined) return CIRCLE_ANSWER_ON_MACHINE;
   if (words === '') return 'Write an answer first.';
   if (deny !== undefined) {
     const rule = await denyCheck(words, deny.entries, deny.allowed);
     if (rule !== undefined) return 'Refused before signing: ' + rule + '.';
   }
-  if (item.to === 'circle') return { item: item.hash, text: words, voice: 'person' };
+  if (item.to === TO_CIRCLE) return { item: item.hash, text: words, voice: 'person' };
   const me = own(e);
   if (me === undefined) return REPAIR_WORDS;
   const keys: Published[] = [];
@@ -170,10 +172,10 @@ export function overAppendLimit(signed: unknown): string | undefined {
 
 /** Write the member's pick on one choice, or their Acknowledge on one notice, from this phone. */
 export async function decide(p: Extract<Phone, { stage: 'paired' }>, item: PhoneItem, option: string): Promise<string | undefined> {
-  return write(p, 'decision', await answerBody(p.enrollment, item, option, { byDigest: p.byDigest === true }));
+  return write(p, Kind.Decision, await answerBody(p.enrollment, item, option, { byDigest: p.byDigest === true }));
 }
 
 /** Write the member's answer to one question from this phone. */
 export async function answer(p: Extract<Phone, { stage: 'paired' }>, item: PhoneItem, text: string): Promise<string | undefined> {
-  return write(p, 'item_answer', await itemAnswerBody(p.enrollment, item, text, p.deny, { byDigest: p.byDigest === true }));
+  return write(p, Kind.ItemAnswer, await itemAnswerBody(p.enrollment, item, text, p.deny, { byDigest: p.byDigest === true }));
 }

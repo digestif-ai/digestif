@@ -1,5 +1,5 @@
 // The envelope and its three derived values, docs/protocol.md "The envelope".
-import { hashOf, isoTime, jcs, type Json } from "./encoding.ts";
+import { bySelf, hashOf, isoTime, jcs, type Json } from "./encoding.ts";
 import { Signer, verifySignature } from "./keys.ts";
 
 /** docs/protocol.md "The envelope": the version every envelope carries, and the only one a relay or node reads. */
@@ -9,6 +9,9 @@ export const ENVELOPE_VERSION = 2;
 export const CIRCLE_STATE_KINDS = ["circle", "dinner", "join", "invite_cancel", "device", "revoke", "card", "relay", "release_revocation", "release_recall", "relay_release", "signer_set", "prompt"] as const;
 export const CONTENT_KINDS = ["summary", "decision", "item", "item_answer", "item_close", "approval", "approval_answer", "digest", "deny_list", "service_health", "keep", "retract"] as const;
 export type Kind = (typeof CIRCLE_STATE_KINDS)[number] | (typeof CONTENT_KINDS)[number];
+
+/** Every kind keyed by itself, so the suite names a kind as `KIND.dinner`. */
+export const KIND = bySelf([...CIRCLE_STATE_KINDS, ...CONTENT_KINDS]);
 
 export function isCircleState(kind: string): boolean {
   return (CIRCLE_STATE_KINDS as readonly string[]).includes(kind);

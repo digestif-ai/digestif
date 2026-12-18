@@ -50,9 +50,10 @@ let status_of (body : Yojson.Safe.t option) =
 
 (* The author's stage a summary carries: a missing or unknown one reads as active. *)
 let stage_of (body : Yojson.Safe.t option) =
-  match Option.bind body (str_field "stage") with
-  | Some (("onboarding" | "active" | "paused") as s) -> s
-  | _ -> "active"
+  let module S = Ai_digestif_digestif_relay.Stage in
+  match Option.map S.of_string (Option.bind body (str_field "stage")) with
+  | Some (Ok ((S.Onboarding | S.Active | S.Paused) as s)) -> S.to_string s
+  | Some (Ok (S.Undefined _) | Error _) | None -> S.to_string S.Active
 
 let raw_x25519 k = Result.to_option (Keys.decode_x25519 k)
 

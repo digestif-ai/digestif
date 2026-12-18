@@ -14,18 +14,24 @@ let lifetime_seconds = 7. *. 24. *. 3600.
 
 type kind = Invite | Promotion | Removal | Replacement
 
-let kind_to_string = function
-  | Invite -> "invite"
-  | Promotion -> "promotion"
-  | Removal -> "removal"
-  | Replacement -> "replacement"
+(* The kind's wire name is the relay spec's approval_kind. *)
+let kind_to_string k =
+  let module A = Ai_digestif_digestif_relay.Approval_kind in
+  A.to_string
+    (match k with
+    | Invite -> A.Invite
+    | Promotion -> A.Promotion
+    | Removal -> A.Removal
+    | Replacement -> A.Replacement)
 
-let kind_of_string = function
-  | "invite" -> Some Invite
-  | "promotion" -> Some Promotion
-  | "removal" -> Some Removal
-  | "replacement" -> Some Replacement
-  | _ -> None
+let kind_of_string s =
+  let module A = Ai_digestif_digestif_relay.Approval_kind in
+  match A.of_string s with
+  | Ok A.Invite -> Some Invite
+  | Ok A.Promotion -> Some Promotion
+  | Ok A.Removal -> Some Removal
+  | Ok A.Replacement -> Some Replacement
+  | Ok (A.Undefined _) | Error _ -> None
 
 (* The domain line a kind's document is signed over. *)
 let domain = function
@@ -303,20 +309,26 @@ let check_set_change ~kind ~(current : signer list) ?removed ?added doc =
    state from then on. *)
 type state = Waiting | Signed | Declined | Expired | Halted
 
-let state_to_string = function
-  | Waiting -> "waiting"
-  | Signed -> "signed"
-  | Declined -> "declined"
-  | Expired -> "expired"
-  | Halted -> "halted"
+(* The state's name is the node spec's circle_approval_state. *)
+let state_to_string st =
+  let module S = Ai_digestif_digestif_node.Circle_approval_state in
+  S.to_string
+    (match st with
+    | Waiting -> S.Waiting
+    | Signed -> S.Signed
+    | Declined -> S.Declined
+    | Expired -> S.Expired
+    | Halted -> S.Halted)
 
-let state_of_string = function
-  | "waiting" -> Some Waiting
-  | "signed" -> Some Signed
-  | "declined" -> Some Declined
-  | "expired" -> Some Expired
-  | "halted" -> Some Halted
-  | _ -> None
+let state_of_string s =
+  let module S = Ai_digestif_digestif_node.Circle_approval_state in
+  match S.of_string s with
+  | Ok S.Waiting -> Some Waiting
+  | Ok S.Signed -> Some Signed
+  | Ok S.Declined -> Some Declined
+  | Ok S.Expired -> Some Expired
+  | Ok S.Halted -> Some Halted
+  | Ok (S.Undefined _) | Error _ -> None
 
 (* One answer as the node holds it: its envelope hash, its author's identity and its time. *)
 type answer = {

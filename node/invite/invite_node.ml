@@ -3,6 +3,7 @@
    store, and the guest's node reads its dinner and writes its join. *)
 
 open Digestif_core
+module K = Ai_digestif_digestif_relay.Kind
 
 let ( let* ) = Result.bind
 let ptime_now () = Option.get (Ptime.of_float_s (Unix.gettimeofday ()))
@@ -70,7 +71,8 @@ let found ?(now = ptime_now ()) ?ttl ?(add_relays = true) ~admins
      it (Founding), never the base urls the root lists. *)
   if add_relays then List.iter (Log.add_relay node.log) relays;
   let* root_hash, _ =
-    Node.write node ~kind:"circle" (Dinner.circle_body ~admins root)
+    Node.write node ~kind:(K.to_string K.Circle)
+      (Dinner.circle_body ~admins root)
   in
   Node.set_root node root_hash;
   let* () =
@@ -157,8 +159,8 @@ let watch_joins ~now ~start (node : Node.t) (w : Host_watch.watch) ~watch =
            (List.exists
               (fun (r : Host_watch.record) -> is_open r.invite_key)
               w.ledger)
-    then Log.of_kind_after node.log "join" ~after
-    else Log.of_kind node.log "join"
+    then Log.of_kind_after node.log (K.to_string K.Join) ~after
+    else Log.of_kind node.log (K.to_string K.Join)
   in
   let through = ref after and held = ref [] in
   List.iter
@@ -308,7 +310,7 @@ let answer ?via ?answered_at (node : Node.t) ~key ~choice ~identity =
     | Some target ->
         let* by = identity () in
         let* body = Node.revoke_body node ~by ~target in
-        let* hash, _ = Node.write node ~kind:"revoke" body in
+        let* hash, _ = Node.write node ~kind:(K.to_string K.Revoke) body in
         Ok (Some hash)
   in
   let* () = Host_watch.save node.dir ledger in
@@ -364,7 +366,7 @@ let lapsed ?answered_at (node : Node.t) (fold : Fold.t) ~now ~key =
       Ok Needs_phrase
   | ledger, Revoke_as_device ->
       let* body = Node.revoke_body node ~by:device ~target:identity_key in
-      let* hash, _ = Node.write node ~kind:"revoke" body in
+      let* hash, _ = Node.write node ~kind:(K.to_string K.Revoke) body in
       let* () = Host_watch.save node.dir ledger in
       let* () =
         Asks.record_answer node.log ?answered_at ~via:Asks.Lapse ~key
@@ -398,7 +400,7 @@ let write_card (node : Node.t) ~name ~agent_name =
       ~encryption_key:(Keys.encryption_public enc)
       ?hybrid_key:(Keys.hybrid_public enc) ()
   in
-  Result.map fst (Node.write node ~kind:"card" body)
+  Result.map fst (Node.write node ~kind:(K.to_string K.Card) body)
 
 (* Sign the join and keep it beside the log before anything is posted: set this machine up from the
    phrase (device and mail keys, as digestif init does), read the dinner through the bootstrap read,

@@ -22,7 +22,7 @@ import { bytesOf, type Json } from "../../conformance/src/encoding.ts";
 import { parseUnique } from "../../conformance/src/strict-json.ts";
 import built from "../../node/update/release-signers.json";
 import { readCapped } from "./body.ts";
-import { Refusal } from "./errors.ts";
+import { Code, Refusal } from "./errors.ts";
 import { manifestPage, renderInstall, RenderError } from "./install-render.ts";
 import { INSTALL_TEMPLATE } from "./install-template.ts";
 import { builtLost } from "./signers.ts";
@@ -358,7 +358,7 @@ export async function installScript(request: Request): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     throw new Refusal(
       404,
-      "malformed",
+      Code.malformed,
       `no route ${request.method} ${INSTALL_PATH}`,
     );
   let script: string;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ItemKind } from '#generated/ai-digestif-digestif-node.ts';
 import {
   b64url,
   generatePhoneKeys,
@@ -378,7 +379,7 @@ describe('the phone reads the choices and notices sealed to the member', () => {
     const orphan: PhoneItem = {
       ...choice('x'),
       hash: 'sha256:1',
-      kind: 'choice',
+      kind: ItemKind.Choice,
       to: [e.identity],
       readers: [],
       options: [],

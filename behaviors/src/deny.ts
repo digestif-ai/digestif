@@ -9,6 +9,8 @@ import type { Found } from "./pii.ts";
 
 /** One entry of the deny list, as `GET /rules/deny` answers it (spec/digestif-node.json). */
 export interface DenyEntry {
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; the deny entry kinds GET /rules/deny answers
   kind: "name" | "domain" | "id" | "pattern";
   value: string;
 }
@@ -24,6 +26,8 @@ function escapeRegExp(s: string): string {
 function entryPattern(e: DenyEntry): RegExp | undefined {
   if (e.value === "") return undefined;
   switch (e.kind) {
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; each deny entry kind GET /rules/deny answers gets its matcher
     case "domain":
       return new RegExp(escapeRegExp(e.value), "gi");
     case "pattern":
@@ -43,6 +47,8 @@ export function findDenied(text: string, entries: DenyEntry[], allowed: string[]
   const circle = new Set(allowed.map((n) => n.trim().toLowerCase()));
   const found: Found[] = [];
   for (const e of entries) {
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; a name entry, which the circle's own names pass
     if (e.kind === "name" && circle.has(e.value.toLowerCase())) continue;
     const re = entryPattern(e);
     if (re === undefined) continue;
@@ -58,6 +64,8 @@ export function readDenyList(body: unknown): DenyEntry[] {
   if (!Array.isArray(body)) return [];
   return body.flatMap((x: unknown) => {
     const { kind, value } = (x ?? {}) as { kind?: unknown; value?: unknown };
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the deny entry kinds GET /rules/deny answers
     return (kind === "name" || kind === "domain" || kind === "id" || kind === "pattern") && typeof value === "string" ? [{ kind, value }] : [];
   });
 }

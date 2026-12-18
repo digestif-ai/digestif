@@ -83,16 +83,15 @@ let error_message = function
    with no request signature: a relay checks a request's Digestif-Key for admission, and the author
    of a circle root or a join is not admitted until that envelope is in. *)
 let is_bootstrap { envelope = e; body } =
-  (* codegen-lint-ignore: node/core reads the wire's kinds as strings and links no generated types;
-     these are the bootstrap appends, a subset of the kinds *)
-  match e.kind with
-  | "circle" | "dinner" | "join" | "invite_cancel" -> true
-  | "device" -> (
+  let module K = Ai_digestif_digestif_relay.Kind in
+  match K.of_string e.kind with
+  | Ok (K.Circle | K.Dinner | K.Join | K.Invite_cancel) -> true
+  | Ok K.Device -> (
       match body with
       | Some (`Assoc fields) ->
           List.assoc_opt "key" fields = Some (`String e.author)
       | _ -> false)
-  | _ -> false
+  | Ok _ | Error _ -> false
 
 (* The signature verifies, and the body (when present) is the one body_hash binds. *)
 let verify { envelope = e; body } =
@@ -189,39 +188,27 @@ let signed_of_json j =
   let* body = opt_field "body" (fun v -> Some v) j in
   Ok { envelope; body }
 
-(* Circle-state kinds go to every reader and feed the admission fold. *)
+(* Circle-state kinds go to every reader and feed the admission fold; every other kind the relay
+   spec names is content. *)
+let circle_state_kind : Ai_digestif_digestif_relay.Kind.t -> bool =
+  let module K = Ai_digestif_digestif_relay.Kind in
+  function
+  | K.Circle | K.Dinner | K.Join | K.Invite_cancel | K.Device | K.Revoke
+  | K.Card | K.Relay | K.Release_revocation | K.Release_recall | K.Relay_release
+  | K.Signer_set | K.Prompt ->
+      true
+  | K.Summary | K.Decision | K.Item | K.Item_answer | K.Item_close | K.Approval
+  | K.Approval_answer | K.Digest | K.Deny_list | K.Service_health | K.Keep
+  | K.Retract | K.Undefined _ ->
+      false
+
 let circle_state_kinds =
-  [
-    "circle";
-    "dinner";
-    "join";
-    "invite_cancel";
-    "device";
-    "revoke";
-    "card";
-    "relay";
-    "release_revocation";
-    "release_recall";
-    "relay_release";
-    "signer_set";
-    "prompt";
-  ]
+  let module K = Ai_digestif_digestif_relay.Kind in
+  List.map K.to_string (List.filter circle_state_kind K.all)
 
 let content_kinds =
-  [
-    "summary";
-    "decision";
-    "item";
-    "item_answer";
-    "item_close";
-    "approval";
-    "approval_answer";
-    "digest";
-    "deny_list";
-    "service_health";
-    "keep";
-    "retract";
-  ]
+  let module K = Ai_digestif_digestif_relay.Kind in
+  List.map K.to_string (List.filter (fun k -> not (circle_state_kind k)) K.all)
 
 let is_circle_state kind = List.mem kind circle_state_kinds
 

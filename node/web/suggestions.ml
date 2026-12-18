@@ -23,18 +23,28 @@ type pick = Current | Suggested
 type result = Adopted | Not_adopted | Split
 type status = Judging | Adopted_status | Not_adopted_status | Withdrawn
 
-let pick_name = function Current -> "current" | Suggested -> "suggested"
+module Gen = Ai_digestif_digestif_node
 
-let result_name = function
-  | Adopted -> "adopted"
-  | Not_adopted -> "not_adopted"
-  | Split -> "split"
+let pick_name p =
+  Gen.Prompt_pick.to_string
+    (match p with
+    | Current -> Gen.Prompt_pick.Current
+    | Suggested -> Gen.Prompt_pick.Suggested)
 
-let status_name = function
-  | Judging -> "judging"
-  | Adopted_status -> "adopted"
-  | Not_adopted_status -> "not_adopted"
-  | Withdrawn -> "withdrawn"
+let result_name r =
+  Gen.Round_result.to_string
+    (match r with
+    | Adopted -> Gen.Round_result.Adopted
+    | Not_adopted -> Gen.Round_result.Not_adopted
+    | Split -> Gen.Round_result.Split)
+
+let status_name s =
+  Gen.Suggestion_status.to_string
+    (match s with
+    | Judging -> Gen.Suggestion_status.Judging
+    | Adopted_status -> Gen.Suggestion_status.Adopted
+    | Not_adopted_status -> Gen.Suggestion_status.Not_adopted
+    | Withdrawn -> Gen.Suggestion_status.Withdrawn)
 
 (* A prompt's id: sha256 of its text as it is written, which a note written with it carries. The
    release's behaviors/prompts/nightly-note.md has one the same way, with no envelope. *)

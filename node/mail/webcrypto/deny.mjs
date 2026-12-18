@@ -458,6 +458,7 @@ function wholeWord(needle, hay) {
  * side cannot run as the machine does, which refuses rather than passes.
  */
 function entryTrips(e, text) {
+  // codegen-lint-ignore: deny.mjs runs unchanged in a browser and plain Node (node/mail/test's dune rule), so it cannot import ui/src/generated's TypeScript values; deny_cases.json pins these kinds to deny.ml's
   switch (e.kind) {
     case "domain":
       return e.value.length > 0 && asciiLower(text).includes(asciiLower(bytesOf(e.value)));

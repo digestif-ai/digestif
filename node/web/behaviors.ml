@@ -13,6 +13,7 @@
    deadline, counted in time the machine is awake, is ended. *)
 
 open Digestif_core
+module Gen = Ai_digestif_digestif_node
 
 (* [Check] is the member's edit of a note: both checks over each edited version, and Learnings
    updated from its diff (DES-37265, Approve and Edit). It is the nightly behavior's program, run
@@ -716,7 +717,8 @@ let failed_commands ?since (log : Log.t) =
     (fun (p : Store.Problems.problem) ->
       match p.p_source with
       | Some label
-        when p.job = "source" && p.kind = "source_failed"
+        when (p.job = Gen.Problem_job.(to_string Source))
+             && (p.kind = Gen.Problem_kind.(to_string Source_failed))
              && List.mem label commands
              && match since with None -> true | Some t -> p.last_seen_at >= t ->
           Some label
@@ -790,12 +792,18 @@ let reported_step ~dir ~started =
       match
         Option.fold ~none:(text "step" f) ~some:Option.some (text "run_step" f)
       with
-      | Some ("read" | "reading") -> Some (reading ())
+      | Some "read" -> Some (reading ())
       | Some "close questions" -> Some "closing answered questions"
-      | Some ("write" | "writing") -> Some "writing the note"
-      | Some ("check" | "checking") -> Some "checking the note"
+      | Some "write" -> Some "writing the note"
+      | Some "check" -> Some "checking the note"
       | Some "hand over" -> Some "handing the note over"
-      | _ -> None)
+      | Some step -> (
+          match Gen.Note_step.of_string step with
+          | Ok Gen.Note_step.Reading -> Some (reading ())
+          | Ok Gen.Note_step.Writing -> Some "writing the note"
+          | Ok Gen.Note_step.Checking -> Some "checking the note"
+          | Ok (Gen.Note_step.Undefined _) | Error _ -> None)
+      | None -> None)
   | Some _ | None -> None
 
 (* A run ended at its deadline, or one that stopped without saying why, in the member's words. *)
@@ -816,7 +824,7 @@ let no_note (log : Log.t) ~now =
 let writing_problem ?since (log : Log.t) =
   List.find_opt
     (fun (p : Store.Problems.problem) ->
-      p.job = "write_version"
+      (p.job = Gen.Problem_job.(to_string Write_version))
       && match since with Some t -> p.last_seen_at >= t | None -> true)
     (Store.Problems.open_ log)
 
@@ -868,7 +876,8 @@ let settle_nightly ?(now = Unix.gettimeofday ()) ~dir ~say (log : Log.t) r
     | None ->
         ignore
           (Store.Problems.report log ~at:(Time_fmt.of_unix now)
-             ~job:"write_version" ~kind:"failed"
+             ~job:Gen.Problem_job.(to_string Write_version)
+             ~kind:Gen.Problem_kind.(to_string Failed)
              ~detail:(nightly_failure ~dir r status)
              ())
     | Some p when r.terminated <> None ->
@@ -908,16 +917,19 @@ let settle_read ?(now = Unix.gettimeofday ()) (log : Log.t) r status =
     let since = Time_fmt.of_unix r.started in
     List.exists
       (fun (p : Store.Problems.problem) ->
-        p.job = "read_circle" && p.last_seen_at >= since)
+        (p.job = Gen.Problem_job.(to_string Read_circle))
+        && p.last_seen_at >= since)
       (Store.Problems.open_ log)
   in
   if said_why then ()
   else if succeeded Read status then
-    Store.Problems.resolve log ~job:"read_circle" ()
+    Store.Problems.resolve log ~job:Gen.Problem_job.(to_string Read_circle) ()
   else
     ignore
-      (Store.Problems.report log ~at:(Time_fmt.of_unix now) ~job:"read_circle"
-         ~kind:"failed" ~detail:(read_failure status) ())
+      (Store.Problems.report log ~at:(Time_fmt.of_unix now)
+         ~job:Gen.Problem_job.(to_string Read_circle)
+         ~kind:Gen.Problem_kind.(to_string Failed)
+         ~detail:(read_failure status) ())
 
 (* Look at every running behavior without touching the store: record the exit of one that ended,
    with the time it was seen, and end every one past its deadline. The watch thread runs it every

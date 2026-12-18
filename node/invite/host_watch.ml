@@ -316,6 +316,7 @@ let cursor_fields = function
         ("pending", `List (List.map (fun h -> `String h) c.pending));
       ]
 
+(* codegen-lint-ignore: the ledger record's JSON field names (dinner, approval, relay), not envelope kinds *)
 let record_to_json ?cursor r : Yojson.Safe.t =
   let state = match state_to_json r.state with `Assoc fs -> fs | _ -> [] in
   `Assoc
@@ -391,6 +392,7 @@ let set_config_cursor log c =
 
 let unset_config_cursor log = Digestif_core.Log.unset_config log config_key
 
+(* codegen-lint-ignore: the ledger record's JSON field names (dinner, approval, relay), not envelope kinds *)
 let record_of_json j =
   let field k = match j with `Assoc fs -> List.assoc_opt k fs | _ -> None in
   let str k = match field k with Some (`String s) -> Some s | _ -> None in

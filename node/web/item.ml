@@ -11,83 +11,79 @@
                   { "item": "sha256:...", "to": [ ... ], "sealed": <sealed { closed, answer, voice }> }
      decision:    { "item": "sha256:...", "sealed": <sealed { "option": "..." }> } *)
 
-let kinds = [ "question"; "choice"; "notice" ]
+module Gen = Ai_digestif_digestif_node
+module Subject = Gen.Item_subject
 
-let subjects =
-  [
-    "note_question";
-    "intro";
-    "share";
-    "work";
-    "credit";
-    "behavior";
-    "practice";
-    "suggestion";
-    "join";
-    "paused";
-    "approval";
-    "invites_halted";
-    "note_ready";
-    "could_not_run";
-    "pause_coming";
-    "repositories";
-    "folder_access";
-    "skipped_projects";
-    "inbox_agent_failed";
-    "send_invite";
-    "review";
-    "adoption";
-    "mail_stopped";
-  ]
+let kinds = List.map Gen.Item_kind.to_string Gen.Item_kind.all
+
+(* Every caller asks only whether a subject is in the list. *)
+let subjects = List.map Subject.to_string Subject.all
+
+(* The generated subject a string names, None for one this node does not know. *)
+let subject_of = function
+  | Some s -> Result.to_option (Subject.of_string s)
+  | None -> None
 
 (* Local is a property of the subject, fixed here and never set per item: a local item is never on
    the wire, mailed or shown off the machine. *)
-let local_subject = function
+let local_subject subject =
+  match subject_of subject with
   | Some
-      ( "repositories" | "folder_access" | "skipped_projects" | "could_not_run"
-      | "inbox_agent_failed" | "send_invite" | "review" ) ->
+      ( Subject.Repositories | Folder_access | Skipped_projects | Could_not_run
+      | Inbox_agent_failed | Send_invite | Review ) ->
       true
-  | _ -> false
+  | Some
+      ( Subject.Note_question | Intro | Share | Work | Credit | Adoption
+      | Behavior | Practice | Suggestion | Join | Paused | Approval
+      | Invites_halted | Note_ready | Pause_coming | Mail_stopped | Undefined _
+        )
+  | None ->
+      false
 
 (* ISS-81607: the title the digest carries for a local notice whose own title names what is on the
    machine (a folder), fixed by the subject so the digest counts the notice and names nothing. A run
    that could not says why in its detail alone, and its digest title sends the member there. *)
-let off_machine_title = function
-  | Some "folder_access" ->
+let off_machine_title subject =
+  match subject_of subject with
+  | Some Subject.Folder_access ->
       Some "Digestif cannot read some of your sessions on your machine."
-  | Some "could_not_run" ->
+  | Some Subject.Could_not_run ->
       Some "Digestif could not run today. Open it on your machine to see why."
-  | Some "send_invite" ->
+  | Some Subject.Send_invite ->
       Some "An invite waits for you to send on your machine."
   | _ -> None
 
 (* DIG-355: where on this machine a node's notice is acted on, and the one line that says what to do
    there. Both are fixed by the subject, so neither can name a repository, a path or a failure. *)
-let notice_page = function
-  | "repositories" -> Some "/settings/repositories/edit?status=undecided"
-  | "note_ready" | "pause_coming" -> Some "/feed"
-  | "could_not_run" -> Some "/settings/note-log"
-  | "invites_halted" -> Some "/members"
-  | "inbox_agent_failed" -> Some "/settings/inbox-agent/log"
+let notice_page subject =
+  match Subject.of_string subject with
+  | Ok Subject.Repositories ->
+      Some "/settings/repositories/edit?status=undecided"
+  | Ok (Subject.Note_ready | Pause_coming) -> Some "/feed"
+  | Ok Subject.Could_not_run -> Some "/settings/note-log"
+  | Ok Subject.Invites_halted -> Some "/members"
+  | Ok Subject.Inbox_agent_failed -> Some "/settings/inbox-agent/log"
   | _ -> None
 
-let notice_instruction = function
-  | "repositories" ->
+let notice_instruction subject =
+  match Subject.of_string subject with
+  | Ok Subject.Repositories ->
       Some
         "Decide whether Digestif may read it. Nothing is read until you say so."
-  | "note_ready" -> Some "Read the note and approve it, edit it or dismiss it."
-  | "invites_halted" ->
+  | Ok Subject.Note_ready ->
+      Some "Read the note and approve it, edit it or dismiss it."
+  | Ok Subject.Invites_halted ->
       Some
         "Remove the revoked admin from their member page, or wait for the \
          release naming the new signers; nothing admits anyone until then."
-  | "could_not_run" -> Some "Open the log to see where the run failed."
-  | "inbox_agent_failed" ->
+  | Ok Subject.Could_not_run -> Some "Open the log to see where the run failed."
+  | Ok Subject.Inbox_agent_failed ->
       Some "Open the log to see what the run did before it failed."
-  | "pause_coming" ->
+  | Ok Subject.Pause_coming ->
       Some "Approve the waiting note before the pause, or Digestif pauses."
-  | "send_invite" ->
+  | Ok Subject.Send_invite ->
       Some "Send the email below from your own address, then mark it sent."
-  | "folder_access" ->
+  | Ok Subject.Folder_access ->
       Some
         "On macOS, open System Settings, Privacy and Security, Full Disk \
          Access, and add the Digestif node. Until then no session in this \
@@ -95,7 +91,7 @@ let notice_instruction = function
   | _ -> None
 
 (* The subjects a member writes on New item; every other subject comes from an agent or the node. *)
-let member_subjects = [ "intro"; "suggestion" ]
+let member_subjects = List.map Subject.to_string [ Intro; Suggestion ]
 
 (* A question with no answer this long after it was sent closes by itself. *)
 let question_lapse = 7.0 *. 86_400.0
@@ -119,12 +115,14 @@ type credit_idea = {
 (* DIG-851: where the work filed for a credit's idea stands, as the adopter's tracker says it.
    [done] is finished work on a tracker that knows no merge, [closed] work that will not be done;
    [released] is said only by a tracker or repository that has releases. *)
-(* codegen-lint-ignore: the wire's values, which node/ reads as strings; it generates no types of
-   the node spec *)
-let work_statuses = [ "open"; "done"; "merged"; "released"; "closed" ]
+let work_statuses =
+  List.map Gen.Credit_work_status.to_string Gen.Credit_work_status.all
 
 (* The statuses nothing follows, so the work is read no more. *)
-let work_final status = status = "released" || status = "closed"
+let work_final status =
+  match Gen.Credit_work_status.of_string status with
+  | Ok (Released | Closed) -> true
+  | Ok (Open | Done | Merged | Undefined _) | Error _ -> false
 
 type t = {
   kind : string;
@@ -154,15 +152,19 @@ type t = {
 
 (* DIG-807: an adoption record says who adopted an idea; it is sealed to the source readers and
    never shown as an Inbox item. *)
-let adoption_subject = function Some "adoption" -> true | _ -> false
+let adoption_subject subject = subject_of subject = Some Subject.Adoption
 
 (* The subjects whose [adopted] is read: a credit's and an adoption record's. *)
-let adopted_subject = function
-  | Some ("credit" | "adoption") -> true
+let adopted_subject subject =
+  match subject_of subject with
+  | Some (Subject.Credit | Adoption) -> true
   | _ -> false
 
 (* DIG-124: the subjects that carry where an idea was filed. *)
-let link_subject = function Some ("work" | "credit") -> true | _ -> false
+let link_subject subject =
+  match subject_of subject with
+  | Some (Subject.Work | Credit) -> true
+  | _ -> false
 
 (* ISS-85004: how a credit's idea was adopted. A credit with none reads [as_work], which is what
    every credit before the field was. *)
@@ -186,17 +188,19 @@ let deadline_message =
 
 let deadline_error t =
   match t.deadline with
-  | Some d when t.kind = "choice" && not (Digestif_core.Time_fmt.is_z d) ->
+  | Some d
+    when (t.kind = Gen.Item_kind.(to_string Choice))
+         && not (Digestif_core.Time_fmt.is_z d) ->
       Some deadline_message
   | _ -> None
 
 let opt_pair name = function Some v -> [ (name, `String v) ] | None -> []
 
 (* A reader treats a missing or unknown voice as the agent's. *)
-let voice_of ?(allowed = [ "person"; "agent"; "node" ]) j =
+let voice_of ?(allowed = List.map Gen.Voice.to_string Gen.Voice.all) j =
   match str_field "voice" j with
   | Some v when List.mem v allowed -> v
-  | _ -> "agent"
+  | _ -> Gen.Voice.(to_string Agent)
 
 let option_json o : Yojson.Safe.t =
   `Assoc
@@ -270,9 +274,10 @@ let to_json t : Yojson.Safe.t =
     @ (if adopted_subject t.subject then opt_pair "adopted" t.adopted else [])
     @ (if link_subject t.subject then opt_pair "link" t.link else [])
     @ (if adoption_subject t.subject then opt_pair "credit" t.credit else [])
-    @ (if t.subject = Some "credit" then ideas_pair t.ideas else [])
+    @ (if t.subject = Some Subject.(to_string Credit) then ideas_pair t.ideas
+       else [])
     @
-    if t.kind = "choice" then
+    if t.kind = Gen.Item_kind.(to_string Choice) then
       [ ("options", `List (List.map option_json t.options)) ]
       @ opt_pair "default" t.default
       @ opt_pair "deadline" t.deadline
@@ -325,13 +330,13 @@ let of_json j =
   in
   let* () =
     if
-      subject = Some "adoption"
+      subject = Some Subject.(to_string Adoption)
       && (non_blank "about" = None || non_blank "credit" = None)
     then Error "an adoption record needs about and credit"
     else Ok ()
   in
   let* options, default, deadline =
-    if kind <> "choice" then Ok ([], None, None)
+    if kind <> Gen.Item_kind.(to_string Choice) then Ok ([], None, None)
     else
       let* options = options_of j in
       let ids = List.map (fun o -> o.id) options in
@@ -378,7 +383,9 @@ let of_json j =
         | _ -> None);
       credit = (if adoption_subject subject then non_blank "credit" else None);
       ideas =
-        (if subject = Some "credit" then ideas_of_json (get "ideas" j) else []);
+        (if subject = Some Subject.(to_string Credit) then
+           ideas_of_json (get "ideas" j)
+         else []);
     }
 
 (* What the deny layer reads of an item before it is signed: every word a reader is shown. *)
@@ -453,7 +460,7 @@ let work_body ~item ~to_ ~keys ~text ~work =
   follow_body ~item ~to_ ~keys
     [
       ("text", `String text);
-      ("voice", `String "agent");
+      ("voice", `String Gen.Voice.(to_string Agent));
       ("work", work_json work);
     ]
 
@@ -513,7 +520,10 @@ let read_answer ~priv body =
             {
               a_item = item;
               text;
-              a_voice = voice_of ~allowed:[ "person"; "agent" ] j;
+              a_voice =
+                voice_of
+                  ~allowed:Gen.Voice.[ to_string Person; to_string Agent ]
+                  j;
               a_work = work_of_json (get "work" j);
             }
       | None -> None)
@@ -534,7 +544,10 @@ let read_close ~priv body =
               c_item = item;
               closed;
               answer = str_field "answer" j;
-              c_voice = voice_of ~allowed:[ "person"; "agent" ] j;
+              c_voice =
+                voice_of
+                  ~allowed:Gen.Voice.[ to_string Person; to_string Agent ]
+                  j;
             }
       | _ -> None)
 
@@ -561,13 +574,15 @@ let standing closes =
     | x :: _ -> Some x
     | [] -> None
   in
-  match newest "person" with Some x -> Some x | None -> newest "agent"
+  match newest Gen.Voice.(to_string Person) with
+  | Some x -> Some x
+  | None -> newest Gen.Voice.(to_string Agent)
 
 (* Whether a choice is closed by its picks: one addressed to one member on that member's first
    pick, one addressed to several when every member it names has picked; a circle choice, and a
    suggestion, never by picks. [picked] is the identities with a pick that counts. *)
 let closed_by_picks ~subject ~to_ ~picked =
-  subject <> Some "suggestion"
+  subject <> Some Subject.(to_string Suggestion)
   &&
   match to_ with
   | Circle -> false
@@ -576,9 +591,9 @@ let closed_by_picks ~subject ~to_ ~picked =
 (* When the item closes by the clock, with no close of its own: a question with no answer a week
    after it was sent, a choice at its deadline. *)
 let closes_at ~kind ~sent ~deadline ~answered =
-  match kind with
-  | "question" when not answered -> Some (sent +. question_lapse)
-  | "choice" -> deadline
+  match Gen.Item_kind.of_string kind with
+  | Ok Question when not answered -> Some (sent +. question_lapse)
+  | Ok Choice -> deadline
   | _ -> None
 
 (* DIG-88: when an item its author reopened closes by the clock. A reopen starts a new week from
@@ -588,8 +603,8 @@ let closes_at ~kind ~sent ~deadline ~answered =
    reader's pick. *)
 let reopened_closes_at ~kind ~reopened ~deadline ~answered =
   let week = reopened +. question_lapse in
-  match kind with
-  | "question" when not answered -> Some week
-  | "choice" ->
+  match Gen.Item_kind.of_string kind with
+  | Ok Question when not answered -> Some week
+  | Ok Choice ->
       Some (match deadline with Some d -> Float.min d week | None -> week)
   | _ -> None

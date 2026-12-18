@@ -1,7 +1,7 @@
 // The words of a pause (docs/design.md, Pause): the banner three days before one, and the Paused
 // page's paragraph, which the laptop and a paired phone both show. The paragraph is the one place
 // the UI explains itself under a title: the member is locked out of everything else.
-import { PauseReason, type PauseWarning } from '#generated/ai-digestif-digestif-node.ts';
+import { ItemKind, PauseReason, type PauseWarning } from '#generated/ai-digestif-digestif-node.ts';
 import { noteDate } from './format.ts';
 import type { PhoneItem } from './phone/circle.ts';
 
@@ -73,7 +73,7 @@ export type PhonePause = { state: 'open'; item: PhoneItem } | { state: 'unpausin
 
 export function phonePause(items: PhoneItem[]): PhonePause {
   const newest = items
-    .filter((i) => i.kind === 'choice' && i.subject === PAUSED_SUBJECT)
+    .filter((i) => i.kind === ItemKind.Choice && i.subject === PAUSED_SUBJECT)
     .reduce<PhoneItem | undefined>((n, i) => (n === undefined || i.created_at > n.created_at ? i : n), undefined);
   if (newest === undefined || !newest.options.some((o) => o.id === UNPAUSE_OPTION)) return { state: 'none' };
   if (newest.picked === UNPAUSE_OPTION) return { state: 'unpausing' };

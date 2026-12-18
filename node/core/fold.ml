@@ -803,20 +803,26 @@ let apply_prompt t entry =
       | _ -> Rejected shape)
 
 let apply t entry =
-  match entry.envelope.kind with
-  | "circle" -> Rejected "a circle envelope is only ever a circle's root"
-  | "dinner" -> apply_dinner t entry
-  | "join" -> apply_join t entry
-  | "invite_cancel" -> apply_invite_cancel t entry
-  | "device" -> apply_device t entry
-  | "revoke" -> apply_revoke t entry
-  | "card" -> apply_card t entry
-  | "relay" -> apply_relay t entry
-  | "release_revocation" -> apply_release_revocation t entry
-  | "release_recall" | "relay_release" -> apply_release_document t entry
-  | "signer_set" -> apply_signer_set t entry
-  | "prompt" -> apply_prompt t entry
-  | k -> Rejected ("not a circle-state kind: " ^ k)
+  let module K = Ai_digestif_digestif_relay.Kind in
+  match K.of_string entry.envelope.kind with
+  | Ok K.Circle -> Rejected "a circle envelope is only ever a circle's root"
+  | Ok K.Dinner -> apply_dinner t entry
+  | Ok K.Join -> apply_join t entry
+  | Ok K.Invite_cancel -> apply_invite_cancel t entry
+  | Ok K.Device -> apply_device t entry
+  | Ok K.Revoke -> apply_revoke t entry
+  | Ok K.Card -> apply_card t entry
+  | Ok K.Relay -> apply_relay t entry
+  | Ok K.Release_revocation -> apply_release_revocation t entry
+  | Ok (K.Release_recall | K.Relay_release) -> apply_release_document t entry
+  | Ok K.Signer_set -> apply_signer_set t entry
+  | Ok K.Prompt -> apply_prompt t entry
+  | Ok
+      ( K.Summary | K.Decision | K.Item | K.Item_answer | K.Item_close
+      | K.Approval | K.Approval_answer | K.Digest | K.Deny_list
+      | K.Service_health | K.Keep | K.Retract | K.Undefined _ )
+  | Error _ ->
+      Rejected ("not a circle-state kind: " ^ entry.envelope.kind)
 
 (* One fold of the circle-state entries from [root], leaving out [excluded]. *)
 let run_once ~release_signers ~root ~excluded entries =

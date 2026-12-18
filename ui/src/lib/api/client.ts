@@ -369,6 +369,8 @@ export function createClient(fetchFn: Fetch = fetch): Client {
     writeNoteNow: () => send('POST', path('notes', 'runs')),
     editNote: (id, form) => send('POST', path('notes', id, 'versions'), form),
     approveNote: (id, versionId) => send('POST', path('notes', id, 'approve'), { version_id: versionId }),
+    // codegen-lint-ignore: these are URL path segments of the node API (notes/suggestion, paused,
+    // settings/approval), not values of the item subject enum they happen to share words with.
     dismissSuggestion: () => send('POST', path('notes', 'suggestion', 'dismiss')),
     paused: () => get(path('paused')),
     pause: () => send('POST', path('paused')),

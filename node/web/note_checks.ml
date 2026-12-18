@@ -132,10 +132,11 @@ let backstop ~entries ~allowed text =
 
 (* the Log *)
 
-let checks = [ "pii"; "rules" ]
+module Gen = Ai_digestif_digestif_node
 
-let causes =
-  [ "always_on"; "rules"; "learnings"; "deny_list"; "detector"; "person" ]
+let checks = List.map Gen.Check.to_string Gen.Check.all
+let causes = List.map Gen.Removal_cause.to_string Gen.Removal_cause.all
+let detector_cause = Gen.Removal_cause.(to_string Detector)
 
 (* A part or a type is a heading or a detector's name: short, and never a run of the note. *)
 let label_max = 60
@@ -154,7 +155,7 @@ let passages ~cause (p : Yojson.Safe.t option) :
     (string * Yojson.Safe.t) list option =
   match (cause, p) with
   | _, (None | Some `Null) -> Some []
-  | "detector", Some _ -> Some []
+  | c, Some _ when c = detector_cause -> Some []
   | _, Some (`List l) ->
       let strings =
         List.filter_map
@@ -179,9 +180,9 @@ let removal (j : Yojson.Safe.t) : Yojson.Safe.t option =
         (cause, Option.map label detector, passages ~cause (f "passages"))
       with
       | _, _, None -> None
-      | "detector", Some (Some d), Some _ ->
+      | c, Some (Some d), Some _ when c = detector_cause ->
           Some (`Assoc (head @ (("detector", `String d) :: tail)))
-      | "detector", _, _ -> None
+      | c, _, _ when c = detector_cause -> None
       | _, (None | Some None), Some ps -> Some (`Assoc (head @ tail @ ps))
       | _, Some (Some _), _ -> None)
   | _ -> None
@@ -209,7 +210,7 @@ let read_runs ~at text : (Yojson.Safe.t list, string) result =
                     `Assoc
                       [
                         ("at", `String at);
-                        ("event", `String "checked");
+                        ("event", `String Gen.Log_event.(to_string Checked));
                         ("check", `String check);
                         ("removals", `List removals);
                       ])
@@ -223,7 +224,9 @@ let read_runs ~at text : (Yojson.Safe.t list, string) result =
 let entry ~at event extra : Yojson.Safe.t =
   `Assoc ([ ("at", `String at); ("event", `String event) ] @ extra)
 
-let written ~at = entry ~at "written" []
+let written ~at = entry ~at Gen.Log_event.(to_string Written) []
 
 let signing_refused ~at =
-  entry ~at "signing_refused" [ ("problem", `String "signing_refused") ]
+  entry ~at
+    Gen.Log_event.(to_string Signing_refused)
+    [ ("problem", `String Gen.Problem_kind.(to_string Signing_refused)) ]

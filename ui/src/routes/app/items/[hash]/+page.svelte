@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invalidate } from '$app/navigation';
-  import { ItemStatus } from '#generated/ai-digestif-digestif-node.ts';
+  import { ItemKind, ItemStatus } from '#generated/ai-digestif-digestif-node.ts';
   import Button from '#lib/components/Button.svelte';
   import ErrorBanner from '#lib/components/ErrorBanner.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
@@ -9,7 +9,7 @@
   import { relativeTime } from '#lib/format.ts';
   import { href } from '#lib/href.ts';
   import { itemStatus } from '#lib/items.ts';
-  import { ACKNOWLEDGE, itemClosed, itemDone, type PhoneAnswer } from '#lib/phone/circle.ts';
+  import { ACKNOWLEDGE, itemClosed, itemDone, TO_CIRCLE, type PhoneAnswer } from '#lib/phone/circle.ts';
   import { answer as writeAnswer, CIRCLE_ANSWER_ON_MACHINE, decide } from '#lib/phone/phone.ts';
   import type { PageData } from './$types';
 
@@ -79,7 +79,7 @@
   <StatusBadge status={itemStatus(done ? ItemStatus.Done : ItemStatus.New)} />
   <span>{kindLabel[item.kind]}</span>
   {#if item.author !== self}<span>from {item.authorName ?? 'a member'}</span>{/if}
-  {#if item.to === 'circle'}<span>to the circle</span>{/if}
+  {#if item.to === TO_CIRCLE}<span>to the circle</span>{/if}
   <span>{relativeTime(item.created_at)}</span>
 </p>
 
@@ -90,7 +90,7 @@
       <ReviewText review={item.detail} node={false} />
     </p>{/if}
   <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-    {#if item.kind === 'choice'}
+    {#if item.kind === ItemKind.Choice}
       {#if item.deadline !== undefined}
         <dt class="dg-muted">{lapsed ? 'Deadline passed' : 'Deadline'}</dt>
         <dd>{relativeTime(item.deadline)}</dd>
@@ -99,9 +99,9 @@
       <dd>{label(item.default)}</dd>
     {/if}
     {#if item.picked !== undefined}
-      <dt class="dg-muted">{item.kind === 'choice' ? 'Your pick' : 'You'}</dt>
-      <dd data-testid="answer">{item.kind === 'choice' ? label(item.picked) : 'Archived'}</dd>
-    {:else if item.kind === 'question' && closed}
+      <dt class="dg-muted">{item.kind === ItemKind.Choice ? 'Your pick' : 'You'}</dt>
+      <dd data-testid="answer">{item.kind === ItemKind.Choice ? label(item.picked) : 'Archived'}</dd>
+    {:else if item.kind === ItemKind.Question && closed}
       <dt class="dg-muted">Closed</dt>
       <dd>{item.closed ? 'by its author' : 'with no answer after a week'}</dd>
     {:else if item.closed}
@@ -111,7 +111,7 @@
   </dl>
 </section>
 
-{#if item.kind === 'question'}
+{#if item.kind === ItemKind.Question}
   <h2 class="dg-label mt-6 mb-2">Answers · {item.answers.length}</h2>
   <ul class="dg-card dg-rows" aria-label="Answers">
     {#each item.answers as a (a.hash)}
@@ -126,7 +126,7 @@
       <li class="dg-muted px-4 py-6 text-center text-sm">No answers yet</li>
     {/each}
   </ul>
-  {#if !closed && item.to === 'circle' && !shared}
+  {#if !closed && item.to === TO_CIRCLE && !shared}
     <p class="dg-muted mt-4 text-sm" data-testid="circle-answer-line">{CIRCLE_ANSWER_ON_MACHINE}</p>
   {:else if !closed}
     <form class="mt-6" aria-label="Answer the question" onsubmit={handleSubmitAnswer}>
@@ -143,7 +143,7 @@
   {/if}
 {:else if !done}
   <div class="mt-4 flex flex-col gap-2">
-    {#if item.kind === 'choice'}
+    {#if item.kind === ItemKind.Choice}
       {#each options as option (option.id)}
         <Button
           variant={option.recommended ? 'primary' : 'secondary'}

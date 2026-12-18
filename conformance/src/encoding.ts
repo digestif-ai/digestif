@@ -4,6 +4,11 @@ import { suiteCrypto } from "./crypto.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+/** The values of a list keyed by themselves: `bySelf(["a", "b"]).a` is "a". */
+export function bySelf<V extends string>(values: readonly V[]): { readonly [K in V]: K } {
+  return Object.fromEntries(values.map((v) => [v, v])) as { readonly [K in V]: K };
+}
+
 const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const B64URL_VALUE = new Map([...B64URL].map((c, i) => [c, i]));
 const utf8 = new TextEncoder();

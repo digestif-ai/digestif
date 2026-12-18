@@ -1,13 +1,22 @@
 // The admission fold, docs/protocol.md "The admission fold". One implementation shared by the fake
 // relay (folding in relay order) and the reference node (folding the union of relays in its
 // canonical order), so the two can never disagree about who is admitted.
-import { jcs, type Json } from "./encoding.ts";
+import { bySelf, jcs, type Json } from "./encoding.ts";
 import { verifySignature } from "./keys.ts";
-import { isCircleState, type Envelope } from "./envelope.ts";
+import { isCircleState, KIND, type Envelope } from "./envelope.ts";
 import { parseAfterSeq, parseMailRead, replacementOfBody, SignerSet, signerIdentitiesOf, type Replacement } from "./admission.ts";
 
-export type FoldError = "malformed" | "bad_signature" | "not_admitted" | "wrong_circle" | "retract_not_author";
-export type Role = "identity" | "device" | "mail";
+// codegen-lint-ignore: the fold judges by docs/protocol.md alone, never by generated code; these are the refusals its admission fold gives
+export const FOLD_ERRORS = ["malformed", "bad_signature", "not_admitted", "wrong_circle", "retract_not_author"] as const;
+export type FoldError = (typeof FOLD_ERRORS)[number];
+/** Every fold error keyed by itself: `FOLD_ERROR.malformed`. */
+export const FOLD_ERROR = bySelf(FOLD_ERRORS);
+
+// codegen-lint-ignore: the fold judges by docs/protocol.md alone, never by generated code; these are the roles a key is admitted in
+export const ROLES = ["identity", "device", "mail"] as const;
+export type Role = (typeof ROLES)[number];
+/** Every role keyed by itself: `ROLE.device`. */
+export const ROLE = bySelf(ROLES);
 
 export interface KeyState {
   key: string;
@@ -190,7 +199,7 @@ export class Fold {
    */
   activeAuthor(key: string, envelope?: { seq: number; hash: string }): KeyState | undefined {
     const state = this.keys.get(key);
-    if (state === undefined || state.role === "identity") return undefined;
+    if (state === undefined || state.role === ROLE.identity) return undefined;
     if (state.revoked_at === undefined || this.breaks.has("revocation")) return state;
     return this.readsCutoffs && envelope !== undefined && this.withinCutoff(state, envelope) ? state : undefined;
   }
@@ -259,36 +268,35 @@ export class Fold {
   private applyKind(input: FoldInput): FoldError | null {
     const { envelope, body } = input;
     if (!this.rootFolded) {
-      if (!isRootKind(envelope.kind) || input.hash !== this.root) return "wrong_circle";
+      if (!isRootKind(envelope.kind) || input.hash !== this.root) return FOLD_ERROR.wrong_circle;
       return this.foldRoot(input);
     }
     // A circle envelope is only ever a root: any other names a circle this one is not.
-    if (envelope.kind === "circle") return "wrong_circle";
-    if (!isCircleState(envelope.kind) || envelope.kind === "card" || envelope.kind === "relay" || envelope.kind === "release_revocation" || envelope.kind === "release_recall" || envelope.kind === "relay_release" || envelope.kind === "signer_set" || envelope.kind === "prompt") {
-      if (this.activeAuthor(envelope.author, { seq: envelope.seq, hash: input.hash }) === undefined) return "not_admitted";
-      if (envelope.kind === "retract") return this.checkRetract(envelope, body);
-      if (envelope.kind === "release_revocation") return this.foldReleaseRevocation(body);
-      if (envelope.kind === "release_recall") return this.checkReleaseDocument(body, "release-recall-shape");
-      if (envelope.kind === "relay_release") return this.checkReleaseDocument(body, "relay-release-shape");
-      if (envelope.kind === "signer_set") return this.foldSignerSet(body);
-      if (envelope.kind === "prompt") return this.checkPrompt(body);
+    if (envelope.kind === KIND.circle) return FOLD_ERROR.wrong_circle;
+    if (!isCircleState(envelope.kind) || envelope.kind === KIND.card || envelope.kind === KIND.relay || envelope.kind === KIND.release_revocation || envelope.kind === KIND.release_recall || envelope.kind === KIND.relay_release || envelope.kind === KIND.signer_set || envelope.kind === KIND.prompt) {
+      if (this.activeAuthor(envelope.author, { seq: envelope.seq, hash: input.hash }) === undefined) return FOLD_ERROR.not_admitted;
+      if (envelope.kind === KIND.retract) return this.checkRetract(envelope, body);
+      if (envelope.kind === KIND.release_revocation) return this.foldReleaseRevocation(body);
+      if (envelope.kind === KIND.release_recall) return this.checkReleaseDocument(body, "release-recall-shape");
+      if (envelope.kind === KIND.relay_release) return this.checkReleaseDocument(body, "relay-release-shape");
+      if (envelope.kind === KIND.signer_set) return this.foldSignerSet(body);
+      if (envelope.kind === KIND.prompt) return this.checkPrompt(body);
       return null;
     }
-    if (!isObject(body)) return "malformed";
+    if (!isObject(body)) return FOLD_ERROR.malformed;
     switch (envelope.kind) {
-      case "dinner":
+      case KIND.dinner:
         return this.foldDinner(input, body);
-      case "join":
+      case KIND.join:
         return this.foldJoin(input, body);
-      // codegen-lint-ignore: the fold judges by docs/protocol.md alone, never by generated code; each kind it folds is a case
-      case "invite_cancel":
+      case KIND.invite_cancel:
         return this.foldInviteCancel(input, body);
-      case "device":
+      case KIND.device:
         return this.foldDevice(input, body);
-      case "revoke":
+      case KIND.revoke:
         return this.foldRevoke(input, body);
       default:
-        return "malformed";
+        return FOLD_ERROR.malformed;
     }
   }
 
@@ -301,7 +309,7 @@ export class Fold {
    */
   private checkReleaseDocument(body: Json | undefined, skip: FoldBreak): FoldError | null {
     if (this.breaks.has(skip)) return null;
-    if (!isObject(body) || typeof body["document"] !== "string" || !Array.isArray(body["signatures"])) return "malformed";
+    if (!isObject(body) || typeof body["document"] !== "string" || !Array.isArray(body["signatures"])) return FOLD_ERROR.malformed;
     return null;
   }
 
@@ -338,7 +346,7 @@ export class Fold {
       if (!isObject(guest)) return null;
       const invite = str(guest, "invite_key");
       if (invite === undefined) return null;
-      if (!set.admits(guest["admission"], this.root, invite)) return "not_admitted";
+      if (!set.admits(guest["admission"], this.root, invite)) return FOLD_ERROR.not_admitted;
     }
     return null;
   }
@@ -346,19 +354,19 @@ export class Fold {
   /** docs/protocol.md, prompt: the circle's live note prompt changes no admission; its body names the suggestion and carries the text. */
   private checkPrompt(body: Json | undefined): FoldError | null {
     if (this.breaks.has("prompt-shape")) return null;
-    if (!isObject(body) || typeof body["suggestion"] !== "string" || typeof body["text"] !== "string") return "malformed";
+    if (!isObject(body) || typeof body["suggestion"] !== "string" || typeof body["text"] !== "string") return FOLD_ERROR.malformed;
     return null;
   }
 
   private recordGuests(dinnerHash: string, body: { [key: string]: Json }, judged = false): FoldError | null {
     const guests = body["guests"];
-    if (!Array.isArray(guests)) return "malformed";
+    if (!Array.isArray(guests)) return FOLD_ERROR.malformed;
     const parsed: Array<[string, string, Json | undefined]> = [];
     for (const guest of guests) {
-      if (!isObject(guest)) return "malformed";
+      if (!isObject(guest)) return FOLD_ERROR.malformed;
       const invite = str(guest, "invite_key");
       const expires = str(guest, "expires_at");
-      if (invite === undefined || expires === undefined || Number.isNaN(Date.parse(expires))) return "malformed";
+      if (invite === undefined || expires === undefined || Number.isNaN(Date.parse(expires))) return FOLD_ERROR.malformed;
       parsed.push([invite, expires, guest["admission"]]);
     }
     for (const [invite, expires, admission] of parsed) {
@@ -373,14 +381,14 @@ export class Fold {
 
   private foldRoot(input: FoldInput): FoldError | null {
     const { envelope, body } = input;
-    if (!isObject(body)) return "malformed";
+    if (!isObject(body)) return FOLD_ERROR.malformed;
     const host = str(body, "host");
-    if (host === undefined) return "malformed";
-    if (envelope.kind === "circle" && circleName(body) === undefined) return "malformed";
-    const admins = envelope.kind === "circle" ? circleAdmins(body) : null;
-    if (admins === undefined) return "malformed";
+    if (host === undefined) return FOLD_ERROR.malformed;
+    if (envelope.kind === KIND.circle && circleName(body) === undefined) return FOLD_ERROR.malformed;
+    const admins = envelope.kind === KIND.circle ? circleAdmins(body) : null;
+    if (admins === undefined) return FOLD_ERROR.malformed;
     // A circle root may list no guests: its founder invites them later, in a dinner.
-    const guestError = envelope.kind === "circle" && body["guests"] === undefined ? null : this.recordGuests(input.hash, body);
+    const guestError = envelope.kind === KIND.circle && body["guests"] === undefined ? null : this.recordGuests(input.hash, body);
     if (guestError !== null) return guestError;
     this.rootFolded = true;
     // A circle is judged by its own admins, never by the release signers.
@@ -388,10 +396,10 @@ export class Fold {
     if (admins !== null && this.signerSet !== undefined) this.signerSet = new SignerSet(admins, rootAdminIdentities(body, host) ?? new Map(), this.signerSet.lost);
     this.dinners.set(input.hash, host);
     this.dinnerAuthors.set(input.hash, envelope.author);
-    this.keys.set(host, { key: host, role: "identity", identity: host, admitted_at: input.position, join_epoch: 0 });
+    this.keys.set(host, { key: host, role: ROLE.identity, identity: host, admitted_at: input.position, join_epoch: 0 });
     this.keys.set(envelope.author, {
       key: envelope.author,
-      role: "device",
+      role: ROLE.device,
       identity: host,
       admitted_at: input.position,
       join_epoch: 0,
@@ -401,8 +409,8 @@ export class Fold {
 
   private foldDinner(input: FoldInput, body: { [key: string]: Json }): FoldError | null {
     const author = this.activeAuthor(input.envelope.author, { seq: input.envelope.seq, hash: input.hash });
-    if (author === undefined || author.role !== "device") return "not_admitted";
-    if (str(body, "host") !== author.identity) return "malformed";
+    if (author === undefined || author.role !== ROLE.device) return FOLD_ERROR.not_admitted;
+    if (str(body, "host") !== author.identity) return FOLD_ERROR.malformed;
     const admissionError = this.checkAdmissions(input, body);
     if (admissionError !== null) return admissionError;
     const judged = input.position > (this.admissionCutover ?? 0) && (input.stored === true || this.signerSet !== undefined);
@@ -420,27 +428,27 @@ export class Fold {
     const identitySignature = str(body, "identity_signature");
     const device = str(body, "device_key");
     const deviceSignature = str(body, "device_signature");
-    if (!dinner || !identity || !identitySignature || !device || !deviceSignature) return "malformed";
+    if (!dinner || !identity || !identitySignature || !device || !deviceSignature) return FOLD_ERROR.malformed;
     const invite = this.invites.get(inviteKey);
     if (invite === undefined || (invite.spent && !this.breaks.has("spent")) || invite.dinner !== dinner || !this.dinners.has(dinner)) {
-      return "not_admitted";
+      return FOLD_ERROR.not_admitted;
     }
-    if (Date.parse(invite.expires_at) <= input.now.getTime() && !this.breaks.has("expiry")) return "not_admitted";
+    if (Date.parse(invite.expires_at) <= input.now.getTime() && !this.breaks.has("expiry")) return FOLD_ERROR.not_admitted;
     if (!input.stored) {
-      if (!verifySignature(inviteKey, jcs({ dinner, identity_key: identity }), identitySignature)) return "bad_signature";
-      if (!verifySignature(identity, jcs({ identity_key: identity, device_key: device, role: "device" }), deviceSignature)) {
-        return "bad_signature";
+      if (!verifySignature(inviteKey, jcs({ dinner, identity_key: identity }), identitySignature)) return FOLD_ERROR.bad_signature;
+      if (!verifySignature(identity, jcs({ identity_key: identity, device_key: device, role: ROLE.device }), deviceSignature)) {
+        return FOLD_ERROR.bad_signature;
       }
     }
-    if ((this.keys.has(identity) || this.keys.has(device)) && !this.breaks.has("spent")) return "not_admitted";
+    if ((this.keys.has(identity) || this.keys.has(device)) && !this.breaks.has("spent")) return FOLD_ERROR.not_admitted;
     invite.spent = true;
     this.epoch += 1;
     const host = this.dinners.get(dinner);
     if (host !== undefined) this.admittedBy.set(identity, host);
     this.joins.set(identity, { dinner, at: input.now.getTime() });
     const base = { identity, admitted_at: input.position, join_epoch: this.epoch };
-    this.keys.set(identity, { key: identity, role: "identity", ...base });
-    this.keys.set(device, { key: device, role: "device", ...base });
+    this.keys.set(identity, { key: identity, role: ROLE.identity, ...base });
+    this.keys.set(device, { key: device, role: ROLE.device, ...base });
     if (invite.replaces !== undefined) this.replace(input, identity, invite.replaces);
     return null;
   }
@@ -453,9 +461,9 @@ export class Fold {
    */
   private foldInviteCancel(input: FoldInput, body: { [key: string]: Json }): FoldError | null {
     const dinner = str(body, "dinner");
-    if (!dinner) return "malformed";
+    if (!dinner) return FOLD_ERROR.malformed;
     const invite = this.invites.get(input.envelope.author);
-    if (invite === undefined || (invite.spent && !this.breaks.has("spent")) || invite.dinner !== dinner) return "not_admitted";
+    if (invite === undefined || (invite.spent && !this.breaks.has("spent")) || invite.dinner !== dinner) return FOLD_ERROR.not_admitted;
     if (!this.breaks.has("invite-cancel")) invite.spent = true;
     return null;
   }
@@ -466,15 +474,14 @@ export class Fold {
    * out of the signer set. A circle judged by the release signer set keeps it.
    */
   private replace(input: FoldInput, identity: string, replaces: Replacement): void {
-    // codegen-lint-ignore: each cutoff map is held to its own role of the fold's Role type, not a list of roles
     const target = this.keys.get(replaces.identity);
-    if (target === undefined || target.role !== "identity" || replaces.identity === identity) return;
+    if (target === undefined || target.role !== ROLE.identity || replaces.identity === identity) return;
     const theirs = (key: string, role: Role) => {
       const state = this.keys.get(key);
       return state?.identity === replaces.identity && state.role === role;
     };
-    const afterSeq = new Map([...replaces.afterSeq].filter(([key]) => theirs(key, "device")));
-    const mailRead = new Map([...replaces.mailRead].filter(([key]) => theirs(key, "mail")));
+    const afterSeq = new Map([...replaces.afterSeq].filter(([key]) => theirs(key, ROLE.device)));
+    const mailRead = new Map([...replaces.mailRead].filter(([key]) => theirs(key, ROLE.mail)));
     this.stopKeys(input, target, afterSeq, mailRead);
     if (this.ownAdmins) this.signerSet?.drop(replaces.identity);
   }
@@ -489,33 +496,33 @@ export class Fold {
     const key = str(body, "key");
     const role = str(body, "role");
     const signature = str(body, "signature");
-    if (!identity || !key || !signature || (role !== "device" && role !== "mail")) return "malformed";
+    if (!identity || !key || !signature || (role !== ROLE.device && role !== ROLE.mail)) return FOLD_ERROR.malformed;
     const selfAuthored = input.envelope.author === key && !this.breaks.has("self-device");
     if (!selfAuthored) {
       const author = this.activeAuthor(input.envelope.author, { seq: input.envelope.seq, hash: input.hash });
-      if (author === undefined || author.role !== "device") return "not_admitted";
-      if (identity !== author.identity) return "not_admitted";
+      if (author === undefined || author.role !== ROLE.device) return FOLD_ERROR.not_admitted;
+      if (identity !== author.identity) return FOLD_ERROR.not_admitted;
     }
     const identityState = this.keys.get(identity);
-    if (identityState === undefined || identityState.role !== "identity" || identityState.revoked_at !== undefined) return "not_admitted";
+    if (identityState === undefined || identityState.role !== ROLE.identity || identityState.revoked_at !== undefined) return FOLD_ERROR.not_admitted;
     if (!input.stored && !verifySignature(identity, jcs({ identity_key: identity, key, role }), signature) && !this.breaks.has("device-signature")) {
-      return "bad_signature";
+      return FOLD_ERROR.bad_signature;
     }
-    if (this.keys.has(key)) return "not_admitted";
+    if (this.keys.has(key)) return FOLD_ERROR.not_admitted;
     this.keys.set(key, { key, role, identity, admitted_at: input.position, join_epoch: identityState.join_epoch });
     return null;
   }
 
   private foldRevoke(input: FoldInput, body: { [key: string]: Json }): FoldError | null {
     const author = this.activeAuthor(input.envelope.author, { seq: input.envelope.seq, hash: input.hash });
-    if (author === undefined || author.role !== "device") return "not_admitted";
+    if (author === undefined || author.role !== ROLE.device) return FOLD_ERROR.not_admitted;
     const target = str(body, "target");
     const by = str(body, "by");
     const signature = str(body, "signature");
     const afterSeq = parseAfterSeq(body["after_seq"]);
     const mailRead = parseMailRead(body["mail_read"]);
-    if (!target || !by || !signature) return "malformed";
-    if ((afterSeq === undefined || mailRead === undefined) && !this.breaks.has("cutoff-shape")) return "malformed";
+    if (!target || !by || !signature) return FOLD_ERROR.malformed;
+    if ((afterSeq === undefined || mailRead === undefined) && !this.breaks.has("cutoff-shape")) return FOLD_ERROR.malformed;
     const signed = {
       target,
       by,
@@ -525,27 +532,27 @@ export class Fold {
     const byState = this.keys.get(by);
     if (byState === undefined) {
       const targetState = this.keys.get(target);
-      if (targetState === undefined) return "not_admitted";
+      if (targetState === undefined) return FOLD_ERROR.not_admitted;
       const error = this.adminMayRevoke(input, author, by, targetState, signed, signature);
       return error ?? this.stopKeys(input, targetState, afterSeq, mailRead);
     }
-    if (byState.role === "identity") {
-      if (author.identity !== by || byState.revoked_at !== undefined) return "not_admitted";
-    } else if (byState.role !== "device" || author.key !== by) {
+    if (byState.role === ROLE.identity) {
+      if (author.identity !== by || byState.revoked_at !== undefined) return FOLD_ERROR.not_admitted;
+    } else if (byState.role !== ROLE.device || author.key !== by) {
       // A device key revokes as itself, never on another key's behalf; a mail key revokes nothing.
-      return "not_admitted";
+      return FOLD_ERROR.not_admitted;
     }
-    if (!input.stored && !verifySignature(by, jcs(signed), signature)) return "bad_signature";
+    if (!input.stored && !verifySignature(by, jcs(signed), signature)) return FOLD_ERROR.bad_signature;
     const targetState = this.keys.get(target);
-    if (targetState === undefined) return "not_admitted";
-    if (targetState.role === "identity") {
-      if (byState.role === "device") {
-        if (!this.dinnerDeviceMayRevoke(by, target, input.now)) return "not_admitted";
+    if (targetState === undefined) return FOLD_ERROR.not_admitted;
+    if (targetState.role === ROLE.identity) {
+      if (byState.role === ROLE.device) {
+        if (!this.dinnerDeviceMayRevoke(by, target, input.now)) return FOLD_ERROR.not_admitted;
       } else if (by !== target && by !== this.admittedBy.get(target)) {
-        return "not_admitted";
+        return FOLD_ERROR.not_admitted;
       }
-    } else if (byState.role !== "identity" || targetState.identity !== by) {
-      return "not_admitted";
+    } else if (byState.role !== ROLE.identity || targetState.identity !== by) {
+      return FOLD_ERROR.not_admitted;
     }
     return this.stopKeys(input, targetState, afterSeq, mailRead);
   }
@@ -558,33 +565,33 @@ export class Fold {
    * changes with the relay release it runs, and a full refold holds none.
    */
   private adminMayRevoke(input: FoldInput, author: KeyState, by: string, target: KeyState, signed: Json, signature: string): FoldError | null {
-    if (this.breaks.has("admin-revoke") || target.role !== "identity") return "not_admitted";
+    if (this.breaks.has("admin-revoke") || target.role !== ROLE.identity) return FOLD_ERROR.not_admitted;
     if (input.stored) return null;
     const set = this.signerSet;
-    if (set === undefined) return "not_admitted";
+    if (set === undefined) return FOLD_ERROR.not_admitted;
     const admin = set.adminIdentity(by);
-    if (admin === undefined || author.identity !== admin) return "not_admitted";
-    if (set.seats(target.key) && !this.breaks.has("admin-revoke-admin")) return "not_admitted";
-    if (!verifySignature(by, jcs(signed), signature)) return "bad_signature";
+    if (admin === undefined || author.identity !== admin) return FOLD_ERROR.not_admitted;
+    if (set.seats(target.key) && !this.breaks.has("admin-revoke-admin")) return FOLD_ERROR.not_admitted;
+    if (!verifySignature(by, jcs(signed), signature)) return FOLD_ERROR.bad_signature;
     return null;
   }
 
   /** Marks the target, and for an identity every key under it, revoked, recording each stopped key's cutoff. */
   private stopKeys(input: FoldInput, targetState: KeyState, afterSeq: Map<string, number> | undefined, mailRead: Map<string, Set<string>> | undefined): FoldError | null {
     const target = targetState.key;
-    const stopped = [...this.keys.values()].filter((s) => (targetState.role === "identity" ? s.identity === target : s.key === target));
+    const stopped = [...this.keys.values()].filter((s) => (targetState.role === ROLE.identity ? s.identity === target : s.key === target));
     const cutoffs = afterSeq ?? new Map<string, number>();
     const reads = mailRead ?? new Map<string, Set<string>>();
     const stops = (key: string, role: Role) => {
       const state = this.keys.get(key);
       return state !== undefined && state.role === role && stopped.includes(state);
     };
-    if (![...cutoffs.keys()].every((key) => stops(key, "device"))) return "malformed";
-    if (![...reads.keys()].every((key) => stops(key, "mail"))) return "malformed";
+    if (![...cutoffs.keys()].every((key) => stops(key, ROLE.device))) return FOLD_ERROR.malformed;
+    if (![...reads.keys()].every((key) => stops(key, ROLE.mail))) return FOLD_ERROR.malformed;
     for (const state of stopped) {
       if (state.revoked_at === undefined) state.revoked_at = input.position;
-      if (state.role === "device") state.after_seq = Math.min(state.after_seq ?? Infinity, cutoffs.get(state.key) ?? 0);
-      if (state.role === "mail") {
+      if (state.role === ROLE.device) state.after_seq = Math.min(state.after_seq ?? Infinity, cutoffs.get(state.key) ?? 0);
+      if (state.role === ROLE.mail) {
         const listed = reads.get(state.key) ?? new Set<string>();
         state.mail_read = state.mail_read === undefined ? listed : new Set([...state.mail_read].filter((h) => listed.has(h)));
       }
@@ -605,14 +612,14 @@ export class Fold {
   }
 
   private checkRetract(envelope: Envelope, body: Json | undefined): FoldError | null {
-    if (!isObject(body)) return "malformed";
+    if (!isObject(body)) return FOLD_ERROR.malformed;
     const target = str(body, "target");
-    if (target === undefined) return "malformed";
+    if (target === undefined) return FOLD_ERROR.malformed;
     const targetAuthor = this.authorOf.get(target);
-    if (targetAuthor === undefined) return "malformed";
+    if (targetAuthor === undefined) return FOLD_ERROR.malformed;
     const targetIdentity = this.identityOf(targetAuthor);
     if (this.breaks.has("retract-author")) return null;
-    if (targetIdentity === undefined || targetIdentity !== this.identityOf(envelope.author)) return "retract_not_author";
+    if (targetIdentity === undefined || targetIdentity !== this.identityOf(envelope.author)) return FOLD_ERROR.retract_not_author;
     return null;
   }
 
@@ -627,7 +634,7 @@ export class Fold {
  * and its founder, or, for a circle founded at a dinner, that `dinner`.
  */
 export function isRootKind(kind: string): boolean {
-  return kind === "circle" || kind === "dinner";
+  return kind === KIND.circle || kind === KIND.dinner;
 }
 
 /**

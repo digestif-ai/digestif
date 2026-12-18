@@ -78,6 +78,9 @@ export async function updateLearnings(
   const system = buildSystemPrompt(template, "", context.rules, context.learnings);
   const r = await askHarness(system, `The edit, as data:\n\n${diff}\n`, options);
   if (r.status === "note") return { status: "updated", text: r.note.trim() === NO_CHANGE ? context.learnings : r.note };
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; these are the harness run's statuses (src/writer.ts, WriteResult), which share names with the node's
+  // problem kinds
   if (r.status === "signed_out") return { status: "failed", reason: "the agent is signed out", problem: agentProblem(r) };
   if (r.status === "out_of_budget") return { status: "failed", reason: "the agent is out of budget", problem: agentProblem(r) };
   if (r.status === "hung") return { status: "failed", reason: `the agent wrote nothing for ${Math.round(r.quietMs / 60_000)} minutes` };
@@ -145,6 +148,8 @@ export async function checkEdits(o: EditsOptions): Promise<number> {
     if (e.voice === "agent") continue;
     const learn = o.learn ?? updateLearnings;
     const l = await learn({ edited: e.editedText, checked: checkedText }, { learnings, rules: o.rules ?? "" }, harness);
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the problem job and kind reported to the node API's problems
     if (l.status === "failed") {
       say(`${e.id}: Learnings were not updated: ${l.reason}`);
       const err = await reportProblem(o.node, "learnings", l.problem ?? "model_unavailable");

@@ -3,7 +3,7 @@
 // that saw different subsets; an unchecked one plays a relay that accepted what it should not have.
 import { keepId, namedItemBody, pickBody, retractBody, signKeep, summaryBody, type Keep } from "../bodies.ts";
 import { isoTime, jcs, type Json } from "../encoding.ts";
-import { envelopeHash, signEnvelope, unsignedPart, type Author, type SignedEnvelope } from "../envelope.ts";
+import { envelopeHash, KIND, signEnvelope, unsignedPart, type Author, type SignedEnvelope } from "../envelope.ts";
 import { accepted, check, equal, type Case } from "../harness.ts";
 import { Signer } from "../keys.ts";
 import type { NodeRunner } from "../node-runner.ts";
@@ -49,7 +49,7 @@ async function servedUnverified(context: NodeContext, name: string, bad: (next: 
   const [m] = await world.members([name], [a, hostile]);
   const device: Author = m!.device;
   const valid = await world.post(device, `${name}: valid`, [a, hostile]);
-  const signed = bad(device.peek("summary", summaryBody(`${name}: as signed (${world.tag})`), await world.epoch(a)));
+  const signed = bad(device.peek(KIND.summary, summaryBody(`${name}: as signed (${world.tag})`), await world.epoch(a)));
   const hash = envelopeHash(signed.envelope);
   await world.publish([hostile], device, signed);
   const state = await sync(context, [hostile, a]);
@@ -63,6 +63,8 @@ async function servedUnverified(context: NodeContext, name: string, bad: (next: 
   equal(state.gaps.filter((g) => g.author === device.key), [], "gaps for the member's device");
 }
 
+// codegen-lint-ignore: each case asserts the error codes and key roles a node must answer as docs/protocol.md
+// writes them, never derived from generated code, so the suite cannot drift with the code it judges
 export const nodeCases: Case<NodeContext>[] = [
   {
     id: "node.divergent.same-fold-and-feed",
@@ -165,8 +167,8 @@ export const nodeCases: Case<NodeContext>[] = [
       const { world, a, b } = context;
       const [m] = await world.members(["fork"], [a, b]);
       const epoch = await world.epoch(a);
-      const first = m!.device.peek("summary", { text: `fork first (${world.tag})` }, epoch);
-      const second = m!.device.peek("summary", { text: `fork second (${world.tag})` }, epoch);
+      const first = m!.device.peek(KIND.summary, { text: `fork first (${world.tag})` }, epoch);
+      const second = m!.device.peek(KIND.summary, { text: `fork second (${world.tag})` }, epoch);
       await world.publish([a], m!.device, first);
       await world.publish([b], m!.device, second);
       const state = await sync(context, [a, b]);
@@ -214,10 +216,10 @@ export const nodeCases: Case<NodeContext>[] = [
       const { world, a, b } = context;
       const [m] = await world.members(["mail"], [a, b]);
       const mail = await world.addDevice(m!, "mail", [a, b]);
-      const choice = await world.post(world.host.device, "the choice", [a, b], "item", namedItemBody([m!.identity.key], "choice"));
+      const choice = await world.post(world.host.device, "the choice", [a, b], KIND.item, namedItemBody([m!.identity.key], "choice"));
       const item = envelopeHash(choice.envelope);
       const epoch = await world.epoch(a);
-      const picks = [5, 3].map((seq) => signEnvelope(mail.signer, { kind: "decision", body: pickBody(item, `option ${seq}`), seq, prev: item, epoch }));
+      const picks = [5, 3].map((seq) => signEnvelope(mail.signer, { kind: KIND.decision, body: pickBody(item, `option ${seq}`), seq, prev: item, epoch }));
       for (const pick of picks) await world.publish([a, b], mail, pick);
       const state = await sync(context, [a, b]);
       equal(state.gaps.filter((g) => g.author === mail.key), [], "gaps for the mail key");
@@ -263,12 +265,12 @@ export const nodeCases: Case<NodeContext>[] = [
       const { world, a, b } = context;
       const [m] = await world.members(["revoked mail key"], [a, b]);
       const mail = await world.addDevice(m!, "mail", [a, b]);
-      const choice = await world.post(world.host.device, "the choice", [a, b], "item", namedItemBody([m!.identity.key], "choice"));
+      const choice = await world.post(world.host.device, "the choice", [a, b], KIND.item, namedItemBody([m!.identity.key], "choice"));
       const item = envelopeHash(choice.envelope);
       const epoch = await world.epoch(a);
       const pick = (seq: number, option: string, createdAt?: Date) =>
         signEnvelope(mail.signer, {
-          kind: "decision",
+          kind: KIND.decision,
           body: pickBody(item, option),
           seq,
           prev: item,
@@ -369,9 +371,9 @@ export const nodeCases: Case<NodeContext>[] = [
       const at = (step: number) => new Date(base + step * 1000);
       const promotion = world.adminSet([...sitting, [third!, thirdKey]], all, at(1));
       const epoch = await world.epoch(a);
-      await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", promotion, epoch, at(1)));
-      await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", world.adminSet(sitting, all, at(3)), epoch, at(3)));
-      await world.publish([a, hostile], third!.device, third!.device.next("signer_set", promotion, epoch, at(4)));
+      await world.publish([a, hostile], world.host.device, world.host.device.next(KIND.signer_set, promotion, epoch, at(1)));
+      await world.publish([a, hostile], world.host.device, world.host.device.next(KIND.signer_set, world.adminSet(sitting, all, at(3)), epoch, at(3)));
+      await world.publish([a, hostile], third!.device, third!.device.next(KIND.signer_set, promotion, epoch, at(4)));
       await world.publish([hostile], third!.device, await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device], a, at(5)));
       const state = await context.node.sync(world.host.device.signer, [a, hostile]);
       check(key(state, member!.identity.key)?.revoked === false, "the member the removed admin revoked after the replay is not revoked");
@@ -394,7 +396,7 @@ export const nodeCases: Case<NodeContext>[] = [
       const epoch = await world.epoch(a);
       const bodies = world.malformedAdminSets([...sitting, [third!, thirdKey]], [firstKey!, secondKey!, thirdKey], at(1));
       for (const [i, body] of bodies.entries()) {
-        await world.publish([a, hostile], world.host.device, world.host.device.next("signer_set", body, epoch, at(1 + i)));
+        await world.publish([a, hostile], world.host.device, world.host.device.next(KIND.signer_set, body, epoch, at(1 + i)));
       }
       await world.publish([hostile], third!.device, await world.revoke(third!.device, thirdKey, member!.identity.key, [member!.device], a, at(5)));
       const state = await context.node.sync(world.host.device.signer, [a, hostile]);
@@ -413,7 +415,7 @@ export const nodeCases: Case<NodeContext>[] = [
       // The node's own key, which every Keep is sealed to beside the admins and the member.
       const reader = EncryptionKey.random();
       const to = [first!, second!, member!].map((m) => m.identity.key).sort();
-      const post = (author: typeof first, keep: Keep) => world.post(author!.device, "", [a], "keep", { to, sealed: seal({ member: keep.member, created_at: keep.created_at, by: keep.by, signature: keep.signature }, [reader.raw]) });
+      const post = (author: typeof first, keep: Keep) => world.post(author!.device, "", [a], KIND.keep, { to, sealed: seal({ member: keep.member, created_at: keep.created_at, by: keep.by, signature: keep.signature }, [reader.raw]) });
       const early = signKeep(first!.device.signer, member!.identity.key, new Date(Date.now() - 3600 * 1000));
       await world.bindAdmins([first!, second!], [a]);
       const later = new Date(Date.now() + 1000);
@@ -437,7 +439,7 @@ export const nodeCases: Case<NodeContext>[] = [
       const other = HybridKey.random();
       const to = [first!, second!, member!].map((m) => m.identity.key).sort();
       const post = (keep: Keep, recipients: Uint8Array[], byDigest = false) =>
-        world.post(first!.device, "", [a], "keep", {
+        world.post(first!.device, "", [a], KIND.keep, {
           to,
           sealed: seal({ member: keep.member, created_at: keep.created_at, by: keep.by, signature: keep.signature }, recipients, { byDigest }),
         });
@@ -565,8 +567,8 @@ export const nodeCases: Case<NodeContext>[] = [
       const mine = await world.post(m!.device, "retracted by its author", [a, b, hostile]);
       const theirs = await world.post(m!.device, "not the interloper's to retract", [a, b, hostile]);
       const epoch = await world.epoch(a);
-      await world.publish([a, b], second, second.next("retract", retractBody(envelopeHash(mine.envelope)), epoch));
-      await world.publish([hostile], other!.device, other!.device.next("retract", retractBody(envelopeHash(theirs.envelope)), epoch));
+      await world.publish([a, b], second, second.next(KIND.retract, retractBody(envelopeHash(mine.envelope)), epoch));
+      await world.publish([hostile], other!.device, other!.device.next(KIND.retract, retractBody(envelopeHash(theirs.envelope)), epoch));
       const state = await sync(context, [hostile, a, b]);
       check(!state.feed.includes(envelopeHash(mine.envelope)), "the note its author retracted is hidden");
       check(state.feed.includes(envelopeHash(theirs.envelope)), "the note another identity tried to retract stays");

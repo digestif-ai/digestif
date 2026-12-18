@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { admissionFor, signedBody, signersDocument, SIGNERS_DOMAIN, testReleaseSigners } from "./admission.ts";
 import { deviceBody, dinnerBody, joinBody, INVITE_TTL_MS, revokeBody, summaryBody, type Guest } from "./bodies.ts";
 import { isoTime, jcs, type Json } from "./encoding.ts";
-import { Author, envelopeHash, signEnvelope, type Kind, type SignedEnvelope, type StoredEnvelope } from "./envelope.ts";
+import { Author, envelopeHash, KIND, signEnvelope, type Kind, type SignedEnvelope, type StoredEnvelope } from "./envelope.ts";
 import { Signer } from "./keys.ts";
 import { RelayClient, type HttpResult, type SignOptions } from "./request.ts";
 import { TestCircle } from "./circle.ts";
@@ -118,7 +118,7 @@ export class World {
       admission: admissionFor(this.releaseSigners, this.circle.rootHash, { name: i.name, invite_key: i.invite.key }),
     }));
     const body = dinnerBody(this.host.identity, `conformance ${this.tag} ${names.join(", ")}`, guests, this.urls);
-    const signed = this.host.device.next("dinner", body, await this.epoch(urls[0]));
+    const signed = this.host.device.next(KIND.dinner, body, await this.epoch(urls[0]));
     const dinnerHash = await this.publish(urls, this.host.device, signed);
     return invites.map((i) => ({ ...i, dinnerHash }));
   }
@@ -129,7 +129,7 @@ export class World {
     const identity = Signer.random();
     const device = new Author(Signer.random());
     const signed = signEnvelope(invitation.invite, {
-      kind: "join",
+      kind: KIND.join,
       body: joinBody(invitation.dinnerHash, invitation.invite, identity, device.signer),
       seq: 1,
       epoch: 0,
@@ -143,8 +143,7 @@ export class World {
   /** The host's withdrawal of an invite, signed by the invite key itself: like the join, its only
    * envelope, seq 1, no prev, epoch 0, unsigned as a bootstrap append. Not yet sent. DIG-876 */
   cancelFor(invitation: Invitation): SignedEnvelope {
-    // codegen-lint-ignore: the suite builds envelopes from docs/protocol.md alone, never from generated code
-    return signEnvelope(invitation.invite, { kind: "invite_cancel", body: { dinner: invitation.dinnerHash }, seq: 1, epoch: 0 });
+    return signEnvelope(invitation.invite, { kind: KIND.invite_cancel, body: { dinner: invitation.dinnerHash }, seq: 1, epoch: 0 });
   }
 
   /** Invites and joins members in one step, on the given relays. */
@@ -161,7 +160,7 @@ export class World {
   /** Adds a device or mail key to a member, signed by their identity, posted by their first device. */
   async addDevice(member: Member, role: "device" | "mail", urls: string[] = this.urls): Promise<Author> {
     const key = new Author(Signer.random());
-    const signed = member.device.next("device", deviceBody(member.identity, key.key, role), await this.epoch(urls[0]));
+    const signed = member.device.next(KIND.device, deviceBody(member.identity, key.key, role), await this.epoch(urls[0]));
     await this.publish(urls, member.device, signed);
     member.devices.push(key);
     return key;
@@ -177,7 +176,7 @@ export class World {
     const device = new Author(Signer.random());
     const named = { identity_key: member.identity.key, key: device.key, role: "device" };
     const body = { ...named, signature: signer.sign(jcs(named)) };
-    const signed = device.next("device", body, await this.epoch(url));
+    const signed = device.next(KIND.device, body, await this.epoch(url));
     return { device, signed };
   }
 
@@ -196,7 +195,7 @@ export class World {
     mailRead: Record<string, string[]> = {},
   ): Promise<SignedEnvelope> {
     const afterSeq = Object.fromEntries(stops.map((s) => [s.key, s.seq]));
-    return author.next("revoke", revokeBody(by, target, afterSeq, mailRead), await this.epoch(url), createdAt);
+    return author.next(KIND.revoke, revokeBody(by, target, afterSeq, mailRead), await this.epoch(url), createdAt);
   }
 
   /**
@@ -214,7 +213,7 @@ export class World {
       created_at: isoTime(new Date()),
       signers: keys.map((k, i) => ({ name: admins[i]!.name, key: k.key, identity: admins[i]!.identity.key })),
     });
-    await this.post(this.host.device, "", urls, "signer_set", signedBody(SIGNERS_DOMAIN, document, keys));
+    await this.post(this.host.device, "", urls, KIND.signer_set, signedBody(SIGNERS_DOMAIN, document, keys));
     return keys;
   }
 
@@ -249,11 +248,11 @@ export class World {
 
   /** Signs the author's next summary. Not yet sent. */
   async summary(author: Author, text: string, url: string = this.relay(0), createdAt?: Date): Promise<SignedEnvelope> {
-    return author.next("summary", summaryBody(`${text} (${this.tag})`), await this.epoch(url), createdAt);
+    return author.next(KIND.summary, summaryBody(`${text} (${this.tag})`), await this.epoch(url), createdAt);
   }
 
   /** Signs and publishes the author's next message of any kind. */
-  async post(author: Author, text: string, urls: string[] = this.urls, kind: Kind = "summary", body?: Json): Promise<SignedEnvelope> {
+  async post(author: Author, text: string, urls: string[] = this.urls, kind: Kind = KIND.summary, body?: Json): Promise<SignedEnvelope> {
     const signed = author.next(kind, body ?? summaryBody(`${text} (${this.tag})`), await this.epoch(urls[0]));
     await this.publish(urls, author, signed);
     return signed;

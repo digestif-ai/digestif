@@ -271,6 +271,8 @@ export async function readRecord(sources: Source[], options: ReadOptions): Promi
   for (const s of sources) {
     const paths = s.paths.map((p) => untilde(p, home));
     switch (s.kind) {
+      // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+      // so it cannot import ui/src/generated; each source kind of the node API's sources is read its own way
       case "git": {
         const list = s.repositories ?? paths.map((p) => ({ id: p, name: p.split("/").pop() ?? p, paths: [p], recorded: false }));
         const reading = readingOf(s.label);

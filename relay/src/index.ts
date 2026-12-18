@@ -14,7 +14,7 @@ import { addressOf, baseOf, checkState, circlePath, databaseFor, forgetFounding,
 import { ensureCircle } from "./db.ts";
 import { INSTALL_PATH, installScript } from "./install.ts";
 import { ConfigError, homeOf, hostingOf, limitsOf, mailerOf, type HostingLimits, type Relay } from "./env.ts";
-import { circleMoved, empty, isMovingAbort, json, moving, Refusal } from "./errors.ts";
+import { circleMoved, Code, empty, isMovingAbort, json, moving, Refusal } from "./errors.ts";
 import { confirmLink, linkPage } from "./links.ts";
 import { mail } from "./mail.ts";
 import { circle, invite, page } from "./read.ts";
@@ -34,7 +34,7 @@ export function decodePath(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
-    throw new Refusal(400, "malformed", `the path segment ${segment} is not a valid percent-encoding`);
+    throw new Refusal(400, Code.malformed, `the path segment ${segment} is not a valid percent-encoding`);
   }
 }
 
@@ -49,13 +49,13 @@ async function route(relay: Relay, request: Request, url: URL, path: string, raw
   }
   if ((method === "POST" && path === "/v0/mail") || path.startsWith(LINKS)) {
     const mailer = relay.mailer;
-    if (mailer === undefined) throw new Refusal(404, "not_mailer", "this relay does not mail");
+    if (mailer === undefined) throw new Refusal(404, Code.not_mailer, "this relay does not mail");
     if (path === "/v0/mail") return mail(relay, mailer, request, url);
     const id = decodePath(path.slice(LINKS.length));
     if (id !== "" && method === "GET") return linkPage(relay, request, url, id);
     if (id !== "" && method === "POST") return confirmLink(relay, request, url, id);
   }
-  throw new Refusal(404, "malformed", `no route ${method} ${url.pathname}`);
+  throw new Refusal(404, Code.malformed, `no route ${method} ${url.pathname}`);
 }
 
 /** What one request knows of the relay before it reaches a circle. */
@@ -97,7 +97,7 @@ async function circleRequest(context: Context, root: string, path: string): Prom
   const row = await rowOf(context, root);
   if (row === undefined) {
     if (context.request.method === "POST" && path === "/v0/envelopes") return foundCircle(context, root);
-    throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}`);
+    throw new Refusal(404, Code.circle_unknown, `this relay hosts no circle ${root}`);
   }
   checkState(row, context.request.method === "POST");
   // An append's body is read here, once, and kept for a founding should the store turn out closed. A
@@ -113,7 +113,7 @@ async function circleRequest(context: Context, root: string, path: string): Prom
     if (mark === undefined) throw error;
     await forgetFounding(context.env, root, mark);
     if (raw !== undefined) return foundWith(context, root, raw, false);
-    throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}: its founding was undone`);
+    throw new Refusal(404, Code.circle_unknown, `this relay hosts no circle ${root}: its founding was undone`);
   }
 }
 
@@ -132,8 +132,7 @@ async function foundCircle(context: Context, root: string): Promise<Response> {
 async function foundWith(context: Context, root: string, raw: string, retry: boolean): Promise<Response> {
   const { env, now } = context;
   const signed = parseSigned(raw);
-  // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and every relay refusal names its wire code as a string (src/errors.ts)
-  if (envelopeHash(signed.envelope) !== root) throw new Refusal(404, "circle_unknown", `this relay hosts no circle ${root}; only its root may open it`);
+  if (envelopeHash(signed.envelope) !== root) throw new Refusal(404, Code.circle_unknown, `this relay hosts no circle ${root}; only its root may open it`);
   judgeRoot(env, signed, root, now);
   return foundRaw(context, root, raw, retry);
 }
@@ -161,10 +160,9 @@ async function foundRaw(context: Context, root: string, raw: string, retry: bool
  * signature and body hash, and the fold's verdict on it as the first envelope of an empty log.
  */
 function judgeRoot(env: Env, signed: SignedEnvelope, root: string, now: Date): void {
-  // codegen-lint-ignore: the relay is TypeScript; the generated Error_code is the node's OCaml, and these are the refusals append.ts gives the same root
-  if (!verifyEnvelope(signed.envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
-  if (signed.body === undefined) throw new Refusal(422, "malformed", "an append carries its body");
-  if (!bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
+  if (!verifyEnvelope(signed.envelope)) throw new Refusal(422, Code.bad_signature, "the envelope signature does not verify");
+  if (signed.body === undefined) throw new Refusal(422, Code.malformed, "an append carries its body");
+  if (!bodyMatches(signed)) throw new Refusal(422, Code.bad_signature, "body_hash does not match the body");
   const fold = new Fold(root, { admission: { cutover: 0, signers: releaseSignersOf(env), identities: builtIdentities, lost: builtLost } });
   const error = fold.apply({ hash: root, envelope: signed.envelope, body: signed.body, position: 1, now });
   if (error !== null) throw new Refusal(422, error, `the fold refused this ${signed.envelope.kind}`);
@@ -184,7 +182,7 @@ async function serve(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (env.SITE_HOST !== undefined && env.SITE_HOST !== "" && url.hostname === env.SITE_HOST) {
     if (url.pathname === INSTALL_PATH) return installScript(request);
-    throw new Refusal(404, "malformed", `no route ${request.method} ${url.pathname}`);
+    throw new Refusal(404, Code.malformed, `no route ${request.method} ${url.pathname}`);
   }
   if (url.pathname === APP_PREFIX || url.pathname.startsWith(`${APP_PREFIX}/`)) return app(env.ASSETS, request, url);
   const path = url.pathname;
@@ -203,7 +201,7 @@ async function serve(request: Request, env: Env): Promise<Response> {
   }
   if (request.method === "GET" && path.startsWith(INVITES) && path.length > INVITES.length) return inviteAnywhere(context, decodePath(path.slice(INVITES.length)));
   // A circle route without a circle's address: the home circle's routes live only under its address.
-  if (context.home === null) throw new Refusal(404, "circle_unknown", "this relay has no home circle: a circle's routes are under /c/<the 64 hex digits of its root>");
+  if (context.home === null) throw new Refusal(404, Code.circle_unknown, "this relay has no home circle: a circle's routes are under /c/<the 64 hex digits of its root>");
   await recordUnprefixed(env.DB, context.now);
   throw circleMoved(addressOf(baseOf(env, url), context.home));
 }
@@ -217,10 +215,10 @@ export default {
       if (isMovingAbort(error)) return moving().response();
       if (error instanceof ConfigError) {
         console.error(`digestif-relay misconfigured: ${error.message}`);
-        return json(500, { code: "malformed", message: `the relay is misconfigured: ${error.message}` });
+        return json(500, { code: Code.malformed, message: `the relay is misconfigured: ${error.message}` });
       }
       console.error(error);
-      return json(500, { code: "malformed", message: "the relay failed to handle this request" });
+      return json(500, { code: Code.malformed, message: "the relay failed to handle this request" });
     }
   },
 } satisfies ExportedHandler<Env>;

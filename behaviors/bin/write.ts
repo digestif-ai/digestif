@@ -83,6 +83,9 @@ async function main(): Promise<number> {
     case "note":
       process.stdout.write(r.note + "\n");
       return 0;
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; these are the harness run's statuses (src/writer.ts, WriteResult), which share names with the
+    // node's problem kinds
     case "signed_out":
       console.error("digestif-write: the harness has no login");
       return 4;

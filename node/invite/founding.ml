@@ -100,20 +100,21 @@ type answer =
    message carries the day for too_many_circles. *)
 let meaning ~code ~message =
   let tail = if message = "" then "" else " (" ^ message ^ ")" in
-  match code with
-  | "not_hosting" ->
+  let module E = Ai_digestif_digestif_relay.Error_code in
+  match E.of_string code with
+  | Ok E.Not_hosting ->
       "its operator has stopped it hosting new circles; it clears when they \
        turn hosting back on" ^ tail
-  | "not_vouched" ->
+  | Ok E.Not_vouched ->
       "no circle of yours there vouched for this one; it clears once you \
        belong to a circle this relay hosts" ^ tail
-  | "too_many_circles" ->
+  | Ok E.Too_many_circles ->
       "you opened as many circles on it as one member may in 30 days" ^ tail
-  | "relay_full" ->
+  | Ok E.Relay_full ->
       "it reserves room for no more circles; it clears when its operator \
        raises RELAY_STORAGE or a circle leaves" ^ tail
-  | "circle_suspended" -> "its operator suspended this circle there" ^ tail
-  | _ -> if message = "" then code else message
+  | Ok E.Circle_suspended -> "its operator suspended this circle there" ^ tail
+  | Ok _ | Error _ -> if message = "" then code else message
 
 (* Ask the relay at [base] to host the circle [root], whose root envelope is [signed]: the bootstrap
    append at the circle's address, carrying [voucher]. A duplicate is hosted too: the relay already

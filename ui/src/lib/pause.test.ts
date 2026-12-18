@@ -1,4 +1,4 @@
-import { PauseReason } from '#generated/ai-digestif-digestif-node.ts';
+import { ItemKind, PauseReason } from '#generated/ai-digestif-digestif-node.ts';
 import { describe, expect, it } from 'vitest';
 import { dateAt, nextNoteWords, noteTimeWords, pausedSince, pauseWarningWords, phonePause } from './pause.ts';
 import type { PhoneItem } from './phone/circle.ts';
@@ -47,7 +47,7 @@ describe('the words of a pause', () => {
 describe("the phone's Paused page and the Paused choice", () => {
   const pausedChoice = (hash: string, created_at: string, picked?: string): PhoneItem => ({
     hash,
-    kind: 'choice',
+    kind: ItemKind.Choice,
     to: ['ed25519:me'],
     readers: [],
     subject: 'paused',

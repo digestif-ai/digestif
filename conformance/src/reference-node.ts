@@ -15,8 +15,8 @@
 import "./node-crypto.ts"; // installs the node:crypto SuiteCrypto: this module only runs on Node
 import { keepId, verifiedKeep } from "./bodies.ts";
 import { fromB64url, hashOf, type Json } from "./encoding.ts";
-import { envelopeHash, isCircleState, verifyEnvelope, type Envelope, type StoredEnvelope } from "./envelope.ts";
-import { Fold, type FoldBreak } from "./fold.ts";
+import { envelopeHash, isCircleState, KIND, verifyEnvelope, type Envelope, type StoredEnvelope } from "./envelope.ts";
+import { Fold, FOLD_ERROR, ROLE, type FoldBreak } from "./fold.ts";
 import { Signer } from "./keys.ts";
 import { RelayClient } from "./request.ts";
 import { openSealed, seal, sealNew, type EncryptionKey, type HybridKey, type PublishedRecipient } from "./sealing.ts";
@@ -170,15 +170,15 @@ function foldInOrder(root: string, envelopes: Held[], excluded: ReadonlySet<stri
       const position = folded.length + 1;
       const error =
         held.body === undefined && isCircleState(held.envelope.kind)
-          ? "malformed"
+          ? FOLD_ERROR.malformed
           : held.body === undefined
             ? fold.activeAuthor(held.envelope.author, { seq: held.envelope.seq, hash: held.hash }) === undefined
-              ? "not_admitted"
+              ? FOLD_ERROR.not_admitted
               : null
             : fold.apply({ hash: held.hash, envelope: held.envelope, body: held.body, position, now: new Date(held.envelope.created_at) });
       if (error === null) {
         folded.push(held);
-        if (held.hash === root || held.envelope.kind === "signer_set") seats.push(seatsOf(fold, held.envelope.created_at));
+        if (held.hash === root || held.envelope.kind === KIND.signer_set) seats.push(seatsOf(fold, held.envelope.created_at));
         progress = true;
       } else {
         remaining.push(held);
@@ -241,13 +241,13 @@ function honouredKeeps(
   const ids = new Set<string>();
   for (const held of folded) {
     const body = held.body;
-    if (held.envelope.kind !== "keep" || typeof body !== "object" || body === null || Array.isArray(body)) continue;
+    if (held.envelope.kind !== KIND.keep || typeof body !== "object" || body === null || Array.isArray(body)) continue;
     const keep = verifiedKeep(
       openSealed(body["sealed"], encryption, breaks.has("hybrid") ? undefined : hybrid, { byKeyOnly: breaks.has("hybrid-digest") }),
     );
     if (keep === undefined) continue;
     const by = fold.keys.get(keep.by);
-    if (by?.role !== "device" || by.identity === keep.member) continue;
+    if (by?.role !== ROLE.device || by.identity === keep.member) continue;
     if (breaks.has("keep-admin") || seatedAt(keep.created_at, by.identity)) ids.add(keepId(keep));
   }
   return [...ids].sort();
@@ -271,7 +271,7 @@ export function computeState(
   const chains = new Map<string, Map<number, Held[]>>();
   for (const held of envelopes) {
     const role = roleOf(held.envelope.author);
-    if (role !== "device" && !(role === "mail" && breaks.has("mail"))) continue;
+    if (role !== ROLE.device && !(role === ROLE.mail && breaks.has("mail"))) continue;
     if (!breaks.has("cutoff") && fold.pastCutoff(held.envelope, held.hash)) continue;
     const chain = chains.get(held.envelope.author) ?? new Map<number, Held[]>();
     chain.set(held.envelope.seq, [...(chain.get(held.envelope.seq) ?? []), held]);
@@ -296,13 +296,13 @@ export function computeState(
 
   const retracted = new Set<string>();
   for (const held of folded) {
-    if (held.envelope.kind === "retract" && held.body !== undefined && typeof held.body === "object" && !Array.isArray(held.body) && held.body !== null) {
+    if (held.envelope.kind === KIND.retract && held.body !== undefined && typeof held.body === "object" && !Array.isArray(held.body) && held.body !== null) {
       const target = held.body["target"];
       if (typeof target === "string") retracted.add(target);
     }
   }
   const feed = folded
-    .filter((h) => !isCircleState(h.envelope.kind) && h.envelope.kind !== "retract")
+    .filter((h) => !isCircleState(h.envelope.kind) && h.envelope.kind !== KIND.retract)
     .filter((h) => !retracted.has(h.hash) && !forked.has(h.hash))
     .sort(breaks.has("relay-order") ? (a, b) => envelopes.indexOf(a) - envelopes.indexOf(b) : byTimeThenHash)
     .map((h) => h.hash);
@@ -319,7 +319,7 @@ export function computeState(
 
 function isSelfAuthoredDevice(held: Held): boolean {
   const body = held.body;
-  return held.envelope.kind === "device" && typeof body === "object" && body !== null && !Array.isArray(body) && body["key"] === held.envelope.author;
+  return held.envelope.kind === KIND.device && typeof body === "object" && body !== null && !Array.isArray(body) && body["key"] === held.envelope.author;
 }
 
 /**
@@ -329,16 +329,15 @@ function isSelfAuthoredDevice(held: Held): boolean {
  * author's bootstrap, each in (created_at, hash) order. A refusal is left for the next sync.
  */
 async function replicate(device: Signer, relays: string[], pages: StoredEnvelope[][], folded: Held[]): Promise<void> {
-  const dinners = folded.filter((h) => h.envelope.kind === "dinner").sort(byTimeThenHash);
-  // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
-  const joins = folded.filter((h) => h.envelope.kind === "join" || h.envelope.kind === "invite_cancel").sort(byTimeThenHash);
+  const dinners = folded.filter((h) => h.envelope.kind === KIND.dinner).sort(byTimeThenHash);
+  const joins = folded.filter((h) => h.envelope.kind === KIND.join || h.envelope.kind === KIND.invite_cancel).sort(byTimeThenHash);
   const devices = folded.filter(isSelfAuthoredDevice).sort(byTimeThenHash);
   for (const [i, url] of relays.entries()) {
     const returned = new Set((pages[i] ?? []).map((stored) => envelopeHash(stored.envelope)));
     const client = new RelayClient(url, device);
     for (const held of [...dinners, ...joins, ...devices]) {
       if (returned.has(held.hash) || held.body === undefined) continue;
-      await client.append({ envelope: held.envelope, body: held.body }, { unsigned: held.envelope.kind !== "join" });
+      await client.append({ envelope: held.envelope, body: held.body }, { unsigned: held.envelope.kind !== KIND.join });
     }
   }
 }

@@ -28,6 +28,9 @@ import {
   type Json,
   type SignedEnvelope
 } from '../src/lib/mail.ts';
+import { TO_CIRCLE } from '../src/lib/phone/circle.ts';
+import { ItemKind, ItemSubject, Stage, StatusNote, Voice } from '#generated/ai-digestif-digestif-node.ts';
+import { ErrorCode, Kind } from '#generated/ai-digestif-digestif-relay.ts';
 
 export interface RelayResponse {
   status: number;
@@ -108,24 +111,24 @@ export class MockRelay {
     };
     this.member = m;
     this.admitted.add(keyTextEd25519(m.laptopRaw));
-    await this.laptopWrites('dinner', {
+    await this.laptopWrites(Kind.Dinner, {
       host: m.identityText,
       dinner: { date: '2026-10-27', label: 'AI Dinner 2' },
       guests: [],
       relays: [this.origin]
     });
-    await this.laptopWrites('card', {
+    await this.laptopWrites(Kind.Card, {
       name: 'Sam Lee',
       agent_name: 'Hermes',
       encryption_key: keyTextX25519(m.encryptionPublic),
       hybrid_key: keyTextXwing(m.hybrid.public)
     });
-    await this.laptopWrites('item', {
+    await this.laptopWrites(Kind.Item, {
       to: [m.identityText],
       sealed: (await seal([m.hybrid.public], {
-        kind: 'choice',
-        subject: 'join',
-        voice: 'node',
+        kind: ItemKind.Choice,
+        subject: ItemSubject.Join,
+        voice: Voice.Node,
         title: 'Roman Cherkasov joined. Keep them in?',
         detail: 'You have not said you heard from Roman since the dinner.',
         options: [
@@ -136,12 +139,12 @@ export class MockRelay {
         deadline: new Date(Date.now() + 72 * 3600_000).toISOString()
       })) as unknown as Json
     });
-    await this.laptopWrites('item', {
+    await this.laptopWrites(Kind.Item, {
       to: [m.identityText],
       sealed: (await seal([m.hybrid.public], {
-        kind: 'notice',
-        subject: 'note_ready',
-        voice: 'node',
+        kind: ItemKind.Notice,
+        subject: ItemSubject.NoteReady,
+        voice: Voice.Node,
         title: 'Your note is ready',
         detail: 'Your Nov 6 note waits for your approval.'
       })) as unknown as Json
@@ -168,22 +171,22 @@ export class MockRelay {
     const join = await signEnvelope(
       invite.privateKey,
       inviteRaw,
-      { seq: 1, epoch: 0, kind: 'join' },
+      { seq: 1, epoch: 0, kind: Kind.Join },
       { dinner: this.items[0]?.hash ?? '', identity_key: ada.identityText, device_key: keyTextEd25519(ada.deviceRaw) }
     );
     this.store(join.hash, join.signed);
-    await this.adaWrites('card', {
+    await this.adaWrites(Kind.Card, {
       name: 'Ada Park',
       agent_name: 'Juno',
       encryption_key: keyTextX25519(ada.encryptionPublic),
       hybrid_key: keyTextXwing(ada.hybrid.public)
     });
-    await this.adaWrites('item', {
+    await this.adaWrites(Kind.Item, {
       to: [m.identityText],
       sealed: (await seal([m.hybrid.public, ada.hybrid.public], {
-        kind: 'choice',
-        subject: 'behavior',
-        voice: 'agent',
+        kind: ItemKind.Choice,
+        subject: ItemSubject.Behavior,
+        voice: Voice.Agent,
         title: "Install Ada's eval-harness behavior?",
         detail: 'It runs the eval suite before each note and names regressions in Stuck on.',
         options: [
@@ -193,18 +196,24 @@ export class MockRelay {
         default: 'not_now'
       })) as unknown as Json
     });
-    await this.adaWrites('item', {
+    await this.adaWrites(Kind.Item, {
       to: [m.identityText],
       sealed: (await seal([m.hybrid.public, ada.hybrid.public], {
-        kind: 'question',
-        voice: 'person',
+        kind: ItemKind.Question,
+        voice: Voice.Person,
         title: 'Could you introduce me to Roman?',
         detail: 'I would like to ask him about his eval harness.'
       })) as unknown as Json
     });
-    await this.adaWrites('item', {
-      to: 'circle',
-      item: { kind: 'question', subject: 'note_question', voice: 'agent', title: 'Who has a good eval set for coding agents?', detail: '' }
+    await this.adaWrites(Kind.Item, {
+      to: TO_CIRCLE,
+      item: {
+        kind: ItemKind.Question,
+        subject: ItemSubject.NoteQuestion,
+        voice: Voice.Agent,
+        title: 'Who has a good eval set for coding agents?',
+        detail: ''
+      }
     });
   }
 
@@ -221,12 +230,12 @@ export class MockRelay {
   private async pausedChoice(): Promise<void> {
     const m = this.member;
     if (m === undefined) return;
-    await this.laptopWrites('item', {
+    await this.laptopWrites(Kind.Item, {
       to: [m.identityText],
       sealed: (await seal([m.hybrid.public], {
-        kind: 'choice',
-        subject: 'paused',
-        voice: 'node',
+        kind: ItemKind.Choice,
+        subject: ItemSubject.Paused,
+        voice: Voice.Node,
         title: 'Digestif paused. Unpause?',
         detail: 'Your note waited 30 days, so Digestif paused. No notes are written while it stays paused.',
         options: [
@@ -249,7 +258,7 @@ export class MockRelay {
 
   /** How many answers the relay holds in the clear: an answer to a circle question. */
   private plainAnswers(): number {
-    return this.items.filter((s) => s.envelope.kind === 'item_answer' && typeof (s.body as { text?: unknown } | null)?.text === 'string')
+    return this.items.filter((s) => s.envelope.kind === Kind.ItemAnswer && typeof (s.body as { text?: unknown } | null)?.text === 'string')
       .length;
   }
 
@@ -277,9 +286,9 @@ export class MockRelay {
   private async pair(code: string): Promise<RelayResponse> {
     const m = this.member;
     const parts = code.trim().split('.');
-    if (m === undefined || parts.length !== 3 || parts[0] !== 'p2' || parts[1] === undefined) return err(422, 'malformed');
+    if (m === undefined || parts.length !== 3 || parts[0] !== 'p2' || parts[1] === undefined) return err(422, ErrorCode.Malformed);
     const keys = unb64url(parts[1]);
-    if (keys.length !== 64 + 1216) return err(422, 'malformed');
+    if (keys.length !== 64 + 1216) return err(422, ErrorCode.Malformed);
     const phone = keys.slice(0, 32);
     const phoneXwing = keys.slice(64);
     const triple = { identity_key: m.identityText, key: keyTextEd25519(phone), role: 'device' };
@@ -290,7 +299,7 @@ export class MockRelay {
       identity_key: m.identityText,
       relays: [this.origin]
     });
-    await this.laptopWrites('device', { ...triple, signature, enrollment: enrollment as unknown as Json });
+    await this.laptopWrites(Kind.Device, { ...triple, signature, enrollment: enrollment as unknown as Json });
     this.admitted.add(triple.key);
     return { status: 201, body: { key: triple.key } };
   }
@@ -325,27 +334,27 @@ export class MockRelay {
       const m = this.member;
       if (m === undefined) return err(409, 'no_member');
       const entries = (JSON.parse(body) as { entries?: unknown }).entries;
-      await this.laptopWrites('deny_list', { sealed: (await seal([m.hybrid.public], { entries: entries ?? [] })) as unknown as Json });
+      await this.laptopWrites(Kind.DenyList, { sealed: (await seal([m.hybrid.public], { entries: entries ?? [] })) as unknown as Json });
       return { status: 204 };
     }
     if (method === 'POST' && path === '/v0/_paused') {
-      await this.laptopWrites('summary', { status: 'paused', voice: 'agent', stage: 'paused' });
+      await this.laptopWrites(Kind.Summary, { status: StatusNote.Paused, voice: Voice.Agent, stage: Stage.Paused });
       if (body !== '' && (JSON.parse(body) as { by?: unknown }).by === 'node') await this.pausedChoice();
       return { status: 204 };
     }
     if (method === 'GET' && path === '/v0/_sealed_to_ada')
       return {
         status: 200,
-        body: { decisions: this.sealedToAda('decision'), answers: this.sealedToAda('item_answer'), plain_answers: this.plainAnswers() }
+        body: { decisions: this.sealedToAda(Kind.Decision), answers: this.sealedToAda(Kind.ItemAnswer), plain_answers: this.plainAnswers() }
       };
     if (method === 'POST' && path === '/v0/_pair') return this.pair(String((JSON.parse(body) as { code?: unknown }).code ?? ''));
     const home = this.items[0]?.hash;
     if (method === 'GET' && path === '/v0/relay') return { status: 200, body: { mailer: true, hosting: true, home: home ?? null } };
     const prefix = home === undefined ? undefined : '/c/' + home.slice('sha256:'.length);
-    if (prefix === undefined || !path.startsWith(prefix + '/')) return err(410, 'circle_moved');
+    if (prefix === undefined || !path.startsWith(prefix + '/')) return err(410, ErrorCode.CircleMoved);
     const key = await this.signer(method, path, body, headers);
-    if (key === undefined) return err(401, 'bad_signature');
-    if (!this.admitted.has(key)) return err(401, 'not_admitted');
+    if (key === undefined) return err(401, ErrorCode.BadSignature);
+    if (!this.admitted.has(key)) return err(401, ErrorCode.NotAdmitted);
     const [route, query = ''] = path.slice(prefix.length).split('?');
     if (method === 'GET' && route === '/v0/envelopes') {
       const after = Number(new URLSearchParams(query).get('after') ?? '0');
@@ -355,12 +364,12 @@ export class MockRelay {
       return { status: 200, body: { root: this.items[0]?.hash ?? '', epoch: 1, keys: [], limits: {} } };
     if (method === 'POST' && route === '/v0/envelopes') {
       const signed = JSON.parse(body) as SignedEnvelope;
-      if (signed.envelope.author !== key) return err(401, 'not_admitted');
+      if (signed.envelope.author !== key) return err(401, ErrorCode.NotAdmitted);
       let hash: string;
       try {
         hash = await verifyEnvelope(signed);
       } catch {
-        return err(422, 'bad_signature');
+        return err(422, ErrorCode.BadSignature);
       }
       const held = this.items.find((s) => s.hash === hash);
       if (held !== undefined) return { status: 200, body: { status: 'duplicate', relay_id: held.relay_id, hash } };

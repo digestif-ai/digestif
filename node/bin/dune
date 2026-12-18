@@ -4,6 +4,7 @@
  (package digestif-node)
  (libraries
   digestif-node.core
+  digestif-node.api
   digestif-node.update
   digestif-node.mail
   digestif-node.daily

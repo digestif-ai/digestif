@@ -4,19 +4,30 @@
    pronouns, so the words name the member again where a pronoun would go. This is the one table:
    the node's API sends the words to the UI, and the daily digest writes them. ISS-53999 *)
 
+let words_of :
+    Ai_digestif_digestif_node.Status_note.t ->
+    (first:string -> agent:string -> string) option =
+  let module S = Ai_digestif_digestif_node.Status_note in
+  function
+  | S.Paused -> Some (fun ~first ~agent:_ -> first ^ " has paused Digestif.")
+  | S.Waiting_for_approval ->
+      Some
+        (fun ~first ~agent:_ ->
+          "No note from " ^ first ^ " today; it's waiting for " ^ first
+          ^ "'s approval.")
+  | S.Could_not_run ->
+      Some
+        (fun ~first ~agent ->
+          "No note from " ^ first ^ " today; " ^ agent ^ " couldn't run.")
+  | S.Nothing_to_share ->
+      Some (fun ~first ~agent:_ -> "Nothing from " ^ first ^ " today.")
+  | S.Undefined _ -> None
+
 let table : (string * (first:string -> agent:string -> string)) list =
-  [
-    ("paused", fun ~first ~agent:_ -> first ^ " has paused Digestif.");
-    ( "waiting_for_approval",
-      fun ~first ~agent:_ ->
-        "No note from " ^ first ^ " today; it's waiting for " ^ first
-        ^ "'s approval." );
-    ( "could_not_run",
-      fun ~first ~agent ->
-        "No note from " ^ first ^ " today; " ^ agent ^ " couldn't run." );
-    ( "nothing_to_share",
-      fun ~first ~agent:_ -> "Nothing from " ^ first ^ " today." );
-  ]
+  let module S = Ai_digestif_digestif_node.Status_note in
+  List.filter_map
+    (fun s -> Option.map (fun f -> (S.to_string s, f)) (words_of s))
+    S.all
 
 let statuses = List.map fst table
 

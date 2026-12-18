@@ -57,6 +57,8 @@ export class HandoffError extends Error {}
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isStrArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; the source kinds the node API's sources carry
 const KINDS: SourceKind[] = ["claude_code", "git", "command"];
 
 export function parseHandoff(text: string): Handoff {
@@ -184,6 +186,8 @@ export function harnessOf(config: HookConfig): HarnessOptions {
 }
 
 /** The note page's words for the pipeline's steps, once a run reaches them. */
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; the note steps the node API's progress names
 const NOTE_STEPS: Record<string, string> = {
   read: "reading",
   "close questions": "reading",
@@ -205,6 +209,8 @@ export function writeProgress(stateDir: string, step: string, sources: Source[],
   // While reading, which source and file the step is in, how far into the file and how long the
   // source has taken: a run the node ends at its deadline leaves where it was.
   const where =
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the note step the node API's progress names
     noteStep === "reading" && reading !== undefined
       ? {
           reading: {

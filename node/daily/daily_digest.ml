@@ -14,6 +14,7 @@
 
 open Digestif_core
 open Digestif_mail
+module K = Ai_digestif_digestif_relay.Kind
 
 let k_email = "digest_email"
 let k_hour = "digest_hour"
@@ -125,7 +126,7 @@ let append (node : Node.t) ~member_key (a : Asks.t) =
       ~naming:(Seal_naming.of_log node.log)
       ~identity ~member_key a
   in
-  let* hash, _ = Node.write node ~kind:"item" body in
+  let* hash, _ = Node.write node ~kind:(K.to_string K.Item) body in
   let* () = Asks.appended node.log ~key:a.key ~envelope:hash in
   Ok hash
 
@@ -194,7 +195,7 @@ let reopen_since (node : Node.t) (r : Log.row) =
                     ~created_at:d.signed.envelope.created_at)
           then Some d.signed.envelope.created_at
           else None)
-        (Log.of_kind node.log "digest")
+        (Log.of_kind node.log (K.to_string K.Digest))
       |> List.sort (fun a b -> compare b a)
     with
     | last :: _ -> Log.set_config node.log k_last_at last
@@ -238,8 +239,8 @@ let resign_digest (node : Node.t) ~moved (r : Log.row) =
 let refused_digest (node : Node.t) (r : Log.row) = reopen_since node r
 
 let register_resign_check () =
-  Node.register_resign_check ~kind:"digest" resign_digest;
-  Node.register_refused_check ~kind:"digest" refused_digest
+  Node.register_resign_check ~kind:(K.to_string K.Digest) resign_digest;
+  Node.register_refused_check ~kind:(K.to_string K.Digest) refused_digest
 
 let () = register_resign_check ()
 
@@ -335,7 +336,7 @@ let status_line (fold : Fold.t) ~author body =
         (fun w -> speaker ^ ": " ^ w)
         (Status_note.words ~status ~first ~agent_name))
 
-let shown = [ "summary" ]
+let shown = [ K.to_string K.Summary ]
 
 let body_string name body =
   match body with

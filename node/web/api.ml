@@ -3,6 +3,9 @@
    puts it in the log and asks for a sync, which pushes it to every relay. *)
 
 open Digestif_core
+module K = Ai_digestif_digestif_relay.Kind
+module Subject = Ai_digestif_digestif_node.Item_subject
+module Gen = Ai_digestif_digestif_node
 
 type ctx = {
   node : Node.t;
@@ -81,7 +84,7 @@ let message_author c hash =
   | Some r -> Some r.author
   | None -> (
       match Log.find (log c) hash with
-      | Some row when row.signed.envelope.kind = "summary" ->
+      | Some row when row.signed.envelope.kind = K.to_string K.Summary ->
           Some
             (Option.value
                (identity_of c row.signed.envelope.author)
@@ -198,9 +201,9 @@ let of_row c (r : Log.row) =
     author = Option.value (identity_of c e.author) ~default:e.author;
     created_at = e.created_at;
     status =
-      (if retracted then "retracted"
-       else if own_unsent c r then "failed"
-       else "posted");
+      (if retracted then Gen.Message_status.(to_string Retracted)
+       else if own_unsent c r then Gen.Message_status.(to_string Failed)
+       else Gen.Message_status.(to_string Posted));
     text = (if retracted then None else read.text);
     reply_to = read.reply_to;
     refused_rule = None;
@@ -215,7 +218,9 @@ let of_outbound c (o : Store.outbound) =
     author = Option.value (self_identity c) ~default:"";
     created_at = o.o_created_at;
     status = o.status;
-    text = (if o.status = "retracted" then None else o.o_text);
+    text =
+      (if o.status = Gen.Message_status.(to_string Retracted) then None
+       else o.o_text);
     reply_to = o.reply_to;
     refused_rule = o.refused_rule;
     held_reason = o.held_reason;
@@ -226,7 +231,7 @@ let of_outbound c (o : Store.outbound) =
    Summaries are never sealed (protocol.md, Encryption). DIG-533 *)
 let status_note c hash =
   match Log.find (log c) hash with
-  | Some r when r.signed.envelope.kind = "summary" ->
+  | Some r when r.signed.envelope.kind = K.to_string K.Summary ->
       Option.map
         (fun s ->
           let e = r.signed.envelope in
@@ -248,9 +253,9 @@ let preview c m =
   match m.text with
   | Some t -> Note_preview.of_text t
   | None -> (
-      match m.status with
-      | "refused" -> "Refused before signing"
-      | "retracted" -> "Retracted"
+      match Gen.Message_status.of_string m.status with
+      | Ok Gen.Message_status.Refused -> "Refused before signing"
+      | Ok Gen.Message_status.Retracted -> "Retracted"
       | _ -> (
           match status_note c m.hash with
           | Some (_, Some w) -> w
@@ -284,7 +289,8 @@ let newest_first l = List.sort (fun a b -> compare b.created_at a.created_at) l
    outbox is this member's own unsent writes, so it is read whole. *)
 let refused c =
   Store.outbox (log c)
-  |> List.filter (fun (o : Store.outbound) -> o.status = "refused")
+  |> List.filter (fun (o : Store.outbound) ->
+      o.status = Gen.Message_status.(to_string Refused))
   |> List.map (of_outbound c)
 
 let find_msg c hash =
@@ -303,7 +309,9 @@ let find_msg c hash =
    note [hash] takes one when it is another member's note that still holds its text. *)
 let reply_note c hash =
   match Log.find (log c) hash with
-  | Some r when r.signed.envelope.kind = "summary" && r.retracted_by = None -> (
+  | Some r
+    when r.signed.envelope.kind = K.to_string K.Summary && r.retracted_by = None
+    -> (
       let m = of_row c r in
       match m.text with
       | Some t when String.trim t <> "" && Some m.author <> self_identity c ->
@@ -327,17 +335,22 @@ let draft_reply_json c hash : Yojson.Safe.t option =
   Option.map
     (fun (d : Store.Reviews.draft_request) ->
       let stale =
-        d.d_status <> "failed" && c.now -. unix d.d_at > draft_deadline
+        (d.d_status <> Gen.Reply_draft_status.(to_string Failed))
+        && c.now -. unix d.d_at > draft_deadline
       in
       let status =
-        if d.d_status = "failed" || stale then "failed" else "asked"
+        if (d.d_status = Gen.Reply_draft_status.(to_string Failed)) || stale
+        then Gen.Reply_draft_status.(to_string Failed)
+        else Gen.Reply_draft_status.(to_string Asked)
       in
       let why =
         if stale then Some "Your agent did not answer in time." else d.d_why
       in
       `Assoc
         ([ ("status", str status); ("at", str d.d_at) ]
-        @ if status = "failed" then opt "why" why else []))
+        @
+        if status = Gen.Reply_draft_status.(to_string Failed) then opt "why" why
+        else []))
     (Store.Reviews.draft_request (log c) hash)
 
 (* The fields a page reading the note [hash] shows its draft reply with. *)
@@ -369,7 +382,8 @@ let draft_reply c hash =
       | Some _ ->
           (match draft_reply_json c m.hash with
           | Some (`Assoc f)
-            when List.assoc_opt "status" f = Some (`String "asked") ->
+            when List.assoc_opt "status" f
+                 = Some (`String Gen.Reply_draft_status.(to_string Asked)) ->
               ()
           | _ -> Store.Reviews.ask_draft (log c) m.hash ~at:(Time_fmt.now ()));
           c.on_write ();
@@ -504,7 +518,7 @@ let heard_of c identity =
           (fun (r : Log.row) ->
             if !first = None then first := Some r;
             (match r.signed.body with
-            | Some b when Content.voice_of b = "agent" ->
+            | Some b when Content.voice_of b = Gen.Voice.(to_string Agent) ->
                 if Content.status_of r.signed.body = None then agent := Some r
                 else if !said = None then said := Some r
             | _ -> ());
@@ -546,7 +560,7 @@ let stage_of_member c heard (k : Fold.key_state) =
   else
     match Hashtbl.find_opt heard k.key with
     | Some h -> h.stage
-    | None -> "onboarding"
+    | None -> Gen.Member_stage.(to_string Onboarding)
 
 (* The identities holding a key of the signer set that judges this circle's admissions
    (docs/protocol.md, signer_set; Approvals.admins, below, which fills this): the identity the
@@ -607,7 +621,10 @@ let summary_fields c heard (k : Fold.key_state) =
   (match member_ref c k.key with `Assoc f -> f | _ -> [])
   @ [
       ("role", str (member_role c k.key));
-      ("status", str (if k.revoked_by <> None then "revoked" else "active"));
+      ( "status",
+        str
+          (if k.revoked_by <> None then Gen.Member_status.(to_string Revoked)
+           else Gen.Member_status.(to_string Active)) );
       ("stage", str (stage_of_member c heard k));
     ]
   @ opt "last_note_at" (Option.bind h (fun h -> h.note_at))
@@ -621,7 +638,11 @@ let summary_fields c heard (k : Fold.key_state) =
   @ [ ("muted", `Bool (Store.muted (log c) k.key)); ("is_self", `Bool me) ]
   @ !review_fields c heard k
 
-let stage_rank = function "active" -> 0 | "paused" -> 1 | _ -> 2
+let stage_rank s =
+  match Gen.Member_stage.of_string s with
+  | Ok Gen.Member_stage.Active -> 0
+  | Ok Gen.Member_stage.Paused -> 1
+  | Ok _ | Error _ -> 2
 
 (* Members: everyone in the circle, Active first, then Paused, then Onboarding, the newest note
    first within each, and after them every revoked identity (DES-376, "A removed member reads
@@ -976,9 +997,9 @@ let send_note_questions c ~note_hash text =
         (fun question ->
           let item : Item.t =
             {
-              kind = "question";
-              subject = Some "note_question";
-              voice = "agent";
+              kind = Gen.Item_kind.(to_string Question);
+              subject = Some (Subject.to_string Subject.Note_question);
+              voice = Gen.Voice.(to_string Agent);
               title = question;
               detail = "";
               about = Some note_hash;
@@ -997,7 +1018,7 @@ let send_note_questions c ~note_hash text =
             I.add (log c) ~id ~author:me ~item ~to_:Circle
               ~created_at:(Time_fmt.now ()) ();
             match
-              sign c ~kind:"item"
+              sign c ~kind:(K.to_string K.Item)
                 (Item.item_body ~to_:Circle ~keys:Item.no_keys item)
             with
             | Error _ -> I.discard (log c) id
@@ -1007,8 +1028,9 @@ let send_note_questions c ~note_hash text =
                 in
                 I.sent (log c) id ~hash ~at
                   ~closes_unix:
-                    (Item.closes_at ~kind:"question" ~sent:(unix at)
-                       ~deadline:None ~answered:false)))
+                    (Item.closes_at
+                       ~kind:Gen.Item_kind.(to_string Question)
+                       ~sent:(unix at) ~deadline:None ~answered:false)))
         (Note_checks.questions text)
 
 let add_log c ~note_id entries =
@@ -1025,7 +1047,8 @@ module Problems = struct
   (* The release an open self-update problem's Try again would take another try at, read from the
      update state now, so the button goes as soon as the retry is asked for. DIG-255 *)
   let retry_version c (p : P.problem) =
-    if p.job <> "self_update" || p.closed_at <> None then None
+    if (p.job <> Gen.Problem_job.(to_string Self_update)) || p.closed_at <> None
+    then None
     else
       Option.map Digestif_update.Version.to_string
         (Digestif_update.Status.retryable ~dir:c.node.dir)
@@ -1077,21 +1100,22 @@ module Problems = struct
 
   (* The member's own words for a problem, where a page says why something did not happen. *)
   let sentence (p : P.problem) =
-    match p.kind with
-    | "signed_out" -> "Your coding agent is signed out."
-    | "model_unavailable" -> "The model was unavailable."
-    | "out_of_budget" -> "Your agent is out of budget."
-    | "source_failed" -> (
+    match Gen.Problem_kind.of_string p.kind with
+    | Ok Gen.Problem_kind.Signed_out -> "Your coding agent is signed out."
+    | Ok Gen.Problem_kind.Model_unavailable -> "The model was unavailable."
+    | Ok Gen.Problem_kind.Out_of_budget -> "Your agent is out of budget."
+    | Ok Gen.Problem_kind.Source_failed -> (
         let why = match p.p_detail with Some d -> ": " ^ d | None -> "" in
         match p.p_source with
         | Some s -> s ^ " could not be read" ^ why ^ "."
         | None -> "A source could not be read" ^ why ^ ".")
-    | "relay_unreachable" -> "The relay could not be reached."
-    | "relay_refused" -> (
+    | Ok Gen.Problem_kind.Relay_unreachable -> "The relay could not be reached."
+    | Ok Gen.Problem_kind.Relay_refused -> (
         match p.p_detail with
         | Some d -> String.capitalize_ascii d ^ "."
         | None -> "A relay refused an envelope.")
-    | "signing_refused" -> "The check at signing refused the note."
+    | Ok Gen.Problem_kind.Signing_refused ->
+        "The check at signing refused the note."
     | _ -> "The note could not be written."
 
   (* What kind of failure, then where it happened, as the run said it. *)
@@ -1104,9 +1128,10 @@ module Problems = struct
      kind of failure, then the error the run reported, as it said it. *)
   let agent_sentence (p : P.problem) =
     with_detail
-      (match p.kind with
-      | "signed_out" | "out_of_budget" -> sentence p
-      | "model_unavailable" ->
+      (match Gen.Problem_kind.of_string p.kind with
+      | Ok (Gen.Problem_kind.Signed_out | Gen.Problem_kind.Out_of_budget) ->
+          sentence p
+      | Ok Gen.Problem_kind.Model_unavailable ->
           "The model was unavailable, or its answer could not be used."
       | _ -> "The run failed.")
       p
@@ -1116,10 +1141,14 @@ module Problems = struct
      the sentence it is. *)
   let note_sentence (p : P.problem) =
     let kind =
-      match (p.kind, p.job) with
-      | "failed", ("pii_check" | "rules_check") ->
+      match
+        (Gen.Problem_kind.of_string p.kind, Gen.Problem_job.of_string p.job)
+      with
+      | ( Ok Gen.Problem_kind.Failed,
+          Ok (Gen.Problem_job.Pii_check | Gen.Problem_job.Rules_check) ) ->
           "The note's checks could not finish."
-      | "failed", "send" -> "The note could not be sent."
+      | Ok Gen.Problem_kind.Failed, Ok Gen.Problem_job.Send ->
+          "The note could not be sent."
       | _ -> sentence p
     in
     let as_sentence d =
@@ -1143,7 +1172,7 @@ module Problems = struct
         add_log c ~note_id
           [
             Note_checks.entry ~at:(Time_fmt.now ()) "problem"
-              [ ("problem", str kind) ];
+              [ (Gen.Log_event.(to_string Problem), str kind) ];
           ]
     | _ -> ());
     p
@@ -1165,16 +1194,16 @@ let post c body =
       invalid ~field:"reply_to" "unknown_reply_to" "That message is gone."
   | None -> invalid "not_joined" "This node has not joined a circle yet."
   | Some _ -> (
-      let kind = "summary" in
+      let kind = K.to_string K.Summary in
       let refused rule =
         let o : Store.outbound =
           {
             o_id = Store.local_hash ();
             o_kind = kind;
-            voice = "person";
+            voice = Gen.Voice.(to_string Person);
             reply_to;
             o_text = None;
-            status = "refused";
+            status = Gen.Message_status.(to_string Refused);
             refused_rule = Some rule;
             o_created_at = Time_fmt.now ();
             posted_hash = None;
@@ -1188,7 +1217,9 @@ let post c body =
       | Some rule -> refused rule
       | None -> (
           let body =
-            Content.summary_body ~text ~voice:"person" ?reply_to
+            Content.summary_body ~text
+              ~voice:Gen.Voice.(to_string Person)
+              ?reply_to
               ~stage:(Store.Stages.stage (log c))
               ()
           in
@@ -1282,8 +1313,7 @@ module First_note = struct
     | `Assoc f ->
         let step =
           match List.assoc_opt "step" f with
-          | Some (`String s)
-            when List.mem s [ "reading"; "writing"; "checking" ] ->
+          | Some (`String s) when Result.is_ok (Gen.Note_step.of_string s) ->
               [ ("step", str s) ]
           | _ -> []
         in
@@ -1314,7 +1344,8 @@ module First_note = struct
     let problem =
       List.find_opt
         (fun (p : Store.Problems.problem) ->
-          p.job = "write_version" && p.last_seen_at >= started
+          (p.job = Gen.Problem_job.(to_string Write_version))
+          && p.last_seen_at >= started
           && match tick with Some t -> p.last_seen_at >= t.t_at | None -> true)
         (Store.Problems.open_ (log c))
     in
@@ -1340,15 +1371,24 @@ module First_note = struct
           (`Assoc
              (match state c ~started with
              | `No_activity ->
-                 [ ("state", str "no_activity"); ("sources", `List []) ]
+                 [
+                   ("state", str Gen.Note_progress_state.(to_string No_activity));
+                   ("sources", `List []);
+                 ]
              | `Failed m ->
                  [
-                   ("state", str "failed");
+                   ("state", str Gen.Note_progress_state.(to_string Failed));
                    ("sources", `List []);
                    ("message", str m);
                  ]
-             | `Stopped -> [ ("state", str "stopped"); ("sources", `List []) ]
-             | `Writing -> ("state", str "writing") :: steps c))
+             | `Stopped ->
+                 [
+                   ("state", str Gen.Note_progress_state.(to_string Stopped));
+                   ("sources", `List []);
+                 ]
+             | `Writing ->
+                 ("state", str Gen.Note_progress_state.(to_string Writing))
+                 :: steps c))
     | _ -> None
 
   (* status.first_note: absent before the chat starts the note and after it goes out. *)
@@ -1434,9 +1474,11 @@ let add_deny c body =
   | Some _ when value = "" -> invalid ~field:"value" "empty" "Enter a value."
   | Some k -> (
       match
-        if k = "pattern" then Result.map ignore (Deny.compile_pattern value)
+        if k = Gen.Deny_entry_kind.(to_string Pattern) then
+          Result.map ignore (Deny.compile_pattern value)
         else Ok ()
       with
+      (* codegen-lint-ignore: the error code a bad pattern is refused with, not a deny entry kind *)
       | Error m -> invalid ~field:"value" "pattern" m
       | Ok () ->
           if
@@ -1532,6 +1574,7 @@ module Repositories = struct
         ("id", str o.o_id);
         ("name", str o.o_name);
         ("choice", str o.choice);
+        (* codegen-lint-ignore: a JSON field name of the organization object, not an item subject *)
         ("repositories", `Int o.repositories);
       ]
 
@@ -1776,14 +1819,18 @@ module Notes = struct
           a.v_id = v.v_id || b.v_id = v.v_id
       | None -> false
     in
-    n.n_status = "waiting" && N.passed v
+    (n.n_status = Gen.Note_status.(to_string Waiting))
+    && N.passed v
     && (of_pair
        || Option.map (fun (x : N.version) -> x.v_id) newest = Some v.v_id)
     && Option.value v.v_text ~default:"" <> ""
 
   let note_json c ?shown (n : N.note) : Yojson.Safe.t =
     let newest = newest c n in
-    let pair = if n.n_status = "waiting" then N.pair (log c) n else None in
+    let pair =
+      if n.n_status = Gen.Note_status.(to_string Waiting) then N.pair (log c) n
+      else None
+    in
     let shown =
       match shown with Some v -> Some v | None -> shown_by_default c n
     in
@@ -1816,7 +1863,10 @@ module Notes = struct
               (match shown with
               | Some v -> approvable ?pair n ~newest v
               | None -> false) );
-          ("can_edit", `Bool (n.n_status = "waiting" && newest <> None));
+          ( "can_edit",
+            `Bool
+              ((n.n_status = Gen.Note_status.(to_string Waiting))
+              && newest <> None) );
         ]
       @ opt "not_sent" n.n_held_reason)
 
@@ -1867,10 +1917,11 @@ module Notes = struct
   (* The member approved [v]: the note is theirs to send. An approval of the agent's own words
      counts toward the suggestion; one of an edited note restarts it. *)
   let approve_as_member c (n : N.note) (v : N.version) =
-    N.approve (log c) ~note_id:n.n_id ~version_id:v.v_id ~status:"approved";
+    N.approve (log c) ~note_id:n.n_id ~version_id:v.v_id
+      ~status:Gen.Note_status.(to_string Approved);
     let edited =
       List.exists
-        (fun (x : N.version) -> x.v_voice = "person")
+        (fun (x : N.version) -> x.v_voice = Gen.Voice.(to_string Person))
         (N.versions (log c) ~note_id:n.n_id)
     in
     if edited then N.restart_count (log c)
@@ -1878,7 +1929,9 @@ module Notes = struct
     add_log c ~note_id:n.n_id
       [
         with_version_id v
-          (Note_checks.entry ~at:(Time_fmt.now ()) "approved" []);
+          (Note_checks.entry ~at:(Time_fmt.now ())
+             Gen.Log_event.(to_string Approved)
+             []);
       ];
     c.on_write ()
 
@@ -1896,6 +1949,7 @@ module Notes = struct
           String.trim (Option.value (string_field "text" body) ~default:"")
         in
         let edited = string_field "edited_version_id" body in
+        (* codegen-lint-ignore: a request body field name, not a waiting act *)
         match bool_field "approve" body ~default:false with
         | Error e -> e
         | Ok approve -> (
@@ -1905,7 +1959,7 @@ module Notes = struct
                   | Some v when v.v_note = n.n_id -> Some v
                   | _ -> None)
             with
-            | _ when n.n_status <> "waiting" ->
+            | _ when n.n_status <> Gen.Note_status.(to_string Waiting) ->
                 invalid "not_waiting" "This note is not waiting."
             | _ when text = "" ->
                 invalid ~field:"text" "empty" "Write the note."
@@ -1921,7 +1975,9 @@ module Notes = struct
                 add_log c ~note_id:n.n_id
                   [
                     with_version_id v
-                      (Note_checks.entry ~at:v.v_created_at "edited" []);
+                      (Note_checks.entry ~at:v.v_created_at
+                         Gen.Log_event.(to_string Edited)
+                         []);
                   ];
                 c.on_write ();
                 with_found
@@ -1937,7 +1993,7 @@ module Notes = struct
         match
           Option.bind (string_field "version_id" body) (N.version (log c))
         with
-        | _ when n.n_status <> "waiting" ->
+        | _ when n.n_status <> Gen.Note_status.(to_string Waiting) ->
             invalid "not_waiting" "This note is not waiting."
         | Some v when v.v_note = n.n_id && approvable ?pair n ~newest v ->
             approve_as_member c n v;
@@ -1965,7 +2021,11 @@ module Notes = struct
           invalid "not_waiting" "This note is not waiting."
         else begin
           add_log c ~note_id:n.n_id
-            [ Note_checks.entry ~at:(Time_fmt.now ()) "dismissed" [] ];
+            [
+              Note_checks.entry ~at:(Time_fmt.now ())
+                Gen.Log_event.(to_string Dismissed)
+                [];
+            ];
           with_found (N.find (log c) id) (fun n -> ok (note_json c n))
         end)
 
@@ -1994,16 +2054,20 @@ module Notes = struct
         let shown = shown_by_default c n in
         {
           hash = n.n_id;
-          kind = "summary";
+          kind = K.to_string K.Summary;
           voice =
-            (match newest c n with Some v -> v.v_voice | None -> "agent");
+            (match newest c n with
+            | Some v -> v.v_voice
+            | None -> Gen.Voice.(to_string Agent));
           author = Option.value (self_identity c) ~default:"";
           created_at = n.written_at;
           status =
-            (match n.n_status with
-            | "waiting" -> "awaiting_approval"
-            | "dismissed" -> "dismissed"
-            | _ -> "sending");
+            (match Gen.Note_status.of_string n.n_status with
+            | Ok Gen.Note_status.Waiting ->
+                Gen.Message_status.(to_string Awaiting_approval)
+            | Ok Gen.Note_status.Dismissed ->
+                Gen.Message_status.(to_string Dismissed)
+            | _ -> Gen.Message_status.(to_string Sending));
           text = Option.bind shown (fun v -> v.v_text);
           reply_to = None;
           refused_rule = None;
@@ -2060,9 +2124,10 @@ module Notes = struct
 
   (* The problem kind a check that could not finish is reported as: the agent signed out, out of
      budget, or anything else the model did not answer. *)
-  let problem_kind = function
-    | ("signed_out" | "out_of_budget") as kind -> kind
-    | _ -> "model_unavailable"
+  let problem_kind problem =
+    match Gen.Problem_kind.of_string problem with
+    | Ok Gen.Problem_kind.(Signed_out | Out_of_budget) -> problem
+    | _ -> Gen.Problem_kind.(to_string Model_unavailable)
 
   (* A check could not finish on [v]: it stays unseen and unapproved, its Log says so and when the
      checks alone run again, and the check's problem stays open until they pass. *)
@@ -2072,7 +2137,8 @@ module Notes = struct
       (List.map (with_version_id v)
          (runs
          @ [
-             Note_checks.entry ~at:(Time_fmt.now ()) "could_not_finish"
+             Note_checks.entry ~at:(Time_fmt.now ())
+               Gen.Log_event.(to_string Could_not_finish)
                [
                  ("check", str check);
                  ("problem", str kind);
@@ -2084,8 +2150,8 @@ module Notes = struct
          ~kind ())
 
   let checks_passed c =
-    Problems.resolve c ~job:"pii_check" ();
-    Problems.resolve c ~job:"rules_check" ()
+    Problems.resolve c ~job:Gen.Problem_job.(to_string Pii_check) ();
+    Problems.resolve c ~job:Gen.Problem_job.(to_string Rules_check) ()
 
   (* `digestif note`: the agent hands over a checked note, approving it when auto approval is
      saved. With [could_not_finish] a check could not finish on what it wrote: the note is kept
@@ -2098,7 +2164,10 @@ module Notes = struct
        pick is theirs (ISS-51009). *)
     let pair = if cnf = None then pair else None in
     let approve = approve && cnf = None && pair = None in
-    let status = if approve then "auto_approved" else "waiting" in
+    let status =
+      if approve then Gen.Note_status.(to_string Auto_approved)
+      else Gen.Note_status.(to_string Waiting)
+    in
     let retry = c.now +. N.retry_hour in
     let id, written =
       N.add (log c) ~at
@@ -2128,14 +2197,16 @@ module Notes = struct
     add_log c ~note_id:id
       (List.map (with_version_id v)
          ((Note_checks.written ~at :: (if cnf = None then runs else []))
-         @ if approve then [ Note_checks.entry ~at "auto_approved" [] ] else []
-         ));
+         @
+         if approve then
+           [ Note_checks.entry ~at Gen.Log_event.(to_string Auto_approved) [] ]
+         else []));
     List.iter
       (fun (o, oruns) ->
         add_log c ~note_id:id
           (List.map (with_version_id o) (Note_checks.written ~at :: oruns)))
       others;
-    Problems.resolve c ~job:"write_version" ();
+    Problems.resolve c ~job:Gen.Problem_job.(to_string Write_version) ();
     (match cnf with
     | Some (check, problem) -> could_not_finish c ~runs v ~check ~problem ~retry
     | None -> checks_passed c);
@@ -2206,7 +2277,10 @@ module Notes = struct
           match count check with
           | 0 -> None
           | n -> Some (Printf.sprintf "the %s check removed %d" name n))
-        [ ("pii", "PII"); ("rules", "Rules") ]
+        [
+          (Gen.Check.(to_string Pii), "PII");
+          (Gen.Check.(to_string Rules), "Rules");
+        ]
     in
     let and_ = function
       | [] -> ""
@@ -2241,12 +2315,15 @@ module Notes = struct
     else begin
       N.checked (log c) v.v_id ~text ~removed;
       add_log c ~note_id:n.n_id (List.map (with_version_id v) runs);
-      if approve && n.n_status = "waiting" then begin
+      if approve && n.n_status = Gen.Note_status.(to_string Waiting) then begin
         let at = Time_fmt.now () in
         N.approve (log c) ~note_id:n.n_id ~version_id:v.v_id
-          ~status:"auto_approved";
+          ~status:Gen.Note_status.(to_string Auto_approved);
         add_log c ~note_id:n.n_id
-          [ with_version_id v (Note_checks.entry ~at "auto_approved" []) ]
+          [
+            with_version_id v
+              (Note_checks.entry ~at Gen.Log_event.(to_string Auto_approved) []);
+          ]
       end
     end;
     c.on_write ()
@@ -2266,7 +2343,8 @@ module Notes = struct
             N.could_not_finish (log c) vid ~check ~retry_at:retry;
             could_not_finish c ~runs v ~check ~problem ~retry;
             Ok ()
-        | Passed { text; removed } when v.v_voice = "agent" ->
+        | Passed { text; removed } when v.v_voice = Gen.Voice.(to_string Agent)
+          ->
             checks_passed c;
             agent_checked c n v ~runs ~text ~removed ~approve;
             Ok ()
@@ -2276,7 +2354,8 @@ module Notes = struct
             add_log c ~note_id:n.n_id (List.map (with_version_id v) runs);
             let v = Option.get (N.version (log c) vid) in
             let newest = newest c n in
-            if v.approve && n.n_status = "waiting" then
+            if v.approve && n.n_status = Gen.Note_status.(to_string Waiting)
+            then
               if (not removed) && approvable n ~newest v then
                 approve_as_member c n v
               else if
@@ -2291,14 +2370,18 @@ module Notes = struct
   (* `digestif learnings set VERSION`: the agent's update of Learnings from an edit's diff. *)
   let learned c vid text =
     match N.version (log c) vid with
-    | Some v when v.v_voice = "person" && N.passed v && not v.learned ->
+    | Some v
+      when (v.v_voice = Gen.Voice.(to_string Person))
+           && N.passed v && not v.learned ->
         N.set_learnings (log c) (String.trim text);
         N.set_learned (log c) vid;
-        Problems.resolve c ~job:"learnings" ();
+        Problems.resolve c ~job:Gen.Problem_job.(to_string Learnings) ();
         add_log c ~note_id:v.v_note
           [
             with_version_id v
-              (Note_checks.entry ~at:(Time_fmt.now ()) "learnings_updated" []);
+              (Note_checks.entry ~at:(Time_fmt.now ())
+                 Gen.Log_event.(to_string Learnings_updated)
+                 []);
           ];
         Ok ()
     | Some _ -> Error "this version owes no Learnings update"
@@ -2329,24 +2412,29 @@ module Notes = struct
                       (Note_checks.signing_refused ~at:(Time_fmt.now ()));
                   ];
                 ignore
-                  (Problems.report c ~note_id:n.n_id ~logged:true ~job:"send"
-                     ~kind:"signing_refused" ())
+                  (Problems.report c ~note_id:n.n_id ~logged:true
+                     ~job:Gen.Problem_job.(to_string Send)
+                     ~kind:Gen.Problem_kind.(to_string Signing_refused)
+                     ())
             | None -> (
                 let stage = Store.Stages.going_out (log c) in
                 match
-                  sign c ~kind:"summary"
-                    (Content.summary_body ~text ~voice:"agent" ~stage
-                       ?prompt:v.prompt_id ?suggestion:n.n_suggestion ())
+                  sign c ~kind:(K.to_string K.Summary)
+                    (Content.summary_body ~text
+                       ~voice:Gen.Voice.(to_string Agent)
+                       ~stage ?prompt:v.prompt_id ?suggestion:n.n_suggestion ())
                 with
                 | Ok hash ->
                     N.posted (log c) ~note_id:n.n_id ~hash;
                     send_note_questions c ~note_hash:hash text;
                     Store.Stages.reset_clock ~now:c.now (log c);
-                    Problems.resolve c ~job:"send" ()
+                    Problems.resolve c ~job:Gen.Problem_job.(to_string Send) ()
                 | Error _ ->
                     ignore
-                      (Problems.report c ~note_id:n.n_id ~job:"send"
-                         ~kind:"failed" ()))))
+                      (Problems.report c ~note_id:n.n_id
+                         ~job:Gen.Problem_job.(to_string Send)
+                         ~kind:Gen.Problem_kind.(to_string Failed)
+                         ()))))
       (N.unsent (log c));
     List.iter
       (fun (n : N.note) ->
@@ -2357,10 +2445,12 @@ module Notes = struct
                     (fun e ->
                       match Yojson.Safe.from_string e with
                       | `Assoc f ->
-                          List.assoc_opt "event" f = Some (`String "shared")
+                          List.assoc_opt "event" f
+                          = Some (`String Gen.Log_event.(to_string Shared))
                       | _ -> false)
                     (Store.Checks.entries (log c) ~note_id:n.n_id)) ->
-            add_log c ~note_id:n.n_id [ Note_checks.entry ~at "shared" [] ]
+            add_log c ~note_id:n.n_id
+              [ Note_checks.entry ~at Gen.Log_event.(to_string Shared) [] ]
         | _ -> ())
       (N.all (log c))
 
@@ -2468,7 +2558,7 @@ module Names = struct
     else
       let card =
         Result.bind (Node.encryption_key node) (fun enc ->
-            Node.write node ~kind:"card"
+            Node.write node ~kind:(K.to_string K.Card)
               (Bodies.make_card ~name:member_name ~agent_name
                  ~encryption_key:(Keys.encryption_public enc)
                  ?hybrid_key:(Keys.hybrid_public enc) ()))
@@ -2568,9 +2658,9 @@ module Agent = struct
   let check_json { agent; status } =
     let s, message =
       match status with
-      | Checking -> ("checking", None)
-      | Passed -> ("passed", None)
-      | Failed m -> ("failed", Some m)
+      | Checking -> (Gen.Agent_check_status.(to_string Checking), None)
+      | Passed -> (Gen.Agent_check_status.(to_string Passed), None)
+      | Failed m -> (Gen.Agent_check_status.(to_string Failed), Some m)
     in
     `Assoc
       ([ ("name", str agent.name); ("path", str agent.path); ("status", str s) ]
@@ -2644,7 +2734,7 @@ module Phones = struct
               match
                 Result.bind
                   (Node.revoke_body c.node ~by ~target:key)
-                  (Node.write c.node ~kind:"revoke")
+                  (Node.write c.node ~kind:(K.to_string K.Revoke))
               with
               | Error m -> invalid "not_signed" m
               | Ok (hash, _) ->
@@ -2703,24 +2793,28 @@ module Stages = struct
       List.exists
         (fun (n : Store.Notes.note) -> Store.Notes.readable l ~note_id:n.n_id)
         waiting
-    then "waiting_for_approval"
+    then Gen.Status_note.(to_string Waiting_for_approval)
     else if Store.Problems.work_run_failed l || waiting <> [] then
-      "could_not_run"
-    else "nothing_to_share"
+      Gen.Status_note.(to_string Could_not_run)
+    else Gen.Status_note.(to_string Nothing_to_share)
 
   (* A status note goes out with no check and no approval: it carries no words, only their name.
      Like any note going out it sets the clock. *)
   let send_status c status =
     match
-      sign c ~kind:"summary"
+      sign c ~kind:(K.to_string K.Summary)
         (Content.status_body ~status ~stage:(S.stage (log c)))
     with
     | Ok hash ->
         S.reset_clock ~now:c.now (log c);
-        Problems.resolve c ~job:"send" ();
+        Problems.resolve c ~job:Gen.Problem_job.(to_string Send) ();
         Ok hash
     | Error e ->
-        ignore (Problems.report c ~job:"send" ~kind:"failed" ());
+        ignore
+          (Problems.report c
+             ~job:Gen.Problem_job.(to_string Send)
+             ~kind:Gen.Problem_kind.(to_string Failed)
+             ());
         Error e
 
   (* The clock, on every pass: run out for an Active member, it sends the status note. A clock
@@ -2791,6 +2885,7 @@ module Pause = struct
      It names the stage and two dates the circle's Paused note already told everyone, so it is an
      ordinary ask, reaching the phone and the mail with answer links. *)
   module Ask = struct
+    (* codegen-lint-ignore: the Paused ask's key in the asks store, not an item subject *)
     let key = "paused"
     let unpause = "unpause"
     let stay = "stay_paused"
@@ -2824,7 +2919,7 @@ module Pause = struct
     (* Its words: Your Nov 1 note waited 30 days, so Digestif paused on Dec 1 at 8:07 AM. *)
     let body ~(note : Store.Notes.note) ~now : Digestif_mail.Ask.t =
       {
-        kind = Some "paused";
+        kind = Some (Subject.to_string Subject.Paused);
         title = "Digestif paused. Unpause?";
         detail =
           Printf.sprintf
@@ -2874,7 +2969,7 @@ module Pause = struct
             with
             | Some ask, Ok own -> (
                 match
-                  sign c ~kind:"decision"
+                  sign c ~kind:(K.to_string K.Decision)
                     (Digestif_mail.Ask.pick_body
                        ~naming:(Digestif_daily.Seal_naming.of_log (log c))
                        ~keys:[ own ] ~item:ask ~option:unpause)
@@ -2922,7 +3017,7 @@ module Pause = struct
   let enter ?note c ~reason =
     if not (P.pause (log c) ~now:c.now ~reason) then None
     else
-      let sent = Stages.send_status c "paused" in
+      let sent = Stages.send_status c Gen.Status_note.(to_string Paused) in
       Option.iter (fun note -> Ask.raise_ c ~note) note;
       Some sent
 
@@ -2950,7 +3045,7 @@ module Pause = struct
     | None -> None
     | Some note ->
         Option.map
-          (fun r -> ("paused", r))
+          (fun r -> (Gen.Status_note.(to_string Paused), r))
           (enter ~note c ~reason:"note_waited")
 
   (* On every pass, after the sync settled the asks: the Paused ask answered Unpause unpauses, as the
@@ -3291,7 +3386,7 @@ module Inbox = struct
     answered_between c r ~from:at ~until:(at +. Item.question_lapse)
 
   let answers_until c (r : I.row) =
-    if r.item.kind <> "question" then None
+    if r.item.kind <> Gen.Item_kind.(to_string Question) then None
     else
       match standing (closes c r) with
       | Some x when x.closed -> Some (unix x.c_at)
@@ -3333,7 +3428,10 @@ module Inbox = struct
      with none, its picks and the clock. A prompt suggestion closes as its rounds decide, which
      Prompts.sync settles from the circle's notes. *)
   let refresh c (r : I.row) =
-    if r.hash <> None && r.item.subject <> Some "suggestion" then
+    if
+      r.hash <> None
+      && r.item.subject <> Some (Subject.to_string Subject.Suggestion)
+    then
       match standing (closes c r) with
       | Some x when x.closed ->
           I.set_closed (log c) r.id ~closed:true ~closes_unix:None
@@ -3353,7 +3451,7 @@ module Inbox = struct
           let picked = List.map (fun (p : I.pick) -> p.p_author) (picks c r) in
           I.set_closed (log c) r.id
             ~closed:
-              (r.item.kind = "choice"
+              ((r.item.kind = Gen.Item_kind.(to_string Choice))
               && Item.closed_by_picks ~subject:r.item.subject ~to_:r.to_ ~picked
               )
             ~closes_unix:
@@ -3370,8 +3468,8 @@ module Inbox = struct
         let mine =
           List.filter (fun (p : I.pick) -> p.p_author = me) (I.picks (log c) h)
         in
-        match r.item.kind with
-        | "notice" -> (
+        match Gen.Item_kind.of_string r.item.kind with
+        | Ok Gen.Item_kind.Notice -> (
             match
               List.find_opt
                 (fun (p : I.pick) -> p.option = Digestif_mail.Ask.acknowledge)
@@ -3379,15 +3477,19 @@ module Inbox = struct
             with
             | Some p ->
                 (* ISS-88476: an Acknowledge from the digest or a phone is an Archive. *)
-                I.settle (log c) ~read:true r.id ~why:"acknowledged" ~at:p.p_at;
+                I.settle (log c) ~read:true r.id
+                  ~why:Gen.Item_done.(to_string Acknowledged)
+                  ~at:p.p_at;
                 I.archive (log c) r.id ~at:p.p_at
             | None -> ())
-        | "choice" -> (
+        | Ok Gen.Item_kind.Choice -> (
             match
               List.find_opt (fun (p : I.pick) -> p.p_author = me) (picks c r)
             with
             | Some p ->
-                I.settle (log c) ~read:true r.id ~why:"picked" ~at:p.p_at
+                I.settle (log c) ~read:true r.id
+                  ~why:Gen.Item_done.(to_string Picked)
+                  ~at:p.p_at
             | None -> ())
         | _ -> ())
     | _ -> ()
@@ -3398,7 +3500,8 @@ module Inbox = struct
      about a message this node does not hold is indexed as before. *)
   let credit_names_author c to_ (item : Item.t) =
     match (item.subject, Item.adopted_of item, item.about, to_) with
-    | Some "credit", Some "as_work", Some about, Item.Members [ m ] -> (
+    | Some subject, Some "as_work", Some about, Item.Members [ m ]
+      when subject = Subject.to_string Subject.Credit -> (
         match message_author c about with
         | Some author -> m = author
         | None -> true)
@@ -3407,7 +3510,7 @@ module Inbox = struct
   (* What the member's agent sent to the member alone, a "Filed ..." work notice for one: signed as
      theirs, yet written for them to read, so it is New until they open it. *)
   let written_for_member ~me (item : Item.t) to_ =
-    item.voice = "agent" && to_ = Item.Members [ me ]
+    (item.voice = Gen.Voice.(to_string Agent)) && to_ = Item.Members [ me ]
 
   (* One envelope of each kind, read with the member's key [priv] and its author's identity:
      each answers the item hashes it touches. *)
@@ -3427,7 +3530,7 @@ module Inbox = struct
         let read_at =
           if
             Some author = self_identity c
-            && item.voice <> "node"
+            && (item.voice <> Gen.Voice.(to_string Node))
             && not (written_for_member ~me:author item to_)
           then Some at
           else None
@@ -3534,10 +3637,10 @@ module Inbox = struct
       x
     in
     let indexed =
-      each "item" index_new
-      @ each "item_answer" index_answer
-      @ each "item_close" index_close
-      @ each "decision" index_pick
+      each (K.to_string K.Item) index_new
+      @ each (K.to_string K.Item_answer) index_answer
+      @ each (K.to_string K.Item_close) index_close
+      @ each (K.to_string K.Decision) index_pick
     in
     (* DIG-706: an as_work credit indexed while its source was not held, or before DIG-821, is
        decided again once the source is here: one naming someone other than its author is dropped
@@ -3554,7 +3657,7 @@ module Inbox = struct
     | [] -> ()
     | stale ->
         I.forget_read l stale;
-        ignore (each "item" index_new));
+        ignore (each (K.to_string K.Item) index_new));
     (* DIG-554: a follow-up indexed before its item is decided once the item is here. *)
     let touched =
       indexed @ List.map (fun i -> (i, None)) (decide_follow_ups c ~change)
@@ -3638,21 +3741,32 @@ module Inbox = struct
      it names. Acting is a counted answer on a question or a counted pick on a choice; a reply never
      acts (DIG-535, definitions in docs/design.md). *)
   let waiting c (r : I.row) : Yojson.Safe.t option =
-    let you act = Some (`Assoc [ ("on", str "you"); ("act", str act) ]) in
-    let asks = r.item.kind = "question" || r.item.kind = "choice" in
-    if r.sent_at = None then you "send"
+    let you act =
+      Some
+        (`Assoc
+           [
+             ("on", str Gen.Item_waiting_on.(to_string You));
+             ("act", str (Gen.Item_waiting_act.to_string act));
+           ])
+    in
+    let asks =
+      (r.item.kind = Gen.Item_kind.(to_string Question))
+      || r.item.kind = Gen.Item_kind.(to_string Choice)
+    in
+    if r.sent_at = None then you Gen.Item_waiting_act.Send
     else if closed c r then None
-    else if r.item.voice = "node" || not (own c r) then
-      match r.item.kind with
+    else if (r.item.voice = Gen.Voice.(to_string Node)) || not (own c r) then
+      match Gen.Item_kind.of_string r.item.kind with
       | _ when r.done_ <> None -> None
-      | "question" -> you "answer"
-      | "choice" -> you "pick"
-      | _ when r.item.subject = Some "approval" -> you "approve"
+      | Ok Gen.Item_kind.Question -> you Gen.Item_waiting_act.Answer
+      | Ok Gen.Item_kind.Choice -> you Gen.Item_waiting_act.Pick
+      | _ when r.item.subject = Some (Subject.to_string Subject.Approval) ->
+          you Gen.Item_waiting_act.Approve
       | _ -> None
     else if not asks then None
     else
       let acted =
-        (if r.item.kind = "question" then
+        (if r.item.kind = Gen.Item_kind.(to_string Question) then
            List.map (fun (a : I.answer) -> a.a_author) (answers c r)
          else List.map (fun (p : I.pick) -> p.p_author) (picks c r))
         |> List.filter (( <> ) r.author)
@@ -3661,7 +3775,7 @@ module Inbox = struct
         Some
           (`Assoc
              [
-               ("on", str "others");
+               ("on", str Gen.Item_waiting_on.(to_string Others));
                ("circle", `Bool circle);
                ("members", `List (List.map (member_ref c) members));
              ])
@@ -3686,13 +3800,16 @@ module Inbox = struct
         ("status", str r.status);
         ("closed", `Bool (closed c r));
       ]
-    @ (if r.item.kind = "choice" then opt "deadline_at" r.item.deadline else [])
+    @ (if r.item.kind = Gen.Item_kind.(to_string Choice) then
+         opt "deadline_at" r.item.deadline
+       else [])
     @ [ ("created_at", str r.created_at) ]
     @ opt "about" r.item.about @ opt "link" r.item.link
+    (* codegen-lint-ignore: JSON field names of the item object (done, waiting), not enum values *)
     @ opt "done"
         (match r.done_ with
         | Some d -> Some d
-        | None when closed c r -> Some "closed"
+        | None when closed c r -> Some Gen.Item_done.(to_string Closed)
         | None -> None)
     @ opt "archived_at" r.archived_at
     @ opt "archived_why" r.archived_why
@@ -3711,7 +3828,8 @@ module Inbox = struct
      waiting in two versions for it, and read on its own page until one waits. *)
   let path c (r : I.row) =
     match (r.item.subject, r.hash) with
-    | Some "suggestion", Some h when not (closed c r) -> (
+    | Some s, Some h
+      when s = Subject.to_string Subject.Suggestion && not (closed c r) -> (
         match
           List.find_opt
             (fun (n : Store.Notes.note) -> n.n_suggestion = Some h)
@@ -3719,15 +3837,18 @@ module Inbox = struct
         with
         | Some n -> Some ("/feed/" ^ n.n_id)
         | None -> Some ("/settings/note-prompt/" ^ h))
-    | Some "suggestion", Some h -> Some ("/settings/note-prompt/" ^ h)
-    | Some subject, _ when r.item.voice = "node" && own c r ->
+    | Some s, Some h when s = Subject.to_string Subject.Suggestion ->
+        Some ("/settings/note-prompt/" ^ h)
+    | Some subject, _
+      when (r.item.voice = Gen.Voice.(to_string Node)) && own c r ->
         Item.notice_page subject
     | _ -> None
 
   (* The member's own node notice: the address to type for its page on the node's machine, the
      node's own URL so its port is the one it bound, and the one line of what to do there. A notice
      raised before it carried a line reads the line its subject fixes (ISS-74093). *)
-  let own_notice c (r : I.row) = r.item.voice = "node" && own c r
+  let own_notice c (r : I.row) =
+    (r.item.voice = Gen.Voice.(to_string Node)) && own c r
 
   let address c r =
     match (path c r, ui_url c) with
@@ -3743,7 +3864,8 @@ module Inbox = struct
   (* DIG-378: a notice from the member's own node that has a page is the one thing Ask your agent
      takes: the agent is handed where the member would act, never what the notice says. *)
   let askable c (r : I.row) =
-    r.item.kind = "notice" && own_notice c r && r.done_ = None
+    (r.item.kind = Gen.Item_kind.(to_string Notice))
+    && own_notice c r && r.done_ = None
     && (not (closed c r))
     && path c r <> None
 
@@ -3789,11 +3911,14 @@ module Inbox = struct
               | Some at -> c.now -. at > ask_deadline +. ask_margin
               | None -> true
             in
-            if field "status" = "asked" && late then
+            if
+              (field "status" = Gen.Item_agent_ask_status.(to_string Asked))
+              && late
+            then
               Some
                 (`Assoc
                    [
-                     ("status", str "failed");
+                     ("status", str Gen.Item_agent_ask_status.(to_string Failed));
                      ("at", str (field "at"));
                      ("reply", str (ask_failure "it ran past ten minutes"));
                    ])
@@ -3806,7 +3931,9 @@ module Inbox = struct
      asked or handed past the read run's deadline (draft_deadline) reads as failed, as an ask does;
      a late reply still turns it to answered. *)
   let retry_json c (r : I.row) : Yojson.Safe.t option =
-    let waits s = s = "asked" || s = "handed" in
+    let waits s =
+      (s = Gen.Item_retry_status.(to_string Asked)) || s = "handed"
+    in
     let late (p : Store.Retries.press) =
       waits p.p_status
       &&
@@ -3815,7 +3942,9 @@ module Inbox = struct
       | None -> true
     in
     let ended (p : Store.Retries.press) =
-      if late p then ("failed", Some "Your agent did not answer in time.")
+      if late p then
+        ( Gen.Item_retry_status.(to_string Failed),
+          Some "Your agent did not answer in time." )
       else (p.p_status, p.p_reply)
     in
     match
@@ -3829,9 +3958,11 @@ module Inbox = struct
           List.nth ended_presses (List.length ended_presses - 1)
         in
         let status =
-          if List.exists (fun (_, (s, _)) -> waits s) ended_presses then "asked"
-          else if newest_status = "answered" then "answered"
-          else "failed"
+          if List.exists (fun (_, (s, _)) -> waits s) ended_presses then
+            Gen.Item_retry_status.(to_string Asked)
+          else if newest_status = Gen.Item_retry_status.(to_string Answered)
+          then Gen.Item_retry_status.(to_string Answered)
+          else Gen.Item_retry_status.(to_string Failed)
         in
         let replies =
           List.filter_map
@@ -3885,7 +4016,8 @@ module Inbox = struct
     View.replies ~kinds:Content.feed_kinds (log c) c.fold note
     |> List.map (of_row c)
     |> List.filter (fun (m : msg) ->
-        m.author <> author && m.status <> "retracted"
+        m.author <> author
+        && (m.status <> Gen.Message_status.(to_string Retracted))
         && Time_fmt.is_z m.created_at
         && match m.text with Some t -> String.trim t <> "" | None -> false)
     |> List.stable_sort (fun (a : msg) (b : msg) ->
@@ -3893,8 +4025,9 @@ module Inbox = struct
     |> List.map (fun m -> (note, m))
 
   let note_replies c (r : I.row) : (string * msg) list =
-    match (r.item.kind, r.item.about) with
-    | "question", Some note -> replies_to_note c ~author:r.author note
+    match (Gen.Item_kind.of_string r.item.kind, r.item.about) with
+    | Ok Gen.Item_kind.Question, Some note ->
+        replies_to_note c ~author:r.author note
     | _ -> []
 
   let note_reply_json c (note, (m : msg)) : Yojson.Safe.t =
@@ -3923,8 +4056,8 @@ module Inbox = struct
           | Some (m : I.row) -> Some (m.item.kind, m.author, m.created_at)
           | None -> (
               match Log.find (log c) about with
-              | Some (row : Log.row) when row.signed.envelope.kind = "summary"
-                ->
+              | Some (row : Log.row)
+                when row.signed.envelope.kind = K.to_string K.Summary ->
                   let k = row.signed.envelope.author in
                   Some
                     ( "note",
@@ -3975,7 +4108,9 @@ module Inbox = struct
         | Some sp -> [ ("source", Source.to_json sp) ]
         | None -> [])
       @ opt "adopted" (Item.adopted_of r.item)
-      @ opt "credit" r.item.credit @ ideas_with_work c r
+      (* codegen-lint-ignore: a JSON field name of the item object, not an item subject *)
+      @ opt "credit" r.item.credit
+      @ ideas_with_work c r
       @ (match about_message c r with
         | Some j -> [ ("about_message", j) ]
         | None -> [])
@@ -4019,8 +4154,8 @@ module Inbox = struct
         | None -> [])
       @ opt "path" (path c r)
       @ opt "address" (address c r)
-      @ (match r.item.subject with
-        | Some "send_invite" when own_notice c r -> (
+      @ (match Option.map Subject.of_string r.item.subject with
+        | Some (Ok Subject.Send_invite) when own_notice c r -> (
             match Invite_notice.cancelled_at c.node r.id with
             | Some at ->
                 [
@@ -4044,17 +4179,23 @@ module Inbox = struct
       @ opt "sent_at" r.sent_at @ opt "read_at" r.read_at
       @ (if own c r then [] else opt "review" r.review)
       @ (match !approval_of c r with
+        (* codegen-lint-ignore: a JSON field name of the item object, not an item subject or envelope kind *)
         | Some j -> [ ("approval", j) ]
         | None -> [])
       @
-      match (r.item.kind, r.item.subject, r.item.about) with
-      | "question", _, _ -> (
+      match
+        ( Gen.Item_kind.of_string r.item.kind,
+          Option.map Subject.of_string r.item.subject,
+          r.item.about )
+      with
+      | Ok Gen.Item_kind.Question, _, _ -> (
           match Store.Reviews.agent_answer (log c) r.id with
           | Some a -> [ ("agent_answer", agent_answer_json a) ]
           | None -> [])
       (* A work notice about another member's note: the reply the member's agent drafted to that
          note waits here, and one is asked for here (ISS-83154). *)
-      | "notice", Some "work", Some h when reply_note c h <> None ->
+      | Ok Gen.Item_kind.Notice, Some (Ok Subject.Work), Some h
+        when reply_note c h <> None ->
           ("reply_to", str h) :: reply_fields c h
       | _ -> [])
 
@@ -4071,8 +4212,10 @@ module Inbox = struct
   (* DIG-825: a node's own "Could not file" work notice about a note: the one thing Try again takes.
      The member's own agent writes it (POST /inbox_agent/runs), so its voice is agent, never node. *)
   let retryable c (r : I.row) =
-    r.item.kind = "notice" && r.item.voice = "agent" && own c r
-    && r.item.subject = Some "work"
+    (r.item.kind = Gen.Item_kind.(to_string Notice))
+    && (r.item.voice = Gen.Voice.(to_string Agent))
+    && own c r
+    && r.item.subject = Some (Subject.to_string Subject.Work)
     && r.item.about <> None
     && String.starts_with ~prefix:"Could not file" r.item.title
 
@@ -4114,14 +4257,19 @@ module Inbox = struct
     in
     match
       let* status = many "status" statuses in
-      let* state = many "state" ("done" :: I.states) in
+      let* state = many "state" (Gen.Item_state.(to_string Done) :: I.states) in
       (* "done" is how an older UI named the Archive (ISS-88476). *)
       let state =
-        Option.map (List.map (function "done" -> "archived" | s -> s)) state
+        Option.map
+          (List.map (fun s ->
+               if s = Gen.Item_state.(to_string Done) then
+                 Gen.Item_state.(to_string Archived)
+               else s))
+          state
       in
       let* kinds = many "kind" Item.kinds in
       let* subjects = many "subject" Item.subjects in
-      let* voices = many "voice" [ "person"; "agent"; "node" ] in
+      let* voices = many "voice" (List.map Gen.Voice.to_string Gen.Voice.all) in
       let* limit = limit_param query ~default:100 in
       let* after = cursor_param query ~known in
       Ok (status, state, kinds, subjects, voices, limit, after)
@@ -4253,7 +4401,11 @@ module Inbox = struct
       let* limit = limit_param query ~default:25 in
       let* after = cursor_param query ~known in
       let* askers = many "asker" member_known in
-      let* voices = many "voice" (fun v -> v = "person" || v = "agent") in
+      let* voices =
+        many "voice" (fun v ->
+            (v = Gen.Voice.(to_string Person))
+            || v = Gen.Voice.(to_string Agent))
+      in
       let* answerers = many "answerer" member_known in
       let* since = instant "since" in
       let* until = instant "until" in
@@ -4397,8 +4549,8 @@ module Inbox = struct
                   (fun (i : Ideas.idea) ->
                     let record : Item.t =
                       {
-                        kind = "notice";
-                        subject = Some "adoption";
+                        kind = Gen.Item_kind.(to_string Notice);
+                        subject = Some (Subject.to_string Subject.Adoption);
                         voice = item.voice;
                         title = i.title;
                         detail = "";
@@ -4426,7 +4578,9 @@ module Inbox = struct
                       I.add (log c) ~id ~author:me ~item:record ~to_
                         ~created_at:(Time_fmt.now ()) ();
                       match
-                        sign { c with on_write = ignore } ~kind:"item" body
+                        sign
+                          { c with on_write = ignore }
+                          ~kind:(K.to_string K.Item) body
                       with
                       | Error _ -> I.discard (log c) id
                       | Ok h ->
@@ -4436,15 +4590,16 @@ module Inbox = struct
                           in
                           I.sent (log c) id ~hash:h ~at
                             ~closes_unix:
-                              (Item.closes_at ~kind:"notice" ~sent:(unix at)
-                                 ~deadline:None ~answered:false)))
+                              (Item.closes_at
+                                 ~kind:Gen.Item_kind.(to_string Notice)
+                                 ~sent:(unix at) ~deadline:None ~answered:false)))
                   owed))
 
   (* The credit [r] was just signed as [hash]: with the setting on, its records. *)
   let adopt_records c (r : I.row) ~hash =
     match self_identity c with
     | Some me
-      when r.item.subject = Some "credit"
+      when r.item.subject = Some (Subject.to_string Subject.Credit)
            && r.author = me
            && Store.Adoption.since (log c) <> None ->
         write_adoption_records c ~me ~item:r.item ~hash ~have:[]
@@ -4469,7 +4624,7 @@ module Inbox = struct
         List.iter
           (fun (r : I.row) ->
             if
-              r.item.subject = Some "adoption"
+              r.item.subject = Some (Subject.to_string Subject.Adoption)
               && r.hash = None
               && unix r.created_at < c.now -. grace
             then I.discard (log c) r.id)
@@ -4478,7 +4633,9 @@ module Inbox = struct
         let written credit =
           List.filter_map
             (fun (r : I.row) ->
-              if r.item.subject = Some "adoption" && r.item.credit = Some credit
+              if
+                r.item.subject = Some (Subject.to_string Subject.Adoption)
+                && r.item.credit = Some credit
               then Some (r.item.title, r.item.quote)
               else None)
             own
@@ -4487,7 +4644,7 @@ module Inbox = struct
           (fun (r : I.row) ->
             match r.hash with
             | Some hash
-              when r.item.subject = Some "credit"
+              when r.item.subject = Some (Subject.to_string Subject.Credit)
                    && unix r.created_at >= unix since
                    &&
                    match Log.find (log c) hash with
@@ -4522,7 +4679,9 @@ module Inbox = struct
             (* The draft is stamped with its envelope before anything is told of the write: a pass
                on_write runs (the demo's send_notes) indexes the Inbox, and would open the new
                envelope as a second row with the same hash. *)
-            match sign { c with on_write = ignore } ~kind:"item" body with
+            match
+              sign { c with on_write = ignore } ~kind:(K.to_string K.Item) body
+            with
             | Error e -> invalid "not_signed" e
             | Ok hash ->
                 let at =
@@ -4562,16 +4721,20 @@ module Inbox = struct
     | _, Some s when not (List.mem s Item.member_subjects) ->
         fail ~field:"subject" "subject"
           "A share, a behavior and work come only from an agent."
-    | _, Some "suggestion" ->
+    | _, Some s when s = Subject.to_string Subject.Suggestion ->
         fail ~field:"subject" "subject"
           "A prompt suggestion is written with its prompt and judges."
-    | Some "choice", None ->
+    | Some k, None when k = Gen.Item_kind.(to_string Choice) ->
         fail "kind"
           "A choice's options come from what it is for; ask a question instead."
-    | Some k, Some "intro" when k <> "notice" ->
+    | Some k, Some s
+      when s = Subject.to_string Subject.Intro
+           && k <> Gen.Item_kind.(to_string Notice) ->
         fail "kind" "An intro is a notice."
-    | _, Some "intro"
-      when circle || List.length (List.sort_uniq compare members) <> 2 ->
+    | _, Some s
+      when s = Subject.to_string Subject.Intro
+           && (circle || List.length (List.sort_uniq compare members) <> 2) ->
+        (* codegen-lint-ignore: the error code an intro naming the wrong members is refused with *)
         fail ~field:"members" "intro"
           "An intro names the two people it introduces."
     | _ when title = "" -> fail ~field:"title" "empty" "Give it a title."
@@ -4603,7 +4766,7 @@ module Inbox = struct
               {
                 kind;
                 subject;
-                voice = "person";
+                voice = Gen.Voice.(to_string Person);
                 title;
                 detail = text "detail";
                 about = string_field "about" body;
@@ -4629,7 +4792,8 @@ module Inbox = struct
                   res))
 
   let draft_only (r : I.row) f =
-    if r.status <> "draft" then invalid "not_draft" "This item has been sent."
+    if r.status <> Gen.Item_status.(to_string Draft) then
+      invalid "not_draft" "This item has been sent."
     else f ()
 
   (* PUT /items/:id: edit a draft. The member's first change to their agent's words keeps the
@@ -4649,7 +4813,9 @@ module Inbox = struct
             | None, None -> Ok r.to_
             | circle, members ->
                 to_of c ~me:r.author
-                  ~judges:(r.item.subject = Some "suggestion")
+                  ~judges:
+                    (r.item.subject
+                    = Some (Subject.to_string Subject.Suggestion))
                   ~circle:(circle = Some (`Bool true))
                   ~members:(Option.value members ~default:[])
           in
@@ -4657,9 +4823,11 @@ module Inbox = struct
           | Error e -> e
           | Ok to_ ->
               let changed = title <> r.item.title || detail <> r.item.detail in
-              let by_agent = r.item.voice = "agent" in
+              let by_agent = r.item.voice = Gen.Voice.(to_string Agent) in
               I.edit (log c) r.id ~title ~detail ~to_
-                ~voice:(if by_agent && changed then "person" else r.item.voice)
+                ~voice:
+                  (if by_agent && changed then Gen.Voice.(to_string Person)
+                   else r.item.voice)
                 ~drafted:
                   (if by_agent && changed then Some (r.item.title, r.item.detail)
                    else None);
@@ -4668,7 +4836,8 @@ module Inbox = struct
   let sent_only (r : I.row) f =
     match r.hash with
     | Some h -> f h
-    | None when r.status = "draft" -> invalid "not_sent" "This item is a draft."
+    | None when r.status = Gen.Item_status.(to_string Draft) ->
+        invalid "not_sent" "This item is a draft."
     | None -> invalid "local" "This item stays on this machine."
 
   (* Sign an answer or a reply to the sent item [r] (hash [h]) in [voice], through the deny layer: in
@@ -4692,7 +4861,9 @@ module Inbox = struct
         match body with
         | Error id -> Error (`No_card id)
         | Ok body -> (
-            match sign c ~created_at:at ~kind:"item_answer" body with
+            match
+              sign c ~created_at:at ~kind:(K.to_string K.Item_answer) body
+            with
             | Error e -> Error (`Not_signed e)
             | Ok hash -> Ok hash))
 
@@ -4717,7 +4888,7 @@ module Inbox = struct
         match body with
         | Error id -> Error (`No_card id)
         | Ok body -> (
-            match sign c ~kind:"item_answer" body with
+            match sign c ~kind:(K.to_string K.Item_answer) body with
             | Error e -> Error (`Not_signed e)
             | Ok hash -> Ok hash))
 
@@ -4745,26 +4916,34 @@ module Inbox = struct
        it is refused against and the time its envelope is signed with, so a node never takes an
        answer the fold then counts as late. *)
     let at = Time_fmt.of_unix c.now in
-    if r.item.voice = "node" || r.local then
+    if (r.item.voice = Gen.Voice.(to_string Node)) || r.local then
       invalid "not_answerable" "Your node's own items take no reply."
     else if to_self c r then
       invalid "to_self"
         "Only you read this item, so a reply would reach no one."
-    else if r.item.kind = "question" && closed_at r ~at:(unix at) then
-      invalid "closed" "This question is closed."
+    else if
+      (r.item.kind = Gen.Item_kind.(to_string Question))
+      && closed_at r ~at:(unix at)
+    then invalid "closed" "This question is closed."
     else if text = "" then
       invalid ~field:"text" "empty" "Write an answer first."
     else
       sent_only r (fun h ->
-          match sign_answer c r h ~at ~text ~voice:"person" with
+          match
+            sign_answer c r h ~at ~text ~voice:Gen.Voice.(to_string Person)
+          with
           | Error (`Refused rule) ->
               invalid ~field:"text" "refused"
                 ("Refused before signing: " ^ rule ^ ".")
           | Error (`No_card e) -> no_card c e
           | Error (`Not_signed e) -> invalid "not_signed" e
           | Ok _ ->
-              if r.item.kind = "question" && not (own c r) then
-                I.settle (log c) ~read:true r.id ~why:"answered"
+              if
+                (r.item.kind = Gen.Item_kind.(to_string Question))
+                && not (own c r)
+              then
+                I.settle (log c) ~read:true r.id
+                  ~why:Gen.Item_done.(to_string Answered)
                   ~at:(Time_fmt.now ());
               answer_with ~status:201 c r.id)
 
@@ -4772,12 +4951,12 @@ module Inbox = struct
   let pick c (r : I.row) body =
     let me = Option.value (self_identity c) ~default:"" in
     let option = string_field "option_id" body in
-    if r.item.kind <> "choice" then
+    if r.item.kind <> Gen.Item_kind.(to_string Choice) then
       invalid "not_choice" "Only a choice takes a pick."
-    else if r.item.subject = Some "suggestion" then
+    else if r.item.subject = Some (Subject.to_string Subject.Suggestion) then
       invalid "suggestion" "A suggestion is picked on the note's approval page."
     else if
-      r.done_ = Some "picked"
+      r.done_ = Some Gen.Item_done.(to_string Picked)
       || List.exists (fun (p : I.pick) -> p.p_author = me) (picks c r)
     then invalid "picked" "You have picked already."
     else if closed c r then invalid "closed" "This choice is closed."
@@ -4790,19 +4969,21 @@ module Inbox = struct
               | Error e -> no_card c e
               | Ok keys -> (
                   match
-                    sign c ~kind:"decision"
+                    sign c ~kind:(K.to_string K.Decision)
                       (Item.pick_body ~item:h ~keys ~option:o)
                   with
                   | Error e -> invalid "not_signed" e
                   | Ok _ ->
-                      I.settle (log c) ~read:true r.id ~why:"picked"
+                      I.settle (log c) ~read:true r.id
+                        ~why:Gen.Item_done.(to_string Picked)
                         ~at:(Time_fmt.now ());
                       answer_with ~status:201 c r.id))
       | _ -> invalid ~field:"option_id" "unknown_option" "No such option."
 
   (* An Acknowledge or a Not for me from an older UI: settled and archived (ISS-88476). *)
   let settle c (r : I.row) why =
-    if r.status = "draft" then invalid "not_sent" "This item is a draft."
+    if r.status = Gen.Item_status.(to_string Draft) then
+      invalid "not_sent" "This item is a draft."
     else
       let at = Time_fmt.now () in
       I.settle (log c) ~read:true r.id ~why ~at;
@@ -4820,19 +5001,22 @@ module Inbox = struct
       | None -> invalid "not_invite" "This notice names no invite."
       | Some (Error e) -> invalid "not_cancelled" e
       | Some (Ok _) ->
-          I.settle (log c) ~read:true r.id ~why:"resolved" ~at:(Time_fmt.now ());
+          I.settle (log c) ~read:true r.id
+            ~why:Gen.Item_done.(to_string Resolved)
+            ~at:(Time_fmt.now ());
           c.on_write ();
           answer_with c r.id
 
   (* PUT /items/:id/close: the author closes or reopens it, naming the answer that unblocked a
      question; theirs stands over their agent's. A local item closes on this machine alone. The
      agent's close is the same act in its [voice] (Questions). *)
-  let close ?(voice = "person") c (r : I.row) body =
+  let close ?(voice = Gen.Voice.(to_string Person)) c (r : I.row) body =
     let answer = string_field "answer" body in
     match field "closed" body with
     | _ when not (own c r) ->
         invalid "not_yours" "Only its author closes an item."
-    | _ when r.status = "draft" -> invalid "not_sent" "This item is a draft."
+    | _ when r.status = Gen.Item_status.(to_string Draft) ->
+        invalid "not_sent" "This item is a draft."
     | None
     | Some
         (`Null | `Assoc _ | `List _ | `String _ | `Int _ | `Intlit _ | `Float _)
@@ -4866,11 +5050,12 @@ module Inbox = struct
                 match Result.map_error (no_card c) body with
                 | Error e -> e
                 | Ok body -> (
-                    match sign c ~kind:"item_close" body with
+                    match sign c ~kind:(K.to_string K.Item_close) body with
                     | Error e -> invalid "not_signed" e
                     | Ok _ -> answer_with c r.id))))
 
   let route c ~meth ~rest ~body =
+    (* codegen-lint-ignore: the item routes match URL path segments, not item enum values *)
     match (meth, rest) with
     | "POST", [] -> create c body
     | meth, id :: rest ->
@@ -4888,13 +5073,13 @@ module Inbox = struct
                 I.read (log c) r.id ~at:(Time_fmt.now ());
                 answer_with c r.id
             | "POST", [ "unread" ] ->
-                if r.status = "draft" then
+                if r.status = Gen.Item_status.(to_string Draft) then
                   invalid "not_sent" "This item is a draft."
                 else (
                   I.unread (log c) r.id;
                   answer_with c r.id)
             | "POST", [ "archive" ] ->
-                if r.status = "draft" then
+                if r.status = Gen.Item_status.(to_string Draft) then
                   invalid "not_sent" "This item is a draft."
                 else (
                   I.archive (log c) r.id ~at:(Time_fmt.now ());
@@ -4905,15 +5090,15 @@ module Inbox = struct
             | "POST", [ "answers" ] -> answer c r body
             | "POST", [ "picks" ] -> pick c r body
             | "POST", [ "acknowledge" ] ->
-                if r.item.kind <> "notice" then
+                if r.item.kind <> Gen.Item_kind.(to_string Notice) then
                   invalid "not_notice" "Only a notice is acknowledged."
-                else settle c r "acknowledged"
+                else settle c r Gen.Item_done.(to_string Acknowledged)
             | "POST", [ "cancel-invite" ] -> cancel_invite c r
             | "POST", [ "not_for_me" ] ->
-                if r.item.kind <> "question" then
+                if r.item.kind <> Gen.Item_kind.(to_string Question) then
                   invalid "not_question" "Only a question is set aside."
                 else if own c r then invalid "own" "You asked this question."
-                else settle c r "not_for_me"
+                else settle c r Gen.Item_done.(to_string Not_for_me)
             | "PUT", [ "close" ] -> close c r body
             | _ -> not_found ())
     | _ -> not_found ()
@@ -4937,7 +5122,7 @@ module Inbox = struct
         else
           match
             Result.bind (Digestif_mail.Seal.published_of_key enc) (fun own ->
-                sign c ~kind:"item"
+                sign c ~kind:(K.to_string K.Item)
                   (Item.item_body ~to_
                      ~keys:(Item.sealing ~naming:(naming c) [ own ])
                      item))
@@ -4963,9 +5148,9 @@ module Inbox = struct
   let raise_notice c ~subject ~title ?(detail = "") () =
     raise_item c
       {
-        kind = "notice";
+        kind = Gen.Item_kind.(to_string Notice);
         subject = Some subject;
-        voice = "node";
+        voice = Gen.Voice.(to_string Node);
         title;
         detail;
         about = None;
@@ -5001,19 +5186,21 @@ module Inbox = struct
   let digest_line c (r : I.row) =
     let kind = String.capitalize_ascii r.item.kind in
     let from =
-      match r.item.voice with
-      | "node" -> "your node"
-      | _ when own c r && r.item.voice = "agent" -> "your agent"
+      match Gen.Voice.of_string r.item.voice with
+      | Ok Gen.Voice.Node -> "your node"
+      | _ when own c r && r.item.voice = Gen.Voice.(to_string Agent) ->
+          "your agent"
       | _ when own c r -> "you"
-      | "agent" -> name c r.author ^ "'s agent"
+      | Ok Gen.Voice.Agent -> name c r.author ^ "'s agent"
       | _ -> name c r.author
     in
-    if r.status = "draft" then
+    if r.status = Gen.Item_status.(to_string Draft) then
       Printf.sprintf "Draft by %s to %s" from (to_words c r)
-    else if r.item.voice = "node" then kind ^ " from your node"
+    else if r.item.voice = Gen.Voice.(to_string Node) then
+      kind ^ " from your node"
     else
       let answers =
-        if r.item.kind <> "question" then ""
+        if r.item.kind <> Gen.Item_kind.(to_string Question) then ""
         else
           match List.length (answers c r) with
           | 0 -> " \xc2\xb7 no answers yet"
@@ -5030,12 +5217,18 @@ module Inbox = struct
     let me = Option.value (self_identity c) ~default:"" in
     let rows =
       let inbox = self_identity c in
-      I.page (log c) ~now:c.now ?inbox ~status:[ "draft" ] ~limit:1000 ()
-      @ I.page (log c) ~now:c.now ?inbox ~status:[ "new" ] ~limit:1000 ()
+      I.page (log c) ~now:c.now ?inbox
+        ~status:[ Gen.Item_status.(to_string Draft) ]
+        ~limit:1000 ()
+      @ I.page (log c) ~now:c.now ?inbox
+          ~status:[ Gen.Item_status.(to_string New) ]
+          ~limit:1000 ()
       (* Member review: the member's own notice is carried to their mail, and an admin's item
          asking about another member is not, so no digest but the member's mentions a review. *)
       |> List.filter (fun (r : I.row) ->
-          not (r.item.subject = Some "review" && r.item.about <> Some me))
+          not
+            (r.item.subject = Some (Subject.to_string Subject.Review)
+            && r.item.about <> Some me))
     in
     List.map
       (fun (r : I.row) ->
@@ -5060,12 +5253,16 @@ module Inbox = struct
                   | _ -> None))
         in
         let action =
-          match (r.status, r.item.kind) with
-          | "draft", _ -> open_page "Read the draft"
-          | _, "question" -> open_page "Answer"
-          | _, "choice" when r.item.subject = Some "suggestion" ->
+          match
+            ( Gen.Item_status.of_string r.status,
+              Gen.Item_kind.of_string r.item.kind )
+          with
+          | Ok Gen.Item_status.Draft, _ -> open_page "Read the draft"
+          | _, Ok Gen.Item_kind.Question -> open_page "Answer"
+          | _, Ok Gen.Item_kind.Choice
+            when r.item.subject = Some (Subject.to_string Subject.Suggestion) ->
               open_page "Pick on your machine"
-          | _, "choice" -> (
+          | _, Ok Gen.Item_kind.Choice -> (
               match keys () with
               | Some keys ->
                   Pick
@@ -5121,7 +5318,7 @@ module Inbox = struct
     in
     let note hash =
       match Log.find (log c) hash with
-      | Some row when row.signed.envelope.kind = "summary" -> (
+      | Some row when row.signed.envelope.kind = K.to_string K.Summary -> (
           match
             ( identity_of c row.signed.envelope.author,
               Store.Reviews.find (log c) hash )
@@ -5216,7 +5413,7 @@ module Prompts = struct
   }
 
   let live c (judged : S.judged list) =
-    Log.of_kind (log c) "prompt"
+    Log.of_kind (log c) (K.to_string K.Prompt)
     |> List.filter_map (fun (r : Log.row) ->
         match (r.signed.body, identity_of c r.signed.envelope.author) with
         | Some b, Some author -> (
@@ -5277,6 +5474,7 @@ module Prompts = struct
                   `Assoc
                     [
                       ("judge", member_ref c judge);
+                      (* codegen-lint-ignore: a JSON field name of a judge's pick, not a waiting act *)
                       ("pick", str (S.pick_name p));
                       ("at", str at);
                     ])
@@ -5292,7 +5490,7 @@ module Prompts = struct
     List.exists
       (fun (r : Log.row) ->
         Option.bind r.signed.body (Content.str_field "suggestion") = Some hash)
-      (Log.of_kind (log c) "prompt")
+      (Log.of_kind (log c) (K.to_string K.Prompt))
 
   let owed c ~me (j : S.judged) =
     j.status = S.Adopted_status
@@ -5348,6 +5546,7 @@ module Prompts = struct
                 [
                   ("text", str l.l_text);
                   ("id", str (S.prompt_id l.l_text));
+                  (* codegen-lint-ignore: a JSON field name of the prompt version, not an item subject *)
                   ( "adoption",
                     `Assoc
                       [
@@ -5518,7 +5717,8 @@ module Prompts = struct
   (* POST /items/:id/send on a suggestion's draft: checked again, since the prompt that stands may
      have changed since it was saved. *)
   let send_item c (r : I.row) =
-    if r.status <> "draft" then invalid "not_draft" "This item has been sent."
+    if r.status <> Gen.Item_status.(to_string Draft) then
+      invalid "not_draft" "This item has been sent."
     else
       match
         check c ~text:r.item.detail ~change:(one_line r.item.title)
@@ -5532,11 +5732,15 @@ module Prompts = struct
   let route_items c ~meth ~rest ~body =
     sync c;
     match (meth, rest) with
-    | "POST", [] when string_field "subject" body = Some "suggestion" ->
+    | "POST", []
+      when string_field "subject" body
+           = Some (Subject.to_string Subject.Suggestion) ->
         create_item c body
     | "POST", [ id; "send" ] -> (
         match Inbox.find c id with
-        | Some r when r.item.subject = Some "suggestion" -> send_item c r
+        | Some r
+          when r.item.subject = Some (Subject.to_string Subject.Suggestion) ->
+            send_item c r
         | _ -> Inbox.route c ~meth ~rest ~body)
     | _ -> Inbox.route c ~meth ~rest ~body
 
@@ -5549,7 +5753,10 @@ module Prompts = struct
         else if j.status <> S.Judging then
           invalid "decided" "This suggestion is already decided."
         else
-          match sign c ~kind:"retract" (Bodies.make_retract ~target:hash) with
+          match
+            sign c ~kind:(K.to_string K.Retract)
+              (Bodies.make_retract ~target:hash)
+          with
           | Error e -> errors 500 "failed" e
           | Ok retract ->
               Log.drop_body (log c) ~hash ~retracted_by:retract;
@@ -5562,7 +5769,7 @@ module Prompts = struct
         match string_field "url" body with
         | Some url when owed c ~me:(me c) j && String.trim url <> "" ->
             Store.set_config (log c) (k_pull_request hash) (String.trim url);
-            Problems.resolve c ~job:"pull_request" ();
+            Problems.resolve c ~job:Gen.Problem_job.(to_string Pull_request) ();
             ok (suggestion_json c judged j)
         | (Some _ | None) when not (owed c ~me:(me c) j) ->
             invalid "not_owed" "No pull request is owed for this suggestion."
@@ -5582,7 +5789,7 @@ module Prompts = struct
               && not (written_adoption c j.s.hash)
             then
               ignore
-                (sign c ~kind:"prompt"
+                (sign c ~kind:(K.to_string K.Prompt)
                    (`Assoc
                       [
                         ("suggestion", str j.s.hash);
@@ -5641,7 +5848,8 @@ module Inbox_agent = struct
     else
       match
         List.find_opt
-          (fun (p : Store.Problems.problem) -> p.job = "read_circle")
+          (fun (p : Store.Problems.problem) ->
+            p.job = Gen.Problem_job.(to_string Read_circle))
           (Store.Problems.open_ l)
       with
       | Some p ->
@@ -5927,7 +6135,7 @@ module Inbox_agent = struct
         Ok ()
     | None -> (
         match Log.find (log c) hash with
-        | Some row when row.signed.envelope.kind = "summary" ->
+        | Some row when row.signed.envelope.kind = K.to_string K.Summary ->
             Store.Reviews.set (log c) hash ~at ~review;
             Ok ()
         | _ -> Error (hash ^ ": no item or note"))
@@ -5949,11 +6157,13 @@ module Inbox_agent = struct
         | Some rule -> keep (Some ("Refused before signing: " ^ rule ^ "."))
         | None -> (
             let body =
-              Content.summary_body ~text ~voice:"agent" ~reply_to:m.hash
+              Content.summary_body ~text
+                ~voice:Gen.Voice.(to_string Agent)
+                ~reply_to:m.hash
                 ~stage:(Store.Stages.stage (log c))
                 ()
             in
-            match sign c ~kind:"summary" body with
+            match sign c ~kind:(K.to_string K.Summary) body with
             | Ok _ -> Ok `Sent
             | Error e -> keep (Some e)))
 
@@ -5975,7 +6185,8 @@ module Inbox_agent = struct
         match reply_note c hash with
         | Some m -> reply c ~keep m ~send ~text
         | None -> Error (hash ^ ": no such item or note"))
-    | Some r when r.item.kind <> "question" -> Error (hash ^ ": not a question")
+    | Some r when r.item.kind <> Gen.Item_kind.(to_string Question) ->
+        Error (hash ^ ": not a question")
     | Some r when Inbox.own c r -> Error (hash ^ ": the member's own question")
     | Some _ when text = "" -> Error (hash ^ ": an empty answer")
     | Some r when Inbox.closed_at r ~at:(unix signed_at) ->
@@ -5983,9 +6194,12 @@ module Inbox_agent = struct
     | Some _ when not send -> keep None
     | Some _ when not (Store.Stages.active (log c)) -> keep (Some inactive)
     | Some r -> (
-        match Inbox.sign_answer c r hash ~at:signed_at ~text ~voice:"agent" with
+        match
+          Inbox.sign_answer c r hash ~at:signed_at ~text
+            ~voice:Gen.Voice.(to_string Agent)
+        with
         | Ok _ ->
-            I.settle (log c) r.id ~why:"answered" ~at;
+            I.settle (log c) r.id ~why:Gen.Item_done.(to_string Answered) ~at;
             Ok `Sent
         | Error (`Refused rule) ->
             keep (Some ("Refused before signing: " ^ rule ^ "."))
@@ -6015,16 +6229,16 @@ module Inbox_agent = struct
        or the message's own author, whose node holds that message; a share, an intro or a behavior
        goes to members the message may never have reached, so it carries none. *)
     let quote =
-      match (trimmed "quote" j, subject) with
-      | q, ("work" | "practice" | "credit") when q <> "" && about <> "" ->
+      match (trimmed "quote" j, Subject.of_string subject) with
+      | q, Ok Subject.(Work | Practice | Credit) when q <> "" && about <> "" ->
           Some q
       | _ -> None
     in
     let base : Item.t =
       {
-        kind = "notice";
+        kind = Gen.Item_kind.(to_string Notice);
         subject = Some subject;
-        voice = "agent";
+        voice = Gen.Voice.(to_string Agent);
         title;
         detail;
         about = (if about = "" then None else Some about);
@@ -6038,7 +6252,7 @@ module Inbox_agent = struct
            if l <> "" && Item.link_subject (Some subject) then Some l else None);
         credit = None;
         ideas =
-          (if subject <> "credit" then []
+          (if subject <> Subject.to_string Subject.Credit then []
            else
              (* DIG-842: left out when they would crowd the envelope; the words carry them. *)
              let l = Item.ideas_of_json (field "ideas" (Some j)) in
@@ -6052,24 +6266,28 @@ module Inbox_agent = struct
     let to_ () = Inbox.to_of c ~me ~circle ~members in
     let err e = Error (subject ^ ": " ^ message_of e) in
     let built =
-      match subject with
+      match Subject.of_string subject with
       | _ when title = "" -> Error (subject ^ ": an empty title")
-      | "intro" when circle || List.length members <> 2 ->
+      | Ok Subject.Intro when circle || List.length members <> 2 ->
           Error "intro: an intro names the two people it introduces"
-      | "intro" -> (
+      | Ok Subject.Intro -> (
           match to_ () with Ok t -> Ok (base, t, false) | Error e -> err e)
-      | "share" -> (
-          let kind = if kind = "question" then "question" else "notice" in
+      | Ok Subject.Share -> (
+          let kind =
+            if kind = Gen.Item_kind.(to_string Question) then
+              Gen.Item_kind.(to_string Question)
+            else Gen.Item_kind.(to_string Notice)
+          in
           match to_ () with
           | Ok t -> Ok ({ base with kind }, t, false)
           | Error e -> err e)
-      | "behavior" -> (
+      | Ok Subject.Behavior -> (
           match to_ () with
           | Ok t ->
               Ok
                 ( {
                     base with
-                    kind = "choice";
+                    kind = Gen.Item_kind.(to_string Choice);
                     options =
                       [
                         {
@@ -6090,15 +6308,15 @@ module Inbox_agent = struct
                   t,
                   false )
           | Error e -> err e)
-      | "work" | "practice" -> Ok (base, Item.Members [ me ], true)
-      | "credit" when circle || List.length members <> 1 ->
+      | Ok Subject.(Work | Practice) -> Ok (base, Item.Members [ me ], true)
+      | Ok Subject.Credit when circle || List.length members <> 1 ->
           Error "credit: a credit names the one member who had the idea"
-      | "credit" when about = "" ->
+      | Ok Subject.Credit when about = "" ->
           Error "credit: a credit names the message the idea came from"
-      | "credit"
+      | Ok Subject.Credit
         when adopted <> "" && not (List.mem adopted Item.adopted_values) ->
           Error "credit: adopted is as_work or as_how_agent_works"
-      | "credit"
+      | Ok Subject.Credit
         when (adopted = "" || adopted = "as_work")
              && message_author c about <> Some (List.hd members) ->
           (* DIG-821: work credited to a member is credited to who wrote the message; a message this
@@ -6106,12 +6324,13 @@ module Inbox_agent = struct
           Error
             "credit: an as_work credit names the member who wrote the message \
              it is about"
-      | "credit" -> (
+      | Ok Subject.Credit -> (
           let adopted = if adopted = "" then "as_work" else adopted in
           match to_ () with
           | Ok t -> Ok ({ base with adopted = Some adopted }, t, send_asked)
           | Error e -> err e)
-      | s -> Error (s ^ ": not a subject the Inbox agent writes")
+      | Ok _ | Error _ ->
+          Error (subject ^ ": not a subject the Inbox agent writes")
     in
     match built with
     | Error e -> Error e
@@ -6124,7 +6343,7 @@ module Inbox_agent = struct
           | Some r ->
               let res = Inbox.send c r in
               if res.status = 201 then Ok id
-              else if subject = "credit" then
+              else if subject = Subject.to_string Subject.Credit then
                 (* The deny layer refused it: the draft waits for the member. *)
                 Ok id
               else
@@ -6144,6 +6363,7 @@ module Inbox_agent = struct
   type credit = { cr_title : string; cr_detail : string; cr_send : bool }
 
   let credit_of j =
+    (* codegen-lint-ignore: a field name of the Inbox agent's item body, not an item subject *)
     match field "credit" (Some j) with
     | Some (`Assoc _ as cj) ->
         let title = trimmed "title" cj in
@@ -6225,6 +6445,7 @@ module Inbox_agent = struct
                      @
                      match o.o_credit with
                      | None -> []
+                     (* codegen-lint-ignore: a JSON field name of the outcome, not an item subject *)
                      | Some cr -> [ ("credit", credit_json cr) ]))
                  os)))
 
@@ -6282,7 +6503,7 @@ module Inbox_agent = struct
     item c ~me
       (`Assoc
          [
-           ("subject", str "credit");
+           ("subject", str (Subject.to_string Subject.Credit));
            ("members", `List [ str author ]);
            ("title", str cr.cr_title);
            ("detail", str cr.cr_detail);
@@ -6317,7 +6538,7 @@ module Inbox_agent = struct
     item c ~me
       (`Assoc
          [
-           ("subject", str "practice");
+           ("subject", str (Subject.to_string Subject.Practice));
            ("title", str title);
            ("detail", str detail);
            ("about", str about);
@@ -6529,9 +6750,9 @@ module Inbox_agent = struct
     let name, _ = names c author in
     let item : Item.t =
       {
-        kind = "choice";
-        subject = Some "practice";
-        voice = "node";
+        kind = Gen.Item_kind.(to_string Choice);
+        subject = Some (Subject.to_string Subject.Practice);
+        voice = Gen.Voice.(to_string Node);
         title = "A practice you could adopt, from " ^ name ^ ": " ^ text;
         detail = offer_detail ~name credit;
         about = Some about;
@@ -6704,7 +6925,12 @@ module Inbox_agent = struct
             ~reply:(String.trim text)
         then begin
           c.on_write ();
-          ok (`Assoc [ ("request", `Int id); ("status", str "answered") ])
+          ok
+            (`Assoc
+               [
+                 ("request", `Int id);
+                 ("status", str Gen.Item_retry_status.(to_string Answered));
+               ])
         end
         else
           invalid "not_handed"
@@ -6714,7 +6940,10 @@ module Inbox_agent = struct
           "A reply is a request number and its text, which is not empty."
 
   (* The words a work report says of one status. *)
-  let work_words = function "closed" -> "closed without being built" | s -> s
+  let work_words s =
+    if s = Gen.Credit_work_status.(to_string Closed) then
+      "closed without being built"
+    else s
 
   (* The report on the credit [r] of what [read] changes: every link of its ideas with a status,
      the read one over the held one, signed only when one differs from what stands. *)
@@ -6763,6 +6992,7 @@ module Inbox_agent = struct
     | Some me ->
         Inbox.index c;
         Store.Work.confirm (log c);
+        (* codegen-lint-ignore: a request body field name, not an item subject *)
         let read = Item.work_of_json (field "work" body) in
         let outcomes =
           List.map
@@ -6831,7 +7061,8 @@ module Inbox_agent = struct
             (list "answers" body)
         in
         let work_about h j =
-          trimmed "subject" j = "work" && trimmed "about" j = h
+          trimmed "subject" j = Subject.to_string Subject.Work
+          && trimmed "about" j = h
         in
         let reply_notices =
           List.filter_map
@@ -6843,7 +7074,7 @@ module Inbox_agent = struct
                     let name, _ = names c m.author in
                     `Assoc
                       [
-                        ("subject", str "work");
+                        ("subject", str (Subject.to_string Subject.Work));
                         ("title", str ("Reply to " ^ name ^ "'s note"));
                         ( "detail",
                           str
@@ -6995,7 +7226,9 @@ module Ask_agent = struct
       (fun id ->
         try
           Log.set_config log (Inbox.k_ask id)
-            (Inbox.ask_record ~status:"failed" ~at:(Time_fmt.now ())
+            (Inbox.ask_record
+               ~status:Gen.Item_agent_ask_status.(to_string Failed)
+               ~at:(Time_fmt.now ())
                ~reply:(Inbox.ask_failure "the node stopped")
                ())
         with e ->
@@ -7025,7 +7258,9 @@ module Ask_agent = struct
       (function
         | [| key; value |] -> (
             match Yojson.Safe.from_string (Log.text value) with
-            | `Assoc f when List.assoc_opt "status" f = Some (`String "asked")
+            | `Assoc f
+              when List.assoc_opt "status" f
+                   = Some (`String Gen.Item_agent_ask_status.(to_string Asked))
               ->
                 let recorded =
                   match List.assoc_opt "at" f with
@@ -7038,7 +7273,9 @@ module Ask_agent = struct
                 | _ -> ());
                 let at = Option.value recorded ~default:(Time_fmt.now ()) in
                 Log.set_config log (Log.text key)
-                  (Inbox.ask_record ~status:"failed" ~at
+                  (Inbox.ask_record
+                     ~status:Gen.Item_agent_ask_status.(to_string Failed)
+                     ~at
                      ~reply:(Inbox.ask_failure "the node restarted")
                      ())
             | _ -> ()
@@ -7097,7 +7334,9 @@ module Ask_agent = struct
       ~finally:(fun () -> release id)
       (fun () ->
         let status, reply =
-          let failed why = ("failed", Inbox.ask_failure why) in
+          let failed why =
+            (Gen.Item_agent_ask_status.(to_string Failed), Inbox.ask_failure why)
+          in
           (* A stop between the claim and the fork has marked the ask killed with no pid yet: the
              agent is not started, or, should it start in between, [spawned] kills it at once. *)
           let spawned pid =
@@ -7115,7 +7354,9 @@ module Ask_agent = struct
                          ~finally:(fun () -> Log.close log)
                          (fun () ->
                            Log.set_config log (Inbox.k_ask id)
-                             (Inbox.ask_record ~status:"asked"
+                             (Inbox.ask_record
+                                ~status:
+                                  Gen.Item_agent_ask_status.(to_string Asked)
                                 ~at:(Time_fmt.now ()) ~pgid:pid ()))
                      with e ->
                        Printf.eprintf "%s ask your agent: %s\n%!"
@@ -7142,7 +7383,8 @@ module Ask_agent = struct
           in
           match result with
           | _ when stopped -> failed "the node stopped"
-          | Ok text when String.trim text <> "" -> ("answered", String.trim text)
+          | Ok text when String.trim text <> "" ->
+              (Gen.Item_agent_ask_status.(to_string Answered), String.trim text)
           | Ok _ -> failed "it answered nothing"
           | Error why -> failed why
         in
@@ -7180,7 +7422,9 @@ module Ask_agent = struct
                   errors 422 "asking" "Your agent is already working on this."
                 else
                   let record =
-                    Inbox.ask_record ~status:"asked" ~at:(Time_fmt.now ()) ()
+                    Inbox.ask_record
+                      ~status:Gen.Item_agent_ask_status.(to_string Asked)
+                      ~at:(Time_fmt.now ()) ()
                   in
                   let record =
                     try
@@ -7197,7 +7441,9 @@ module Ask_agent = struct
                       Printf.eprintf "%s ask your agent: %s\n%!"
                         (Time_fmt.now ()) (Printexc.to_string e);
                       let failed =
-                        Inbox.ask_record ~status:"failed" ~at:(Time_fmt.now ())
+                        Inbox.ask_record
+                          ~status:Gen.Item_agent_ask_status.(to_string Failed)
+                          ~at:(Time_fmt.now ())
                           ~reply:(Inbox.ask_failure "it could not be started")
                           ()
                       in
@@ -7221,13 +7467,14 @@ module Questions = struct
   (* DIG-99: a close whose signed time is not in the Z form counts for nothing. *)
   let person_closed c r =
     List.exists
-      (fun (x : I.close) -> x.c_voice = "person" && x.c_z)
+      (fun (x : I.close) -> (x.c_voice = Gen.Voice.(to_string Person)) && x.c_z)
       (Inbox.closes c r)
 
   (* An open question this member asked, answered by someone else, that its author has not closed
      or reopened themselves: the agent never closes over the person. *)
   let to_close c (r : I.row) =
-    r.item.kind = "question" && Inbox.own c r && r.hash <> None
+    (r.item.kind = Gen.Item_kind.(to_string Question))
+    && Inbox.own c r && r.hash <> None
     && (not (Inbox.closed c r))
     && (not (person_closed c r))
     && (List.exists
@@ -7266,7 +7513,9 @@ module Questions = struct
   (* Every question the closer reads, oldest first. *)
   let open_answered c =
     Inbox.index c;
-    I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
+    I.page (log c) ~now:c.now
+      ~kind:Gen.Item_kind.(to_string Question)
+      ~limit:max_int ()
     |> List.filter (to_close c)
     |> List.sort (fun (a : I.row) b -> compare a.created_at b.created_at)
     |> List.map (json c)
@@ -7282,9 +7531,12 @@ module Questions = struct
       unix (Option.value r.sent_at ~default:r.created_at)
     in
     let items =
-      I.page (log c) ~now:c.now ~kind:"question" ~limit:max_int ()
+      I.page (log c) ~now:c.now
+        ~kind:Gen.Item_kind.(to_string Question)
+        ~limit:max_int ()
       |> List.filter (fun (r : I.row) ->
-          r.item.kind = "question" && Inbox.own c r && r.hash <> None
+          (r.item.kind = Gen.Item_kind.(to_string Question))
+          && Inbox.own c r && r.hash <> None
           && asked r >= since)
     in
     let from_items =
@@ -7369,7 +7621,9 @@ module Questions = struct
         then Error "that is not one of its answers"
         else
           let res =
-            Inbox.close ~voice:"agent" c r
+            Inbox.close
+              ~voice:Gen.Voice.(to_string Agent)
+              c r
               (Some (`Assoc [ ("closed", `Bool true); ("answer", str answer) ]))
           in
           match res.status with
@@ -7941,7 +8195,7 @@ module Approvals = struct
             pass.hashes;
           Store.Index_mark.settle l pass
         in
-        each "approval" (fun r author body ->
+        each (K.to_string K.Approval) (fun r author body ->
             A.put l ~hash:r.hash
               (match (author, body) with
               | Some author, Some b -> (
@@ -7955,11 +8209,12 @@ module Approvals = struct
                             req ))
                   | _ -> None)
               | _ -> None));
-        each "approval_answer" (fun r author body ->
+        each (K.to_string K.Approval_answer) (fun r author body ->
             let at = unix r.signed.envelope.created_at in
             A.put_answer l ~hash:r.hash ~at
               (match (author, body) with
               | Some author, Some b -> (
+                  (* codegen-lint-ignore: the approval_answer body's field name, not an item subject or envelope kind *)
                   match string_field "approval" (Some b) with
                   | Some approval ->
                       Option.bind (Item.open_sealed ~priv b) (fun j ->
@@ -7982,9 +8237,9 @@ module Approvals = struct
         match
           Inbox.raise_item c
             {
-              kind = "notice";
-              subject = Some "approval";
-              voice = "node";
+              kind = Gen.Item_kind.(to_string Notice);
+              subject = Some (Subject.to_string Subject.Approval);
+              voice = Gen.Voice.(to_string Node);
               title = title c a;
               detail = command a;
               about = Some a.hash;
@@ -8012,10 +8267,13 @@ module Approvals = struct
             (A.answers (log c) a.hash)
         in
         if mine then
-          I.settle (log c) ~read:true id ~why:"answered"
+          I.settle (log c) ~read:true id
+            ~why:Gen.Item_done.(to_string Answered)
             ~at:(Time_fmt.of_unix c.now)
         else if p.state <> Waiting then
-          I.settle (log c) id ~why:"closed" ~at:(Time_fmt.of_unix c.now)
+          I.settle (log c) id
+            ~why:Gen.Item_done.(to_string Closed)
+            ~at:(Time_fmt.of_unix c.now)
     | _ -> ()
 
   (* What a signed approval does, once, on the node it belongs to: an invite on the starting
@@ -8089,13 +8347,14 @@ module Approvals = struct
 
   (* The approval on its Inbox item (GET /items/:id). *)
   let of_item c (r : I.row) =
-    if r.item.subject <> Some "approval" then None
+    if r.item.subject <> Some (Subject.to_string Subject.Approval) then None
     else
       Option.map (fun a -> to_json c a (progress c a)) (A.by_item (log c) r.id)
 
   (* ---- the operations ---- *)
 
-  let states = [ "waiting"; "signed"; "declined"; "expired"; "halted" ]
+  let states =
+    List.map Gen.Circle_approval_state.to_string Gen.Circle_approval_state.all
 
   (* GET /approvals: newest first, in any of the states named. *)
   let list c query =
@@ -8369,7 +8628,7 @@ module Approvals = struct
                               Item.seal ~keys (Approval.request_to_json req) );
                           ]
                       in
-                      match sign c ~kind:"approval" wire with
+                      match sign c ~kind:(K.to_string K.Approval) wire with
                       | Error e -> invalid "not_signed" e
                       | Ok hash ->
                           sync c;
@@ -8394,9 +8653,11 @@ module Approvals = struct
     | Error e -> Inbox.no_card c e
     | Ok keys -> (
         match
-          sign c ~kind:"approval_answer"
+          sign c
+            ~kind:(K.to_string K.Approval_answer)
             (`Assoc
                [
+                 (* codegen-lint-ignore: the approval_answer body's field name, not an item subject or envelope kind *)
                  ("approval", str a.hash);
                  ("sealed", Item.seal ~keys (Approval.reply_to_json reply));
                ])
@@ -8579,7 +8840,7 @@ module Review = struct
                               }
                         | None -> ())))
             | _ -> ())
-          (Log.of_kind (log c) "keep");
+          (Log.of_kind (log c) (K.to_string K.Keep));
         Hashtbl.fold (fun _ h acc -> h :: acc) by_id []
 
   let newest_keep keeps member =
@@ -8699,7 +8960,7 @@ module Review = struct
 
   (* ---- upkeep: the admin's item and the member's notice ---- *)
 
-  let subject = "review"
+  let subject = Subject.to_string Subject.Review
   let k_item member = "member_review_item:" ^ member
 
   (* The Inbox item this node raised for [member]'s current review, and when that review opened. *)
@@ -8766,9 +9027,9 @@ module Review = struct
     let title, detail = words c ~me k st in
     Inbox.raise_item c
       {
-        kind = "notice";
+        kind = Gen.Item_kind.(to_string Notice);
         subject = Some subject;
-        voice = "node";
+        voice = Gen.Voice.(to_string Node);
         title;
         detail;
         about = Some k.key;
@@ -8796,7 +9057,7 @@ module Review = struct
                   (day h.kept_at))
              ~detail:"" ~fresh:false
        | _ -> ());
-    I.settle (log c) id ~why:"resolved" ~at;
+    I.settle (log c) id ~why:Gen.Item_done.(to_string Resolved) ~at;
     Log.unset_config (log c) (k_item k.key)
 
   (* One member's item or notice brought up to their review: raised while it is open, its day count
@@ -8856,9 +9117,9 @@ module Review = struct
           match
             Inbox.raise_item c
               {
-                kind = "notice";
+                kind = Gen.Item_kind.(to_string Notice);
                 subject = Some subject;
-                voice = "node";
+                voice = Gen.Voice.(to_string Node);
                 title;
                 detail;
                 about = Some me;
@@ -8903,7 +9164,7 @@ module Review = struct
                   | Error _ -> ()
                   | Ok keys -> (
                       match
-                        sign c ~kind:"keep"
+                        sign c ~kind:(K.to_string K.Keep)
                           (`Assoc
                              [
                                Item.to_field (Members to_);
@@ -8968,7 +9229,8 @@ module Review = struct
                         ~created_at:(Time_fmt.of_unix c.now)
                     in
                     match
-                      sign c ~created_at:keep.created_at ~kind:"keep"
+                      sign c ~created_at:keep.created_at
+                        ~kind:(K.to_string K.Keep)
                         (`Assoc
                            [
                              Item.to_field (Members readers);
@@ -9101,7 +9363,9 @@ module Removal = struct
                           @ cutoffs_json r.after_seq r.mail_read
                           @ [ ("signature", str r.r_signature) ])
                       in
-                      match Node.write c.node ~kind:"revoke" revoke with
+                      match
+                        Node.write c.node ~kind:(K.to_string K.Revoke) revoke
+                      with
                       | Error m -> invalid "not_signed" m
                       | Ok _ ->
                           c.on_write ();
@@ -9177,7 +9441,7 @@ module Feed_thread = struct
     {
       m = of_row c r;
       status_note =
-        (if r.signed.envelope.kind = "summary" then
+        (if r.signed.envelope.kind = K.to_string K.Summary then
            Content.status_of r.signed.body
          else None);
     }
@@ -9187,8 +9451,9 @@ module Feed_thread = struct
 
   (* The client's isAgentNote: a note an agent wrote for its member. *)
   let agent_note r =
-    r.status_note = None && r.m.reply_to = None && r.m.voice = "agent"
-    && r.m.kind = "summary"
+    r.status_note = None && r.m.reply_to = None
+    && (r.m.voice = Gen.Voice.(to_string Agent))
+    && r.m.kind = K.to_string K.Summary
 
   (* What ends a run of Waiting for approval: the author's note, or any other status note. *)
   let ends_wait r = (not (waiting r)) && (r.status_note <> None || agent_note r)
@@ -9362,7 +9627,8 @@ module Idea_list = struct
       Option.bind a.credit (fun h ->
           match Store.Items.by_hash (log c) ~now:c.now h with
           | Some (r : Store.Items.row)
-            when r.item.subject = Some "credit" && r.author = a.adopter ->
+            when r.item.subject = Some (Subject.to_string Subject.Credit)
+                 && r.author = a.adopter ->
               Some r
           | _ -> None)
     in
@@ -9506,6 +9772,7 @@ module Idea_list = struct
 end
 
 let route c ~meth ~path ~query ~body =
+  (* codegen-lint-ignore: the router matches URL path segments of spec/digestif-node.json, which share words with enums but are not their values *)
   match (meth, path) with
   | "GET", [ "status" ] ->
       extend (status c)
@@ -9792,6 +10059,7 @@ let parse_pair text =
   | j -> (
       match
         ( Content.str_field "suggestion" j,
+          (* codegen-lint-ignore: field names of the judges' body, not envelope kinds *)
           Content.str_field "prompt" j,
           Content.str_field "text" j )
       with
@@ -9870,6 +10138,7 @@ let settled_unpause node = Pause.answered (ctx_of node)
    given; a question to the circle is an item, which the Inbox writes (POST /items). *)
 type post_error = Refused of string | Failed of string
 
+(* codegen-lint-ignore: the keystore's name for the device signing key, not an envelope kind *)
 let post_body node ?(key_name = "device") ~kind (body : Yojson.Safe.t) =
   let c =
     {
@@ -9885,7 +10154,7 @@ let post_body node ?(key_name = "device") ~kind (body : Yojson.Safe.t) =
      Stages and the status note), and a summary carries the stage it was written in. *)
   let body =
     match body with
-    | `Assoc f when kind = "summary" ->
+    | `Assoc f when kind = K.to_string K.Summary ->
         `Assoc (List.remove_assoc "stage" f @ [ ("stage", `String stage) ])
     | b -> b
   in

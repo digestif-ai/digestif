@@ -33,7 +33,8 @@ import { readRequest } from "./body.ts";
 import { indexInvites, recordStats, unindexInvite } from "./circles.ts";
 import { changedKeys, checkedRoot, CIRCLE_STATE_IDS_SQL, foldLog, keepFold, loadKey, RETRACT_TARGET_SQL, snapshotKeys, type EnvelopeRow, type FoldedIdRow } from "./db.ts";
 import type { Relay } from "./env.ts";
-import { isMovingAbort, json, moving, Refusal } from "./errors.ts";
+import { Code, isMovingAbort, json, moving, Refusal } from "./errors.ts";
+import { Kind } from "./spec.ts";
 
 export async function append(relay: Relay, request: Request, url: URL): Promise<Response> {
   return appendRaw(relay, request, url, await readBody(relay, request));
@@ -42,7 +43,7 @@ export async function append(relay: Relay, request: Request, url: URL): Promise<
 /** The append's body as text, refused as too_large without buffering past max_envelope_bytes (src/body.ts). DIG-228 */
 export async function readBody(relay: Pick<Relay, "limits">, request: Request): Promise<string> {
   const bytes = await readRequest(request, relay.limits.max_envelope_bytes, (max, declared) =>
-    new Refusal(422, "too_large", declared === undefined ? `the append is over ${max} bytes` : `the append is ${declared} bytes, over ${max}`),
+    new Refusal(422, Code.too_large, declared === undefined ? `the append is over ${max} bytes` : `the append is ${declared} bytes, over ${max}`),
   );
   return new TextDecoder().decode(bytes);
 }
@@ -51,8 +52,7 @@ export async function readBody(relay: Pick<Relay, "limits">, request: Request): 
 export async function appendRaw(relay: Relay, request: Request, url: URL, raw: string): Promise<Response> {
   const signed = parseSigned(raw);
   const { envelope } = signed;
-  // codegen-lint-ignore: the relay is TypeScript; the generated Kind is the node's OCaml, and these are the bootstrap appends (docs/protocol.md)
-  const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || envelope.kind === "invite_cancel" || isSelfAuthoredDevice(signed);
+  const bootstrap = envelope.kind === Kind.circle || envelope.kind === Kind.dinner || envelope.kind === Kind.join || envelope.kind === Kind.invite_cancel || isSelfAuthoredDevice(signed);
   const auth = await authenticate(relay, request, url, raw, { allowUnsigned: bootstrap });
   const receipt = await appendSigned(relay, auth, signed);
   await indexAppend(relay, envelope, signed.body ?? null, receipt);
@@ -65,7 +65,7 @@ export async function appendRaw(relay: Relay, request: Request, url: URL, raw: s
  * them; a join's or an invite_cancel's invite, spent, leaves the index.
  */
 async function indexAppend(relay: Relay, envelope: Envelope, body: Json, receipt: Receipt): Promise<void> {
-  if (envelope.kind === "dinner" || envelope.kind === "circle") {
+  if (envelope.kind === Kind.dinner || envelope.kind === Kind.circle) {
     await indexInvites(relay.registry, relay.root, guestsOf(body).map((g) => g.invite_key));
   } else if (spendsInvite(envelope) && receipt.status === "accepted") {
     await unindexInvite(relay.registry, envelope.author);
@@ -74,7 +74,7 @@ async function indexAppend(relay: Relay, envelope: Envelope, body: Json, receipt
 
 export function checkSize(relay: Pick<Relay, "limits">, bytes: number): void {
   if (bytes > relay.limits.max_envelope_bytes) {
-    throw new Refusal(422, "too_large", `the append is ${bytes} bytes, over ${relay.limits.max_envelope_bytes}`);
+    throw new Refusal(422, Code.too_large, `the append is ${bytes} bytes, over ${relay.limits.max_envelope_bytes}`);
   }
 }
 
@@ -88,7 +88,7 @@ export async function throttle(limiter: RateLimit | undefined, request: Request)
   if (limiter === undefined) return;
   const address = request.headers.get("cf-connecting-ip") ?? "unknown";
   const { success } = await limiter.limit({ key: address });
-  if (!success) throw new Refusal(429, "rate_limited", "too many appends from this address; retry in a minute");
+  if (!success) throw new Refusal(429, Code.rate_limited, "too many appends from this address; retry in a minute");
 }
 
 export interface Receipt {
@@ -110,11 +110,11 @@ export type AlongWith = (db: D1Database) => D1PreparedStatement[];
  */
 export async function appendSigned(relay: Relay, auth: Authenticated, signed: SignedEnvelope, along?: AlongWith): Promise<Receipt> {
   const { envelope } = signed;
-  if (!verifyEnvelope(envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
-  if (signed.body !== undefined && !bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
-  if (signed.body === undefined) throw new Refusal(422, "malformed", "an append carries its body");
+  if (!verifyEnvelope(envelope)) throw new Refusal(422, Code.bad_signature, "the envelope signature does not verify");
+  if (signed.body !== undefined && !bodyMatches(signed)) throw new Refusal(422, Code.bad_signature, "body_hash does not match the body");
+  if (signed.body === undefined) throw new Refusal(422, Code.malformed, "an append carries its body");
   if (auth.key !== undefined && auth.key !== envelope.author && !isPushedJoin(auth, envelope)) {
-    throw new Refusal(401, "not_admitted", "the request signer is not the envelope author");
+    throw new Refusal(401, Code.not_admitted, "the request signer is not the envelope author");
   }
   const hash = envelopeHash(envelope);
   if (auth.key === undefined) await checkBootstrapAuthor(relay, signed, hash);
@@ -152,7 +152,7 @@ async function checkBootstrapAuthor(relay: Relay, signed: SignedEnvelope, hash: 
     const state = await loadKey(relay.db, envelope.author);
     known = state !== undefined && state.role !== "identity";
   }
-  if (!known) throw new Refusal(422, "not_admitted", `the circle does not know the key this ${envelope.kind} rests on`);
+  if (!known) throw new Refusal(422, Code.not_admitted, `the circle does not know the key this ${envelope.kind} rests on`);
 }
 
 /**
@@ -161,7 +161,7 @@ async function checkBootstrapAuthor(relay: Relay, signed: SignedEnvelope, hash: 
  * a member replicates from another relay (docs/protocol.md, The admission fold).
  */
 function isPushedJoin(auth: Authenticated, envelope: Envelope): boolean {
-  return envelope.kind === "join" && auth.key !== undefined;
+  return envelope.kind === Kind.join && auth.key !== undefined;
 }
 
 /**
@@ -172,7 +172,7 @@ function isPushedJoin(auth: Authenticated, envelope: Envelope): boolean {
 function clockFor(relay: Relay, auth: Authenticated, envelope: Envelope): Date {
   if (!isPushedJoin(auth, envelope)) return relay.now;
   const created = new Date(envelope.created_at);
-  if (Number.isNaN(created.getTime())) throw new Refusal(422, "malformed", "the join's created_at is not a time");
+  if (Number.isNaN(created.getTime())) throw new Refusal(422, Code.malformed, "the join's created_at is not a time");
   return created;
 }
 
@@ -252,13 +252,13 @@ async function readLog(relay: Relay, envelope: Envelope, hash: string, day: stri
  */
 async function check(relay: Relay, envelope: Envelope, body: Json, hash: string, judgedAt: Date, along?: AlongWith): Promise<Receipt> {
   const day = isoTime(relay.now).slice(0, 10);
-  const retractTarget = envelope.kind === "retract" ? targetOf(body) : undefined;
+  const retractTarget = envelope.kind === Kind.retract ? targetOf(body) : undefined;
   const log = await readLog(relay, envelope, hash, day, retractTarget);
   checkedRoot(relay.db, relay.root, log.root);
   const { position } = log;
   if (log.held !== undefined) return { status: "duplicate", relay_id: log.held, hash };
   if (log.size >= relay.hosting.circle_storage) {
-    throw new Refusal(507, "circle_full", `this circle holds ${log.size} bytes on this relay, its whole share of ${relay.hosting.circle_storage}`);
+    throw new Refusal(507, Code.circle_full, `this circle holds ${log.size} bytes on this relay, its whole share of ${relay.hosting.circle_storage}`);
   }
   const fold = await foldLog(relay.db, relay.root, {
     before: position,
@@ -271,10 +271,10 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
   const author = fold.activeAuthor(envelope.author);
   if (!spendsInvite(envelope)) checkChain(envelope, hash, author?.role === "mail", log);
   if (log.daily >= relay.limits.max_appends_per_device_per_day) {
-    throw new Refusal(429, "rate_limited", `this key has made ${relay.limits.max_appends_per_device_per_day} appends today`);
+    throw new Refusal(429, Code.rate_limited, `this key has made ${relay.limits.max_appends_per_device_per_day} appends today`);
   }
   if (log.retractKind !== undefined && isCircleState(log.retractKind)) {
-    throw new Refusal(422, "malformed", `a retract cannot drop a ${log.retractKind}, which the fold reads`);
+    throw new Refusal(422, Code.malformed, `a retract cannot drop a ${log.retractKind}, which the fold reads`);
   }
   const before = snapshotKeys(fold);
   const epochBefore = fold.epoch;
@@ -324,7 +324,7 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
     );
   }
   if (fold.epoch !== epochBefore) statements.push(db.prepare("UPDATE circle SET epoch = ? WHERE id = 1").bind(fold.epoch));
-  if (envelope.kind === "dinner" || envelope.kind === "circle") {
+  if (envelope.kind === Kind.dinner || envelope.kind === Kind.circle) {
     // The fold recorded these guests (recordGuests): the first circle or dinner listing an invite key wins.
     for (const guest of guestsOf(body)) {
       statements.push(db.prepare("INSERT OR IGNORE INTO invites (key, dinner, expires_at, spent) VALUES (?, ?, ?, 0)").bind(guest.invite_key, hash, guest.expires_at));
@@ -351,23 +351,22 @@ async function check(relay: Relay, envelope: Envelope, body: Json, hash: string,
  */
 function checkChain(envelope: Envelope, hash: string, mail: boolean, log: LogReads): void {
   if (log.atSeq !== undefined && log.atSeq !== hash) {
-    throw new Refusal(422, "fork", `a different envelope from this author at seq ${envelope.seq} is already held`);
+    throw new Refusal(422, Code.fork, `a different envelope from this author at seq ${envelope.seq} is already held`);
   }
   if (!mail && envelope.seq <= log.last) {
-    throw new Refusal(422, "sequence_regression", `seq ${envelope.seq} is not greater than ${log.last}, the last held`);
+    throw new Refusal(422, Code.sequence_regression, `seq ${envelope.seq} is not greater than ${log.last}, the last held`);
   }
 }
 
 /** A join or an invite_cancel: the invite key's only envelope, which spends its invite. */
 function spendsInvite(envelope: Envelope): boolean {
-  // codegen-lint-ignore: the relay is TypeScript; the generated Kind is the node's OCaml, and these are the bootstrap kinds an invite key authors (docs/protocol.md)
-  return envelope.kind === "join" || envelope.kind === "invite_cancel";
+  return envelope.kind === Kind.join || envelope.kind === Kind.invite_cancel;
 }
 
 /** A device message authored by the key it admits: the lost-laptop bootstrap, proved by the identity signature inside it. */
 function isSelfAuthoredDevice(signed: SignedEnvelope): boolean {
   const body = signed.body;
-  return signed.envelope.kind === "device" && isObject(body) && body["key"] === signed.envelope.author;
+  return signed.envelope.kind === Kind.device && isObject(body) && body["key"] === signed.envelope.author;
 }
 
 function isObject(value: Json | undefined): value is { [key: string]: Json } {
@@ -396,7 +395,7 @@ export function parseSigned(raw: string): SignedEnvelope {
   try {
     value = JSON.parse(raw);
   } catch {
-    throw new Refusal(422, "malformed", "the body is not JSON");
+    throw new Refusal(422, Code.malformed, "the body is not JSON");
   }
   const signed = value as SignedEnvelope | null;
   const e = isObject(signed as Json) ? (signed as SignedEnvelope).envelope : undefined;
@@ -415,6 +414,6 @@ export function parseSigned(raw: string): SignedEnvelope {
     isKind(e.kind) &&
     typeof e.body_hash === "string" &&
     typeof e.signature === "string";
-  if (!wellFormed) throw new Refusal(422, "malformed", "the envelope does not parse");
+  if (!wellFormed) throw new Refusal(422, Code.malformed, "the envelope does not parse");
   return signed as SignedEnvelope;
 }

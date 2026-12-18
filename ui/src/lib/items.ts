@@ -439,6 +439,8 @@ export function reviewParts(line: string, options: LinkOptions = {}): ReviewPart
 }
 
 /** What a person writes on New item; a share, a behavior and work come only from an agent. */
+// codegen-lint-ignore: New item's own kinds, which newItemForm maps to the generated ItemKind and
+// ItemSubject below; question and notice are no item subject, so this is not a copy of one enum.
 export type NewItemKind = 'question' | 'notice' | 'intro' | 'suggestion';
 export const NEW_ITEM_KINDS: NewItemKind[] = ['question', 'notice', 'intro', 'suggestion'];
 
@@ -453,6 +455,7 @@ export function newItemForm(
 ): ItemForm {
   const { kind, members, title, detail, send } = fields;
   const circle = (kind === 'question' || kind === 'notice') && fields.circle;
+  // codegen-lint-ignore: a NewItemKind, the form's own kind, not an ItemSubject.
   const named = kind === 'suggestion' && self !== undefined && !members.includes(self) ? [self, ...members] : members;
   const shape: Record<NewItemKind, Pick<ItemForm, 'kind' | 'subject'>> = {
     question: { kind: ItemKind.Question },

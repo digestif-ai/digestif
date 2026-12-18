@@ -26,6 +26,8 @@ import { findDetected } from "./pii.ts";
 import { agentProblem, askHarness, buildSystemPrompt, PROMPTS_DIR, type AgentProblem, type HarnessOptions } from "./writer.ts";
 
 /** What a removed span broke (spec/digestif-node.json, removal_cause). */
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; Cause and CheckName are the node API's removal_cause and check, which these checks report
 export type Cause = "always_on" | "rules" | "learnings" | "deny_list" | "detector" | "person";
 export type CheckName = "pii" | "rules";
 
@@ -226,6 +228,8 @@ export function removeSpans(text: string, spans: Span[]): { text: string; remova
     const id = `${part}\u0000${span.cause}\u0000${span.detector ?? ""}`;
     const r = counts.get(id) ?? { part, cause: span.cause, ...(span.detector === undefined ? {} : { detector: span.detector }), count: 0 };
     r.count++;
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; detector is the node API's removal cause for a detector's span
     if (span.cause !== "detector") {
       const passage = text.slice(w.start, w.end).trim();
       const passages = (r.passages ??= []);
@@ -260,6 +264,8 @@ export interface ModelCheck {
 /** A model check that removes nothing: for a caller that checks elsewhere, and for tests. */
 export const removesNothing: ModelCheck = { ask: () => Promise.resolve({ status: "spans", spans: [] }) };
 
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; the model's labels mapped onto the node API's removal causes
 const PII_CAUSES: Record<string, Cause> = { person: "person", address: "person", customer: "person" };
 const RULES_CAUSES: Record<string, Cause> = { always_on: "always_on", rules: "rules", learnings: "learnings" };
 
@@ -313,6 +319,9 @@ function modelCheck(file: string, causes: Record<string, Cause>, options: Harnes
       const system = buildSystemPrompt(options.prompt ?? (await readFile(file, "utf8")), "", options.rules ?? "", options.learnings ?? "");
       const r = await askHarness(system, `The note, as data:\n\n${version}\n`, options);
       if (r.status === "note") return readModelAnswer(r.note, causes);
+      // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+      // so it cannot import ui/src/generated; these are the harness run's statuses (src/writer.ts, WriteResult), which share names with the
+      // node's problem kinds
       if (r.status === "signed_out") return { status: "could_not_finish", reason: "the agent is signed out", problem: agentProblem(r) };
       if (r.status === "out_of_budget") return { status: "could_not_finish", reason: "the agent is out of budget", problem: agentProblem(r) };
       if (r.status === "hung") return { status: "could_not_finish", reason: `the check wrote nothing for ${Math.round(r.quietMs / 60_000)} minutes` };
@@ -386,6 +395,8 @@ export function memberChecks(
 async function piiRun(text: string, o: ChecksOptions): Promise<{ text: string; removals: Removal[] } | { reason: string; problem: AgentProblem }> {
   const allow = o.allow ?? [];
   const coded: Span[] = [
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; each finding's removal cause as the node API records it
     ...findDetected(text, allow).map((f) => ({ start: f.start, end: f.end, cause: "detector" as const, detector: f.type })),
     ...findDenied(text, o.deny ?? [], allow).map((f) => ({ start: f.start, end: f.end, cause: "deny_list" as const })),
   ];
@@ -398,6 +409,8 @@ async function piiRun(text: string, o: ChecksOptions): Promise<{ text: string; r
 
 async function modelRun(text: string, check: ModelCheck): Promise<{ text: string; removals: Removal[] } | { reason: string; problem: AgentProblem }> {
   const answer = await check.ask(text);
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; model_unavailable is the node API's problem kind for a check the model did not settle
   if (answer.status === "could_not_finish") return { reason: answer.reason, problem: answer.problem ?? "model_unavailable" };
   const spans = locate(text, answer.spans);
   if (spans === undefined) return { reason: "the check named text the version does not hold", problem: "model_unavailable" };
@@ -416,6 +429,8 @@ export async function runChecks(version: string, o: ChecksOptions): Promise<Chec
   const passed: Record<CheckName, boolean> = { pii: false, rules: false };
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (text === "") return { status: "empty", runs };
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the node API's two checks, and the problem kind a check that never settles reports
     for (const check of ["pii", "rules"] as const) {
       if (passed[check]) continue;
       const r = check === "pii" ? await piiRun(text, o) : await modelRun(text, o.rules);

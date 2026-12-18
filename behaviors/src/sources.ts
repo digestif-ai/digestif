@@ -5,6 +5,8 @@
 
 import { parseTime, type Start } from "./record.ts";
 
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; SourceKind is the node API's source_kind
 export type SourceKind = "claude_code" | "git" | "command";
 
 /**
@@ -100,6 +102,8 @@ function isSource(v: unknown): v is Source {
   const o = v as Record<string, unknown>;
   return (
     typeof o.id === "string" &&
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the source kinds the node API's sources carry
     (o.kind === "claude_code" || o.kind === "git" || o.kind === "command") &&
     typeof o.label === "string" &&
     isStringArray(o.paths) &&

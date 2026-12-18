@@ -65,6 +65,8 @@ export function usageLimitNext(reset: UsageReset | undefined, waits: number, now
 }
 
 /** The node's problem record (docs/design.md, One way a failure is reported): its jobs and kinds. */
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; ProblemJob is the node API's problem_job, the jobs these runs report
 export type ProblemJob = "write_version" | "pii_check" | "rules_check" | "source" | "learnings" | "read_circle" | "pull_request";
 export type ProblemKind = "signed_out" | "model_unavailable" | "out_of_budget" | "source_failed" | "failed";
 
@@ -181,6 +183,8 @@ export interface State {
   version: 1;
   note_time?: string;
   handled?: string;
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; the nightly run's own outcome, whose words the node API's message status shares
   /** "refused" is a state an older run wrote, when the deny layer refused notes. */
   outcome?: "posted" | "quiet" | "refused";
   attempts?: { date: string; count: number };
@@ -510,6 +514,8 @@ async function revise(o: NightlyOptions, rv: { noteId: string; sources: string[]
     for (const label of extracted.failedSources) {
       const c = causes.get(label);
       const detail = overran.has(label) ? `past its share of the deadline reading ${overran.get(label)}` : c === undefined ? undefined : sourceFailedDetail(c, true);
+      // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+      // so it cannot import ui/src/generated; the problem job and kind reported to the node API's problems
       const err = await reportProblem(node, "source", "source_failed", label, detail);
       if (err !== undefined) await log(`the problem was not recorded: ${err}`);
     }
@@ -640,6 +646,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     const count = (st.attempts?.date === date ? st.attempts.count : 0) + 1;
     await saveState(o.stateDir, { ...st, attempts: { date, count } });
     await log(`failed (try ${count}/${MAX_ATTEMPTS}): ${message}`);
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the problem job and kind reported to the node API's problems
     await report("write_version", kind, undefined, failedDetail(count, currentStep, currentStep === "read" ? readingSource : undefined, why));
     if (count < MAX_ATTEMPTS || o.dryRun) return { status: "failed", date, message };
     await log("gave up for the date");
@@ -733,6 +741,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     const c = causes.get(label);
     return c === undefined ? undefined : sourceFailedDetail(c);
   };
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; the problem job and kind reported to the node API's problems
   for (const label of extracted.failedSources) await report("source", "source_failed", label, detailOf(label));
   for (const label of extracted.readSources) await resolve("source", label);
 
@@ -740,6 +750,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     if (o.dryRun) return { status: "dry_run", date };
     const err = await tick();
     if (err !== undefined) return fail(err);
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the problem job resolved on the node API's problems
     await resolve("write_version");
     await finish("quiet");
     await log("nothing to say: tick quiet");
@@ -808,6 +820,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
   if (w.status === "signed_out") {
     await log("the harness has no login");
     if (o.dryRun) return { status: "signed_out", date };
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the problem job and kind reported to the node API's problems
     await report("write_version", "signed_out");
     return { status: "signed_out", date };
   }
@@ -830,6 +844,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
   // A check that cannot finish leaves what the agent wrote unseen and unapproved: it goes to the
   // node as it is, with the check that could not finish, and the check behavior runs the checks
   // alone again within the hour until they pass. The writing is not run again.
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; could_not_finish is the checks' result status (src/checks.ts), the node API's check state
   if (checked.status === "could_not_finish") {
     await log(`the ${checked.check} check could not finish: ${checked.reason}`);
     if (o.dryRun) return { status: checked.problem === "signed_out" ? "signed_out" : "dry_run", date };
@@ -851,6 +867,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
     // The day takes the Nothing to share path: no note, and no text of it anywhere.
     const err = await tick();
     if (err !== undefined) return fail(err);
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the problem job resolved on the node API's problems
     await resolve("write_version");
     await finish("quiet");
     return { status: "emptied", date };
@@ -927,6 +945,8 @@ async function run(o: NightlyOptions, clock: AwakeClock): Promise<NightlyResult>
         await log(`opened the pull request for the adopted prompt: ${url}`);
       } catch (e) {
         await log(`the pull request for the adopted prompt could not be opened: ${(e as Error).message}`);
+        // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping,
+        // so it cannot import ui/src/generated; the problem job and kind reported to the node API's problems
         await report("pull_request", "failed");
       }
     }

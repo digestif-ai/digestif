@@ -6,6 +6,7 @@
    signatures are its proof, to every relay the dinner names. *)
 
 open Digestif_core
+module K = Ai_digestif_digestif_relay.Kind
 
 let bootstrap_path code = "/v0/invites/" ^ Invite_code.invite_public_key code
 
@@ -69,8 +70,9 @@ let check_dinner ~now ~code (sg : Envelope.signed) =
   match (Envelope.verify sg, sg.body) with
   | Error e, _ -> Error (Bad_dinner (Envelope.error_message e))
   | Ok (), None -> Error (Bad_dinner "the relay withheld the dinner's body")
-  | Ok (), _ when sg.envelope.kind <> "dinner" && sg.envelope.kind <> "circle"
-    ->
+  | Ok (), _
+    when sg.envelope.kind <> K.to_string K.Dinner
+         && sg.envelope.kind <> K.to_string K.Circle ->
       Error (Bad_dinner "not a dinner or a circle")
   | Ok (), Some body -> (
       match Dinner.parse ~kind:sg.envelope.kind body with
@@ -96,7 +98,8 @@ let body ~dinner_hash ~code ~identity ~device : Yojson.Safe.t =
 let envelope ~now ~code body =
   Envelope.create
     ~key:(Invite_code.invite_key code)
-    ~seq:1 ~created_at:(Dinner.iso8601 now) ~epoch:0 ~kind:"join" body
+    ~seq:1 ~created_at:(Dinner.iso8601 now) ~epoch:0 ~kind:(K.to_string K.Join)
+    body
 
 type written = {
   dinner_hash : string;
@@ -141,7 +144,7 @@ let verify (sg : Envelope.signed) =
   match (Envelope.verify sg, sg.body) with
   | Error e, _ -> Error (Envelope.error_message e)
   | Ok (), None -> Error "the join's body is withheld"
-  | Ok (), _ when sg.envelope.kind <> "join" -> Error "not a join"
+  | Ok (), _ when sg.envelope.kind <> K.to_string K.Join -> Error "not a join"
   | Ok (), Some body -> (
       match
         (Bodies.parse_join body, Dinner.parse_time sg.envelope.created_at)

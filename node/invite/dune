@@ -1,4 +1,4 @@
 (library
  (name digestif_invite)
  (public_name digestif-node.invite)
- (libraries digestif-node.core yojson ptime unix))
+ (libraries digestif-node.core digestif-node.api yojson ptime unix))

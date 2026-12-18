@@ -6,9 +6,11 @@ import {
   type AgentCheck,
   AgentCheckStatus,
   RepositoryStatus,
-  type DenyEntryKind,
+  DenyEntryKind,
   type FeedItem,
   type InboxPrompt,
+  ProblemJob,
+  LogEvent,
   type ItemAgentAnswer,
   ItemDone,
   ItemKind,
@@ -63,6 +65,7 @@ const err = (status: number, code: string, message: string, field?: string): Moc
 });
 const notFound = (): MockResponse => err(404, 'not_found', 'Not found.');
 const DAY = 86_400_000;
+const DENY_ENTRY_KINDS: readonly string[] = Object.values(DenyEntryKind);
 // The version the mock node reports, shaped like a release (DIG-523).
 const MOCK_VERSION = '1.2.3';
 const ok = (body: unknown, status = 200): MockResponse => ({ status, body });
@@ -152,7 +155,10 @@ function suggestionSummary(s: Suggestion): SuggestionSummary {
 
 function denyTrip(store: Store, text: string): string | undefined {
   for (const entry of store.deny) {
-    const hit = entry.kind === 'pattern' ? new RegExp(entry.value, 'i').test(text) : text.toLowerCase().includes(entry.value.toLowerCase());
+    const hit =
+      entry.kind === DenyEntryKind.Pattern
+        ? new RegExp(entry.value, 'i').test(text)
+        : text.toLowerCase().includes(entry.value.toLowerCase());
     if (hit) {
       entry.trips += 1;
       return 'deny: ' + entry.kind;
@@ -687,7 +693,7 @@ export class MockNode {
           s.nextId += 1;
           s.problems.push({
             id: 'problem-' + String(s.nextId),
-            job: (str(b, 'job') ?? 'self_update') as Problem['job'],
+            job: (str(b, 'job') ?? ProblemJob.SelfUpdate) as Problem['job'],
             kind: (str(b, 'kind') ?? 'failed') as Problem['kind'],
             ...(detail === undefined ? {} : { detail }),
             ...(retry === undefined ? {} : { retry_version: retry }),
@@ -762,6 +768,8 @@ export class MockNode {
     const text = (str(b, 'text') ?? '').trim();
     const change = (str(b, 'change') ?? '').trim().replace(/\s+/g, ' ');
     if (text === '') return err(422, 'empty', 'Write the prompt you suggest.', 'text');
+    // codegen-lint-ignore: always_on here is the node's error code for a suggestion missing the
+    // always-on rules placeholder, not a removal cause.
     if (!text.includes('{{always_on_rules}}'))
       return err(422, 'always_on', 'The prompt has to include {{always_on_rules}}, where the always-on rule goes.', 'text');
     if (change === '') return err(422, 'empty', 'Say in one line what it changes.', 'change');
@@ -1288,11 +1296,11 @@ export class MockNode {
   }
 
   private noteLog(n: MockNote): unknown[] {
-    const log: unknown[] = [{ at: n.written_at, event: 'written', version_id: n.versions[0]?.id }];
-    for (const v of n.versions.slice(1)) log.push({ at: v.created_at, event: 'edited', version_id: v.id });
-    if (n.status === NoteStatus.Approved) log.push({ at: n.written_at, event: 'approved', version_id: n.approved_version });
-    if (n.shared_at !== undefined) log.push({ at: n.shared_at, event: 'shared' });
-    if (n.dismissed_at !== undefined) log.push({ at: n.dismissed_at, event: 'dismissed' });
+    const log: unknown[] = [{ at: n.written_at, event: LogEvent.Written, version_id: n.versions[0]?.id }];
+    for (const v of n.versions.slice(1)) log.push({ at: v.created_at, event: LogEvent.Edited, version_id: v.id });
+    if (n.status === NoteStatus.Approved) log.push({ at: n.written_at, event: LogEvent.Approved, version_id: n.approved_version });
+    if (n.shared_at !== undefined) log.push({ at: n.shared_at, event: LogEvent.Shared });
+    if (n.dismissed_at !== undefined) log.push({ at: n.dismissed_at, event: LogEvent.Dismissed });
     return log;
   }
 
@@ -1408,9 +1416,9 @@ export class MockNode {
     const s = this.store;
     const kind = str(body, 'kind') as DenyEntryKind | undefined;
     const value = (str(body, 'value') ?? '').trim();
-    if (kind === undefined || !['name', 'domain', 'id', 'pattern'].includes(kind)) return err(422, 'kind', 'Choose a kind.', 'kind');
+    if (kind === undefined || !DENY_ENTRY_KINDS.includes(kind)) return err(422, 'kind', 'Choose a kind.', 'kind');
     if (value === '') return err(422, 'empty', 'Enter a value.', 'value');
-    if (kind === 'pattern') {
+    if (kind === DenyEntryKind.Pattern) {
       try {
         new RegExp(value);
       } catch {

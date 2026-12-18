@@ -8,7 +8,7 @@
 import "./node-crypto.ts"; // installs the node:crypto SuiteCrypto: this module only runs on Node
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { isoTime, jcs, type Json } from "./encoding.ts";
+import { bySelf, isoTime, jcs, type Json } from "./encoding.ts";
 import { verifySignature } from "./keys.ts";
 import {
   bodyMatches,
@@ -16,13 +16,15 @@ import {
   envelopeHash,
   isCircleState,
   isKind,
+  KIND,
   verifyEnvelope,
   type Envelope,
+  type Kind,
   type SignedEnvelope,
   type StoredEnvelope,
 } from "./envelope.ts";
 import { testReleaseSigners } from "./admission.ts";
-import { Fold, type FoldBreak, type FoldError } from "./fold.ts";
+import { Fold, FOLD_ERROR, ROLE, type FoldBreak, type FoldError } from "./fold.ts";
 import { HEADER_KEY, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, requestString } from "./request.ts";
 
 export interface RelayLimits {
@@ -74,14 +76,11 @@ export interface FakeRelayOptions {
   now?: () => Date;
 }
 
-type ErrorCode =
-  | FoldError
-  | "stale_request"
-  | "replayed_nonce"
-  | "sequence_regression"
-  | "fork"
-  | "too_large"
-  | "rate_limited";
+// codegen-lint-ignore: the suite judges by docs/protocol.md alone, never by generated code; these are the refusals a relay gives beyond the fold's
+const RELAY_REFUSALS = ["stale_request", "replayed_nonce", "sequence_regression", "fork", "too_large", "rate_limited"] as const;
+type ErrorCode = FoldError | (typeof RELAY_REFUSALS)[number];
+/** Every code the fake relay refuses with, keyed by itself: `REFUSED.too_large`. */
+const REFUSED = { ...FOLD_ERROR, ...bySelf(RELAY_REFUSALS) };
 
 class Refusal {
   readonly status: number;
@@ -99,7 +98,7 @@ function decodePath(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
-    throw new Refusal(400, "malformed", `the path segment ${segment} is not a valid percent-encoding`);
+    throw new Refusal(400, REFUSED.malformed, `the path segment ${segment} is not a valid percent-encoding`);
   }
 }
 
@@ -149,7 +148,7 @@ export class FakeRelay {
   async listen(port = 0, host = "127.0.0.1"): Promise<string> {
     const server = createServer((req, res) => {
       this.handle(req, res).catch((error: unknown) => {
-        respond(res, 500, { code: "malformed", message: String(error) });
+        respond(res, 500, { code: REFUSED.malformed, message: String(error) });
       });
     });
     this.server = server;
@@ -179,7 +178,7 @@ export class FakeRelay {
         const found = this.invite(req, url, raw, decodePath(url.pathname.slice("/v0/invites/".length)));
         return found === undefined ? respond(res, 404, null) : respond(res, 200, found);
       }
-      return respond(res, 404, { code: "malformed", message: `no route ${req.method} ${url.pathname}` });
+      return respond(res, 404, { code: REFUSED.malformed, message: `no route ${req.method} ${url.pathname}` });
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       const payload = { code: error.code, message: error.message };
@@ -191,7 +190,7 @@ export class FakeRelay {
   private invite(req: IncomingMessage, url: URL, raw: string, inviteKey: string): Json | undefined {
     if (this.mode === "checked") {
       const signer = header(req, HEADER_KEY);
-      if (signer !== inviteKey && !this.breaks.has("invite-signer")) throw new Refusal(401, "not_admitted", "the bootstrap read is signed by the invite key it names");
+      if (signer !== inviteKey && !this.breaks.has("invite-signer")) throw new Refusal(401, REFUSED.not_admitted, "the bootstrap read is signed by the invite key it names");
       // The nonce is spent only for an open invite, so a key no dinner lists stores nothing.
       const auth = this.authenticate(req, url, raw, false, false, (key) => this.fold.openInvite(key, this.now()) !== undefined || this.breaks.has("invite-signer"));
       if (this.breaks.has("invite-signer")) return this.byHash.get(this.root) as unknown as Json;
@@ -210,28 +209,28 @@ export class FakeRelay {
     const key = header(req, HEADER_KEY);
     if (key === undefined) {
       if (allowUnsigned || this.mode === "unchecked") return { key: undefined };
-      throw new Refusal(401, "not_admitted", "Digestif-Key is required");
+      throw new Refusal(401, REFUSED.not_admitted, "Digestif-Key is required");
     }
     if (this.mode === "unchecked") return { key };
     const timestamp = header(req, HEADER_TIMESTAMP);
     const nonce = header(req, HEADER_NONCE);
     const signature = header(req, HEADER_SIGNATURE);
     if (timestamp === undefined || nonce === undefined || signature === undefined) {
-      throw new Refusal(401, "bad_signature", "Digestif-Timestamp, Digestif-Nonce and Digestif-Signature are required");
+      throw new Refusal(401, REFUSED.bad_signature, "Digestif-Timestamp, Digestif-Nonce and Digestif-Signature are required");
     }
     if ([key, timestamp, nonce, signature].some((value) => value.length > MAX_HEADER_LENGTH)) {
-      throw new Refusal(401, "bad_signature", `a Digestif header is over ${MAX_HEADER_LENGTH} characters`);
+      throw new Refusal(401, REFUSED.bad_signature, `a Digestif header is over ${MAX_HEADER_LENGTH} characters`);
     }
     const signed = requestString(req.method ?? "", url.pathname + url.search, timestamp, nonce, raw);
-    if (!verifySignature(key, signed, signature)) throw new Refusal(401, "bad_signature", "the request signature does not verify");
+    if (!verifySignature(key, signed, signature)) throw new Refusal(401, REFUSED.bad_signature, "the request signature does not verify");
     const claimed = Date.parse(timestamp);
     const now = this.now().getTime();
     const window = this.limits.skew_seconds * 1000;
     if ((Number.isNaN(claimed) || Math.abs(now - claimed) > window) && !this.breaks.has("skew")) {
-      throw new Refusal(401, "stale_request", `timestamp ${timestamp} is outside ${this.limits.skew_seconds}s of the relay clock`);
+      throw new Refusal(401, REFUSED.stale_request, `timestamp ${timestamp} is outside ${this.limits.skew_seconds}s of the relay clock`);
     }
     // The admission is read before the nonce is recorded, so a key the circle never admitted stores nothing. DIG-228
-    if (admitted && this.fold.activeAuthor(key) === undefined) throw new Refusal(401, "not_admitted", "the signing key is not admitted");
+    if (admitted && this.fold.activeAuthor(key) === undefined) throw new Refusal(401, REFUSED.not_admitted, "the signing key is not admitted");
     if (gate !== undefined && !gate(key)) return { key, gated: true };
     this.spendNonce(key, nonce, claimed + window, now);
     return { key };
@@ -240,7 +239,7 @@ export class FakeRelay {
   private spendNonce(key: string, nonce: string, until: number, now: number): void {
     const seen = this.nonces.get(key) ?? new Map<string, number>();
     for (const [old, expires] of seen) if (expires < now) seen.delete(old);
-    if (seen.has(nonce) && !this.breaks.has("nonce")) throw new Refusal(401, "replayed_nonce", "this nonce was already used by this key");
+    if (seen.has(nonce) && !this.breaks.has("nonce")) throw new Refusal(401, REFUSED.replayed_nonce, "this nonce was already used by this key");
     seen.set(nonce, until);
     this.nonces.set(key, seen);
   }
@@ -254,43 +253,41 @@ export class FakeRelay {
     if (hash === this.root) return;
     const { envelope, body } = signed;
     let known: boolean;
-    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
-    if (envelope.kind === "join" || envelope.kind === "invite_cancel") known = this.fold.hasInvite(envelope.author);
+    if (envelope.kind === KIND.join || envelope.kind === KIND.invite_cancel) known = this.fold.hasInvite(envelope.author);
     else if (isSelfAuthoredDevice(signed)) {
       const identity = typeof body === "object" && body !== null && !Array.isArray(body) ? body["identity_key"] : undefined;
       if (typeof identity !== "string") return;
-      known = this.fold.keyState(identity)?.role === "identity";
+      known = this.fold.keyState(identity)?.role === ROLE.identity;
     } else {
       const state = this.fold.keyState(envelope.author);
-      known = state !== undefined && state.role !== "identity";
+      known = state !== undefined && state.role !== ROLE.identity;
     }
-    if (!known) throw new Refusal(422, "not_admitted", `the circle does not know the key this ${envelope.kind} rests on`);
+    if (!known) throw new Refusal(422, REFUSED.not_admitted, `the circle does not know the key this ${envelope.kind} rests on`);
   }
 
   private append(req: IncomingMessage, url: URL, raw: string): [number, Json] {
     if (this.mode === "checked" && Buffer.byteLength(raw) > this.limits.max_envelope_bytes && !this.breaks.has("size")) {
-      throw new Refusal(422, "too_large", `the append is ${Buffer.byteLength(raw)} bytes, over ${this.limits.max_envelope_bytes}`);
+      throw new Refusal(422, REFUSED.too_large, `the append is ${Buffer.byteLength(raw)} bytes, over ${this.limits.max_envelope_bytes}`);
     }
     const signed = parseSigned(raw, this.breaks.has("replaced-kinds"));
-    if (this.breaks.has("item-kinds") && ["item", "item_answer", "item_close"].includes(signed.envelope.kind)) {
-      throw new Refusal(422, "malformed", "a relay that does not know the item kinds");
+    if (this.breaks.has("item-kinds") && ([KIND.item, KIND.item_answer, KIND.item_close] as readonly Kind[]).includes(signed.envelope.kind)) {
+      throw new Refusal(422, REFUSED.malformed, "a relay that does not know the item kinds");
     }
-    if (this.breaks.has("keep-kind") && signed.envelope.kind === "keep") {
-      throw new Refusal(422, "malformed", "a relay that does not know the keep kind");
+    if (this.breaks.has("keep-kind") && signed.envelope.kind === KIND.keep) {
+      throw new Refusal(422, REFUSED.malformed, "a relay that does not know the keep kind");
     }
-    if (this.breaks.has("deny-list-kind") && signed.envelope.kind === "deny_list") {
-      throw new Refusal(422, "malformed", "a relay that does not know the deny_list kind");
+    if (this.breaks.has("deny-list-kind") && signed.envelope.kind === KIND.deny_list) {
+      throw new Refusal(422, REFUSED.malformed, "a relay that does not know the deny_list kind");
     }
-    if (this.breaks.has("service-health-kind") && signed.envelope.kind === "service_health") {
-      throw new Refusal(422, "malformed", "a relay that does not know the service_health kind");
+    if (this.breaks.has("service-health-kind") && signed.envelope.kind === KIND.service_health) {
+      throw new Refusal(422, REFUSED.malformed, "a relay that does not know the service_health kind");
     }
     const { envelope } = signed;
-    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone; these are its bootstrap appends, a subset of the kinds
-    const bootstrap = envelope.kind === "circle" || envelope.kind === "dinner" || envelope.kind === "join" || envelope.kind === "invite_cancel" || isSelfAuthoredDevice(signed);
-    const auth = this.authenticate(req, url, raw, bootstrap, !(envelope.kind === "join" && this.breaks.has("pushed-join-signer")));
-    if (this.mode === "checked" && !verifyEnvelope(envelope)) throw new Refusal(422, "bad_signature", "the envelope signature does not verify");
-    if (this.mode === "checked" && signed.body !== undefined && !bodyMatches(signed)) throw new Refusal(422, "bad_signature", "body_hash does not match the body");
-    if (signed.body === undefined) throw new Refusal(422, "malformed", "an append carries its body");
+    const bootstrap = envelope.kind === KIND.circle || envelope.kind === KIND.dinner || envelope.kind === KIND.join || envelope.kind === KIND.invite_cancel || isSelfAuthoredDevice(signed);
+    const auth = this.authenticate(req, url, raw, bootstrap, !(envelope.kind === KIND.join && this.breaks.has("pushed-join-signer")));
+    if (this.mode === "checked" && !verifyEnvelope(envelope)) throw new Refusal(422, REFUSED.bad_signature, "the envelope signature does not verify");
+    if (this.mode === "checked" && signed.body !== undefined && !bodyMatches(signed)) throw new Refusal(422, REFUSED.bad_signature, "body_hash does not match the body");
+    if (signed.body === undefined) throw new Refusal(422, REFUSED.malformed, "an append carries its body");
     const hash = envelopeHash(envelope);
     if (this.mode === "checked" && auth.key === undefined) this.checkBootstrapAuthor(signed, hash);
     const held = this.byHash.get(hash);
@@ -302,19 +299,18 @@ export class FakeRelay {
   private check(auth: Authenticated, envelope: Envelope, signed: SignedEnvelope, hash: string): void {
     // A signed join is a member replicating one another relay accepted: authenticate() admitted the
     // signer, and the fold judges the invite's expiry by the join's created_at, not this clock.
-    const pushedJoin = envelope.kind === "join" && auth.key !== undefined;
+    const pushedJoin = envelope.kind === KIND.join && auth.key !== undefined;
     if (auth.key !== undefined && auth.key !== envelope.author && !pushedJoin) {
-      throw new Refusal(401, "not_admitted", "the request signer is not the envelope author");
+      throw new Refusal(401, REFUSED.not_admitted, "the request signer is not the envelope author");
     }
     const author = this.fold.activeAuthor(envelope.author);
-    // codegen-lint-ignore: the conformance suite judges by docs/protocol.md alone, never by generated code; these are the bootstrap kinds an invite key authors
-    if (envelope.kind !== "join" && envelope.kind !== "invite_cancel") this.checkChain(envelope, hash, author?.role === "mail" && !this.breaks.has("mail-sequence"));
+    if (envelope.kind !== KIND.join && envelope.kind !== KIND.invite_cancel) this.checkChain(envelope, hash, author?.role === ROLE.mail && !this.breaks.has("mail-sequence"));
     const day = `${envelope.author}/${isoTime(this.now()).slice(0, 10)}`;
     if ((this.daily.get(day) ?? 0) >= this.limits.max_appends_per_device_per_day && !this.breaks.has("rate")) {
-      throw new Refusal(429, "rate_limited", `this key has made ${this.limits.max_appends_per_device_per_day} appends today`);
+      throw new Refusal(429, REFUSED.rate_limited, `this key has made ${this.limits.max_appends_per_device_per_day} appends today`);
     }
     const judgedAt = pushedJoin && !this.breaks.has("pushed-join-clock") ? new Date(envelope.created_at) : this.now();
-    if (Number.isNaN(judgedAt.getTime())) throw new Refusal(422, "malformed", "the join's created_at is not a time");
+    if (Number.isNaN(judgedAt.getTime())) throw new Refusal(422, REFUSED.malformed, "the join's created_at is not a time");
     const error = this.fold.apply({ hash, envelope, body: signed.body, position: this.stored.length + 1, now: judgedAt });
     if (error !== null) throw new Refusal(422, error, `the fold refused this ${envelope.kind}`);
     this.daily.set(day, (this.daily.get(day) ?? 0) + 1);
@@ -325,12 +321,12 @@ export class FakeRelay {
     const chain = this.chains.get(envelope.author);
     const heldAtSeq = chain?.get(envelope.seq);
     if (heldAtSeq !== undefined && heldAtSeq !== hash && !this.breaks.has("fork")) {
-      throw new Refusal(422, "fork", `a different envelope from this author at seq ${envelope.seq} is already held`);
+      throw new Refusal(422, REFUSED.fork, `a different envelope from this author at seq ${envelope.seq} is already held`);
     }
     if (!mail && !this.breaks.has("sequence")) {
       const last = this.lastSeq.get(envelope.author) ?? 0;
       if (envelope.seq <= last) {
-        throw new Refusal(422, "sequence_regression", `seq ${envelope.seq} is not greater than ${last}, the last held`);
+        throw new Refusal(422, REFUSED.sequence_regression, `seq ${envelope.seq} is not greater than ${last}, the last held`);
       }
     }
   }
@@ -349,7 +345,7 @@ export class FakeRelay {
     chain.set(envelope.seq, hash);
     this.chains.set(envelope.author, chain);
     this.lastSeq.set(envelope.author, Math.max(this.lastSeq.get(envelope.author) ?? 0, envelope.seq));
-    if (this.mode === "checked" && !this.breaks.has("retract-drop") && envelope.kind === "retract" && typeof body === "object" && body !== null && !Array.isArray(body)) {
+    if (this.mode === "checked" && !this.breaks.has("retract-drop") && envelope.kind === KIND.retract && typeof body === "object" && body !== null && !Array.isArray(body)) {
       const target = this.byHash.get(String(body["target"]));
       if (target !== undefined) delete target.body;
     }
@@ -402,7 +398,7 @@ export class FakeRelay {
 /** A device message authored by the key it admits: the lost-laptop bootstrap, proved by the identity signature inside it. */
 function isSelfAuthoredDevice(signed: SignedEnvelope): boolean {
   const body = signed.body;
-  return signed.envelope.kind === "device" && typeof body === "object" && body !== null && !Array.isArray(body) && body["key"] === signed.envelope.author;
+  return signed.envelope.kind === KIND.device && typeof body === "object" && body !== null && !Array.isArray(body) && body["key"] === signed.envelope.author;
 }
 
 /** [replacedKinds]: the "replaced-kinds" break, a relay that still takes the kinds items replace. */
@@ -411,7 +407,7 @@ function parseSigned(raw: string, replacedKinds = false): SignedEnvelope {
   try {
     value = JSON.parse(raw);
   } catch {
-    throw new Refusal(422, "malformed", "the body is not JSON");
+    throw new Refusal(422, REFUSED.malformed, "the body is not JSON");
   }
   const signed = value as SignedEnvelope;
   const e = signed?.envelope as Envelope | undefined;
@@ -428,7 +424,7 @@ function parseSigned(raw: string, replacedKinds = false): SignedEnvelope {
     (isKind(e.kind) || (replacedKinds && ["question", "answer", "proposal", "ask"].includes(e.kind))) &&
     typeof e.body_hash === "string" &&
     typeof e.signature === "string";
-  if (!wellFormed) throw new Refusal(422, "malformed", "the envelope does not parse");
+  if (!wellFormed) throw new Refusal(422, REFUSED.malformed, "the envelope does not parse");
   return signed;
 }
 

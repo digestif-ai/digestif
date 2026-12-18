@@ -10,7 +10,7 @@ import { HEADER_KEY, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, requestSt
 import { loadKey } from "./db.ts";
 import type { KeyState } from "../../conformance/src/fold.ts";
 import type { Relay } from "./env.ts";
-import { Refusal } from "./errors.ts";
+import { Code, Refusal } from "./errors.ts";
 
 export interface Authenticated {
   /** The signing key, or undefined on an unsigned bootstrap append. */
@@ -60,7 +60,7 @@ export function signedPath(url: URL): string {
 export async function authenticate(relay: Relay, request: Request, url: URL, raw: string, options: AuthOptions = {}): Promise<Authenticated> {
   if (request.headers.get(HEADER_KEY) === null) {
     if (options.allowUnsigned) return { key: undefined };
-    throw new Refusal(401, "not_admitted", "Digestif-Key is required");
+    throw new Refusal(401, Code.not_admitted, "Digestif-Key is required");
   }
   const { key, state } = await authenticateWith(relay, request, url, raw);
   return { key, state };
@@ -76,7 +76,7 @@ export async function authenticateWith(relay: Relay, request: Request, url: URL,
   const state = await loadKey(relay.db, verified.key);
   // Fold.activeAuthor without an envelope: an admitted device or mail key, not revoked.
   if (state === undefined || state.role === "identity" || state.revoked_at !== undefined) {
-    throw new Refusal(401, "not_admitted", "the signing key is not admitted");
+    throw new Refusal(401, Code.not_admitted, "the signing key is not admitted");
   }
   const results = await spendNonce(relay, verified, along === undefined ? [] : along(state));
   return { key: verified.key, state, results };
@@ -91,20 +91,20 @@ export function verifyRequest(relay: Relay, request: Request, url: URL, raw: str
   const timestamp = request.headers.get(HEADER_TIMESTAMP);
   const nonce = request.headers.get(HEADER_NONCE);
   const signature = request.headers.get(HEADER_SIGNATURE);
-  if (key === null) throw new Refusal(401, "not_admitted", "Digestif-Key is required");
+  if (key === null) throw new Refusal(401, Code.not_admitted, "Digestif-Key is required");
   if (timestamp === null || nonce === null || signature === null) {
-    throw new Refusal(401, "bad_signature", "Digestif-Timestamp, Digestif-Nonce and Digestif-Signature are required");
+    throw new Refusal(401, Code.bad_signature, "Digestif-Timestamp, Digestif-Nonce and Digestif-Signature are required");
   }
   if ([key, timestamp, nonce, signature].some((value) => value.length > MAX_HEADER_LENGTH)) {
-    throw new Refusal(401, "bad_signature", `a Digestif header is over ${MAX_HEADER_LENGTH} characters`);
+    throw new Refusal(401, Code.bad_signature, `a Digestif header is over ${MAX_HEADER_LENGTH} characters`);
   }
   const signed = requestString(request.method, signedPath(url), timestamp, nonce, raw);
-  if (!verifySignature(key, signed, signature)) throw new Refusal(401, "bad_signature", "the request signature does not verify");
+  if (!verifySignature(key, signed, signature)) throw new Refusal(401, Code.bad_signature, "the request signature does not verify");
   const claimed = Date.parse(timestamp);
   const now = relay.now.getTime();
   const window = relay.limits.skew_seconds * 1000;
   if (Number.isNaN(claimed) || Math.abs(now - claimed) > window) {
-    throw new Refusal(401, "stale_request", `timestamp ${timestamp} is outside ${relay.limits.skew_seconds}s of the relay clock`);
+    throw new Refusal(401, Code.stale_request, `timestamp ${timestamp} is outside ${relay.limits.skew_seconds}s of the relay clock`);
   }
   return { key, nonce, until: claimed + window };
 }
@@ -128,7 +128,7 @@ export async function spendNonce(relay: Relay, verified: Verified, along: D1Prep
     return results.slice(2);
   } catch (error) {
     if (!isNonceConflict(error)) throw error;
-    throw new Refusal(401, "replayed_nonce", "this nonce was already used by this key");
+    throw new Refusal(401, Code.replayed_nonce, "this nonce was already used by this key");
   }
 }
 

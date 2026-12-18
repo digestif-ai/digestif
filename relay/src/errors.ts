@@ -1,26 +1,9 @@
 // Refusals and the relay_error shape of spec/digestif-relay.json.
-import type { FoldError } from "../../conformance/src/fold.ts";
+import { Code, type SpecErrorCode } from "./spec.ts";
 
-export type ErrorCode =
-  | FoldError
-  | "stale_request"
-  | "replayed_nonce"
-  | "sequence_regression"
-  | "fork"
-  | "too_large"
-  | "rate_limited"
-  | "not_mailer"
-  | "unknown_digest"
-  | "mail_failed"
-  | "circle_unknown"
-  | "circle_suspended"
-  | "circle_moved"
-  | "moving"
-  | "not_vouched"
-  | "not_hosting"
-  | "relay_full"
-  | "circle_full"
-  | "too_many_circles";
+export { Code };
+
+export type ErrorCode = SpecErrorCode | "mail_failed";
 
 export class Refusal extends Error {
   readonly status: number;
@@ -46,7 +29,7 @@ export class Refusal extends Error {
  * any transient failure.
  */
 export function moving(): Refusal {
-  return new Refusal(503, "moving", "this circle is moving into its own store; retry in a few seconds", { "retry-after": "5" });
+  return new Refusal(503, Code.moving, "this circle is moving into its own store; retry in a few seconds", { "retry-after": "5" });
 }
 
 /**
@@ -55,7 +38,7 @@ export function moving(): Refusal {
  * Location header.
  */
 export function circleMoved(address: string): Refusal {
-  return new Refusal(410, "circle_moved", `this circle's routes are at ${address}`, { location: address });
+  return new Refusal(410, Code.circle_moved, `this circle's routes are at ${address}`, { location: address });
 }
 
 /** A write the home circle's moved-tables triggers aborted (migrations/0006_hosted_circles.sql). */

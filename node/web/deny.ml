@@ -97,7 +97,9 @@ let detectors =
     };
   ]
 
-let kinds = [ "name"; "domain"; "id"; "pattern" ]
+module Entry_kind = Ai_digestif_digestif_node.Deny_entry_kind
+
+let kinds = List.map Entry_kind.to_string Entry_kind.all
 
 (* A pattern the member typed, compiled the way the deny layer will run it. *)
 let compile_pattern value =
@@ -130,13 +132,14 @@ let whole_word ~needle hay =
   n > 0 && go 0
 
 let entry_trips (e : Store.deny_entry) text =
-  match e.d_kind with
-  | "domain" -> contains ~needle:(lower e.value) (lower text)
-  | "pattern" -> (
+  match Entry_kind.of_string e.d_kind with
+  | Ok Entry_kind.Domain -> contains ~needle:(lower e.value) (lower text)
+  | Ok Entry_kind.Pattern -> (
       match compile_pattern e.value with
       | Ok re -> matches re text
       | Error _ -> false)
-  | _ -> whole_word ~needle:e.value text
+  | Ok (Entry_kind.Name | Entry_kind.Id | Entry_kind.Undefined _) | Error _ ->
+      whole_word ~needle:e.value text
 
 type verdict = Pass | Tripped of { rule : string; entry : string option }
 
@@ -146,7 +149,9 @@ let check ~(entries : Store.deny_entry list) ~allowed text =
   let entry =
     List.find_opt
       (fun (e : Store.deny_entry) ->
-        (not (e.d_kind = "name" && List.mem (lower e.value) allowed))
+        (not
+           ((e.d_kind = Entry_kind.(to_string Name))
+           && List.mem (lower e.value) allowed))
         && entry_trips e text)
       entries
   in

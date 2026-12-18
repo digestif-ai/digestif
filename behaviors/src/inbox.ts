@@ -98,6 +98,8 @@ export interface Member {
   is_self: boolean;
 }
 
+// codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+// cannot import ui/src/generated; the item subjects the node API takes from an agent
 export const AGENT_SUBJECTS = ["intro", "share", "behavior", "work"] as const;
 export type AgentSubject = (typeof AGENT_SUBJECTS)[number];
 
@@ -1375,6 +1377,8 @@ export function workNotice(m: BatchMessage, filed: FiledIdea[]): Record<string, 
   const quoted = oneQuote(filed.map((x) => x.f));
   if (filed.length === 1) {
     const o = filingOutcome(filed[0]!.f, m, filed[0]!.r);
+    // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so
+    // it cannot import ui/src/generated; the item subject the node API files work under
     return { subject: "work", title: o.title, detail: o.detail, about: m.hash, ...quoted, ...(o.link === undefined ? {} : { link: o.link }), circle: false, members: [] };
   }
   const total = filed.length;
@@ -1514,6 +1518,8 @@ async function credit(f: Filing, m: BatchMessage, selfName: string, link: string
 async function credits(linked: { f: Filing; link: string }[], m: BatchMessage, selfName: string, a: InboxRunArgs): Promise<Record<string, unknown>[]> {
   const each: (OneCredit & { f: Filing; link: string })[] = [];
   for (const x of linked) each.push({ ...x, ...(await credit(x.f, m, selfName, x.link, a)) });
+  // codegen-lint-ignore: behaviors/ ships alone in the release archive (ci/release-artifact.sh) and runs under Node's type stripping, so it
+  // cannot import ui/src/generated; the item subject the node API files a credit under
   const base = { subject: "credit", adopted: "as_work" satisfies CreditAdopted, about: m.hash, circle: false, members: [m.author] };
   const one = (c: (typeof each)[number]) => ({ ...base, ...oneQuote([c.f]), link: c.link, title: c.title, detail: c.detail, ideas: [loneIdea(c.f, c.link, c.taken)], send: c.send });
   const many = (cs: typeof each, ideas: CreditIdea[], send: boolean) => ({ ...base, ...oneQuote(cs.map((c) => c.f)), ...creditWords(selfName, m, ideas), send });

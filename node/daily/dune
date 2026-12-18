@@ -3,6 +3,7 @@
  (public_name digestif-node.daily)
  (libraries
   digestif-node.core
+  digestif-node.api
   digestif-node.mail
   digestif-node.update
   digestif-node.relay_deploy

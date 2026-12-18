@@ -18,6 +18,7 @@ applications = new Listing<AppGroup> {
   new {
     names { "digestif-node" }
     generators = new Listing<Generator> {
+      new { key = "ocaml_models"; target = "node/generated" }
       new { key = "typescript"; target = "ui/src/generated" }
     }
   }

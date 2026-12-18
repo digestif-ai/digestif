@@ -6,6 +6,9 @@
    dinners and joins it lacks and the self-authored device messages, which carry their own proof
    (replicate_relay). *)
 
+module K = Ai_digestif_digestif_relay.Kind
+module E = Ai_digestif_digestif_relay.Error_code
+
 (* What a relay answered with a refusal: one of this node's envelopes it would not take, or this
    node itself, when it refused the sync's read. Either way the relay is up and answering. *)
 type refused = Envelope of { kind : string; hash : string } | This_node
@@ -254,25 +257,26 @@ let apply_retracts (node : Node.t) (fold : Fold.t) =
                       ~author:r.signed.envelope.author
                       ~seq:r.signed.envelope.seq
                       ~detail:(r.hash ^ " targets " ^ target))))
-    (Log.of_kind node.log "retract")
+    (Log.of_kind node.log (K.to_string K.Retract))
 
 (* The codes a relay refuses an envelope with that it would refuse again however often it is sent
    (spec/digestif-relay.json, the append's 422). A fork is surfaced as a fault instead, a request
    refusal (401) is about the signer and not the envelope, and a rate limit lifts. *)
-let permanent_codes =
-  [
-    "not_admitted";
-    "malformed";
-    "bad_signature";
-    "sequence_regression";
-    "too_large";
-    "wrong_circle";
-    "retract_not_author";
-  ]
+let permanent_code = function
+  | E.Not_admitted | E.Malformed | E.Bad_signature | E.Sequence_regression
+  | E.Too_large | E.Wrong_circle | E.Retract_not_author ->
+      true
+  | E.Stale_request | E.Replayed_nonce | E.Fork | E.Rate_limited | E.Not_mailer
+  | E.Unknown_digest | E.Circle_unknown | E.Circle_suspended | E.Circle_moved
+  | E.Moving | E.Not_vouched | E.Not_hosting | E.Relay_full | E.Circle_full
+  | E.Too_many_circles | E.Undefined _ ->
+      false
+
+let permanent_codes = List.map E.to_string (List.filter permanent_code E.all)
 
 let permanently_refused = function
   | Relay_client.Refused (422, errs) ->
-      (not (List.mem_assoc "fork" errs))
+      (not (List.mem_assoc (E.to_string E.Fork) errs))
       && List.exists (fun (c, _) -> List.mem c permanent_codes) errs
   | _ -> false
 
@@ -301,7 +305,7 @@ let read_refusal = answered This_node
    envelope carried (a digest, a note), so its fault stays open for `digestif faults` to show.
    DIG-202 *)
 let readmits (node : Node.t) (row : Log.row) =
-  row.signed.envelope.kind = "device"
+  row.signed.envelope.kind = K.to_string K.Device
   &&
   match Option.map Bodies.parse_device row.signed.body with
   | Some (Ok d) -> Fold.find (Node.fold node) d.key <> None
@@ -346,7 +350,8 @@ let push_relay ?(may_drop = true) (node : Node.t) transport (r : Log.relay_row)
         Log.add_sighting node.log ~relay:r.url ~relay_id:receipt.relay_id
           ~hash:row.hash ~received_at:None;
         go (if receipt.duplicate then pushed else pushed + 1) dropped rest
-    | Error (Relay_client.Refused (_, errs)) when List.mem_assoc "fork" errs ->
+    | Error (Relay_client.Refused (_, errs))
+      when List.mem_assoc (E.to_string E.Fork) errs ->
         Log.add_fault node.log ~kind:"fork" ~author:row.signed.envelope.author
           ~seq:row.signed.envelope.seq
           ~detail:(r.url ^ " refused " ^ row.hash ^ " as a fork");
@@ -392,7 +397,8 @@ let push_relay ?(may_drop = true) (node : Node.t) transport (r : Log.relay_row)
 let bootstrapped error pushed push_error =
   match (error, push_error) with
   | Some e, None ->
-      pushed > 0 && List.mem "not_admitted" (Relay_client.error_codes e)
+      pushed > 0
+      && List.mem (E.to_string E.Not_admitted) (Relay_client.error_codes e)
   | _ -> false
 
 (* The envelopes of other members that admit someone, which this node holds, its fold applied, and
@@ -419,16 +425,18 @@ let replicas ?(now = Unix.gettimeofday ()) (node : Node.t) (r : Log.relay_row) =
   in
   let dinners =
     List.filter lacks
-      (Log.of_kind node.log "circle" @ Log.of_kind node.log "dinner")
+      (Log.of_kind node.log (K.to_string K.Circle)
+      @ Log.of_kind node.log (K.to_string K.Dinner))
   in
   let joins =
     List.filter lacks
-      (Log.of_kind node.log "join" @ Log.of_kind node.log "invite_cancel")
+      (Log.of_kind node.log (K.to_string K.Join)
+      @ Log.of_kind node.log (K.to_string K.Invite_cancel))
   in
   let devices =
     List.filter
       (fun (row : Log.row) -> lacks row && Envelope.is_bootstrap row.signed)
-      (Log.of_kind node.log "device")
+      (Log.of_kind node.log (K.to_string K.Device))
   in
   if dinners = [] && joins = [] && devices = [] then []
   else
@@ -463,7 +471,7 @@ let replicate_relay ?(now = Unix.gettimeofday ()) (node : Node.t) transport ~key
     | [] -> replicated
     | (row : Log.row) :: rest -> (
         let e = row.signed.envelope in
-        let signer = if e.kind = "join" then Some key else None in
+        let signer = if e.kind = K.to_string K.Join then Some key else None in
         match
           Relay_client.append transport ~base:r.url ~key:signer row.signed
         with
@@ -667,7 +675,7 @@ let adopt_relays (node : Node.t) (fold : Fold.t) =
                 (row.hash ^ " names " ^ r.url
                ^ ", which is not a public https relay")
         | _ -> ())
-    (Log.of_kind node.log "relay")
+    (Log.of_kind node.log (K.to_string K.Relay))
 
 (* [on_stored] sees each envelope the first time this node stores it, after verification: the hook a
    handler for a kind the core does not fold (a release revocation, a sealed message) attaches to. *)
