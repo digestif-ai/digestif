@@ -266,6 +266,10 @@ bash "$root/ci/pull-image-test.sh"
 step "release: the retry of a job no runner took"
 bash "$root/ci/release-retry-test.sh"
 
+# Which of two pools' jobs a version takes and what fails it (ci/release-settle.sh), against a fake gh.
+step "release: settling two pools' jobs"
+bash "$root/ci/release-settle-test.sh"
+
 # Which test nodes a version runs on and what their run says (ci/test-nodes.sh, ci/release.sh
 # test-nodes), against a scratch repository and a fake gh.
 step "release: the test nodes of a version"

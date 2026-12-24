@@ -24,9 +24,12 @@
 | `ci/pull-image.sh` | Pulls a container image for `ci/release-linux.sh` and `ci/release-check.sh`, stopping a stalled pull and starting it again. |
 | `ci/release-check.sh` | Stages a built archive on a clean machine the way a node stages a release. |
 | `ci/test-node.sh` | One test node: takes a signed version on a throwaway runner the way a member's node does. |
+| `ci/release-spares.sh` | The platforms a version also builds and checks on another runner pool. |
+| `ci/release-settle.sh` | Judges a version's builds or checks once both pools' jobs ended, and names the archive each platform ships. |
+| `ci/release-jobs.sh` | Sourced by the scripts that read why a Release job ended. |
 | `ci/test-nodes.sh` | The test-node jobs a version runs, a spare on the other pool included. |
 | `ci/test-node-rehearsal.sh` | Runs a test node for real against two versions built with throwaway keys. |
-| `ci/platforms.json` | The platforms a release ships, the runner each builds on, the runner a retried attempt and a spare test node ask for, and the oldest macOS a darwin release runs on. |
+| `ci/platforms.json` | The platforms a release ships, the runner each builds on, the runner a spare job and a retried attempt ask for, and the oldest macOS a darwin release runs on. |
 | `.github/workflows/release.yml` | Builds and stages every platform from one commit; on a pushed `v*` tag leaves the draft release, otherwise a dry run (docs/releases.md, Cutting a release). |
 
 ## Building

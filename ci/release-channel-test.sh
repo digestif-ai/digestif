@@ -73,12 +73,15 @@ case "$1 $2" in
   "release edit") ;;
   "run list")
     # The Release run on a tag, as GH_RUNS says: `none`, `fail` (gh's own error), `running` or
-    # `passed`, each answered through the caller's own --jq, as gh does.
+    # `passed`, `publishing` (still running, its publish job passed), `cancelled` or
+    # `cancelled-published`, each answered through the caller's own --jq, as gh does.
     case "${GH_RUNS:-none}" in
       fail) echo "HTTP 401: Bad credentials (https://api.github.com/repos/o/r/actions/runs)" >&2; exit 1 ;;
       none) runs='[]' ;;
       running) runs='[{"status":"in_progress","conclusion":"","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
       passed) runs='[{"status":"completed","conclusion":"success","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
+      cancelled*) runs='[{"status":"completed","conclusion":"cancelled","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
+      publishing) runs='[{"status":"in_progress","conclusion":"","url":"https://example.invalid/runs/7","databaseId":7,"attempt":1}]' ;;
     esac
     jq_filter=""
     while [ $# -gt 0 ]; do
@@ -88,6 +91,13 @@ case "$1 $2" in
       esac
     done
     jq -r "$jq_filter" <<<"$runs"
+    ;;
+  "run view")
+    # The jobs of that run: its publish job passed, or was skipped.
+    ended=skipped
+    case "${GH_RUNS:-none}" in passed | publishing | cancelled-published) ended=success ;; esac
+    while [ "$1" != --jq ]; do shift; done
+    jq -r "$2" <<<"{\"jobs\":[{\"name\":\"plan\",\"conclusion\":\"success\"},{\"name\":\"publish\",\"conclusion\":\"$ended\"}]}"
     ;;
   *)
     echo "gh stub: unexpected $*" >&2
@@ -365,6 +375,16 @@ if build_wait passed; then fail "build went on with the release lacking its asse
 grep -q 'the Release run on v0.2.10 passed: https://example.invalid/runs/7' "$tmp/stderr" ||
   fail "a passed run is not said: $(cat "$tmp/stderr")"
 grep -q 'the release v0.2.10 lacks' "$tmp/stderr" || fail "the absent release is not said: $(cat "$tmp/stderr")"
+# The publish job having passed is what says the version is built: not the run, which concludes
+# `cancelled` when it ended the slower of two pools' jobs, nor whether another job still runs.
+for runs in cancelled-published publishing; do
+  if build_wait "$runs"; then fail "build passed with no release"; fi
+  grep -q 'the Release run on v0.2.10 passed: https://example.invalid/runs/7' "$tmp/stderr" ||
+    fail "a run that published ($runs) is not passed: $(cat "$tmp/stderr")"
+done
+if build_wait cancelled; then fail "build went on with a run that did not publish"; fi
+grep -q 'ended cancelled without publishing' "$tmp/stderr" ||
+  fail "a run that did not publish is not said: $(cat "$tmp/stderr")"
 # A read that keeps failing ends the wait long before the deadline, in gh's words, and the gh and
 # repository it read with are said first (ISS-215089). The limit is one poll, so nothing sleeps.
 : >"$tmp/stderr"

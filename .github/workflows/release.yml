@@ -56,6 +56,7 @@ jobs:
       candidate: ${{ steps.plan.outputs.candidate }}
       platforms: ${{ steps.plan.outputs.platforms }}
       nodes: ${{ steps.plan.outputs.nodes }}
+      spares: ${{ steps.plan.outputs.spares }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,9 +101,26 @@ jobs:
             echo "candidate=$CANDIDATE"
             echo "platforms=$(jq -c .platforms ci/platforms.json)"
             echo "nodes=$(ci/test-nodes.sh)"
+            # Only a version asks two pools at once: a dry run nobody waits on would only take
+            # hosted Macs from one.
+            if [ "$publish" = true ]; then
+              echo "spares=$(ci/release-spares.sh)"
+            else
+              echo "spares=[]"
+            fi
           } >> "$GITHUB_OUTPUT"
           echo "Version $version from $GITHUB_SHA; publish: $publish" >> "$GITHUB_STEP_SUMMARY"
 
+  # A version builds and checks each platform that names a retry_runner on both pools at once
+  # (docs/releases.md, Two pools at once). `build` and `spare build` are the pair. When one passes,
+  # `end the ... build` joins the other's concurrency group with cancel-in-progress, which ends that
+  # job alone, still waiting for a runner or already running, so nothing waits for a job nothing
+  # needs. `settle builds` then judges how every job ended and names the one archive per platform
+  # that every later job takes. The check does the same.
+  #
+  # A run that ended a job this way concludes `cancelled` though it published: `publish` having
+  # passed is what says the version is built (ci/release.sh build). Every job after a pair says
+  # !cancelled(), since a job is skipped by default when one before it was cancelled.
   build:
     needs: plan
     if: needs.plan.outputs.candidate == ''
@@ -116,6 +134,8 @@ jobs:
     # image's pool (docs/releases.md, A job no runner took). The check and the test node pick theirs
     # the same way.
     runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
+    concurrency:
+      group: pool-${{ github.run_id }}-build-${{ matrix.platform }}
     timeout-minutes: 45
     # The plan's version, and never the build's own reading of the tag: a tag pushed onto this
     # commit after the plan ran (a version cut from main seconds after the push) would otherwise
@@ -127,11 +147,11 @@ jobs:
     # macos_min), set for the whole job so the OCaml compiler setup-ocaml builds, the opam
     # dependencies and the node all target it whichever image built them; ci/release-artifact.sh
     # refuses a binary that targets a newer macOS. Empty on Linux.
-    env:
+    env: &build_env
       VERSION: ${{ needs.plan.outputs.version }}
       DIGESTIF_VERSION: ${{ needs.plan.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -173,32 +193,167 @@ jobs:
           cp "dist/$VERSION/digestif-update-${{ matrix.platform }}" out/digestif-update
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ matrix.platform }}
+          name: ${{ startsWith(github.job, 'spare') && 'release-spare' || 'release' }}-${{ matrix.platform }}
           path: out/
           if-no-files-found: error
           retention-days: 7
+          # A retried attempt can build again what an earlier one uploaded.
+          overwrite: true
+
+  spare-build:
+    needs: plan
+    if: needs.plan.outputs.candidate == '' && needs.plan.outputs.spares != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.spares) }}
+    name: spare build ${{ matrix.platform }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
+    concurrency:
+      group: pool-${{ github.run_id }}-spare-build-${{ matrix.platform }}
+    timeout-minutes: 45
+    env: *build_env
+    steps: *build_steps
+
+  end-spare-build:
+    needs: [plan, build]
+    if: needs.plan.outputs.spares != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.spares) }}
+    name: end the spare build ${{ matrix.platform }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pool-${{ github.run_id }}-spare-build-${{ matrix.platform }}
+      cancel-in-progress: true
+    timeout-minutes: 5
+    steps: &ended
+      - run: echo "The other pool's job passed first."
+
+  end-build:
+    needs: [plan, spare-build]
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.spares) }}
+    name: end the build ${{ matrix.platform }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pool-${{ github.run_id }}-build-${{ matrix.platform }}
+      cancel-in-progress: true
+    timeout-minutes: 5
+    steps: *ended
+
+  settle-build:
+    needs: [plan, build, spare-build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.candidate == '' }}
+    name: settle builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: &settle_permissions
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      platforms: ${{ steps.settle.outputs.platforms }}
+      spares: ${{ steps.settle.outputs.spares }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ci
+      - id: settle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARES: ${{ needs.plan.outputs.spares }}
+        run: |
+          platforms="$(ci/release-settle.sh build "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
+          spares="[]"
+          if [ "$SPARES" != "[]" ]; then spares="$(ci/release-spares.sh "$platforms")"; fi
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "spares=$spares" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.platform): \(.artifact)"' <<<"$platforms" >> "$GITHUB_STEP_SUMMARY"
 
   # A fresh machine that never built anything: the archive and the digestif-update built beside it,
   # and on Linux a container of another distribution holding no Node.js, since the archive carries
   # its own.
   check:
-    needs: [plan, build]
+    needs: [plan, settle-build]
+    if: ${{ !cancelled() && needs.settle-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+        include: ${{ fromJSON(needs.settle-build.outputs.platforms) }}
     name: check ${{ matrix.platform }}
     runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
+    concurrency:
+      group: pool-${{ github.run_id }}-check-${{ matrix.platform }}
     timeout-minutes: 15
-    steps:
+    steps: &check_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-${{ matrix.platform }}
+          name: ${{ matrix.artifact }}
           path: release
       - run: ci/release-check.sh "${{ needs.plan.outputs.version }}" release
+
+  # Checks the same archive `check` does, on the other pool.
+  spare-check:
+    needs: [plan, settle-build]
+    if: ${{ !cancelled() && needs.settle-build.result == 'success' && needs.settle-build.outputs.spares != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.settle-build.outputs.spares) }}
+    name: spare check ${{ matrix.platform }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
+    concurrency:
+      group: pool-${{ github.run_id }}-spare-check-${{ matrix.platform }}
+    timeout-minutes: 15
+    steps: *check_steps
+
+  end-spare-check:
+    needs: [plan, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.plan.outputs.spares != '[]' }}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.spares) }}
+    name: end the spare check ${{ matrix.platform }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pool-${{ github.run_id }}-spare-check-${{ matrix.platform }}
+      cancel-in-progress: true
+    timeout-minutes: 5
+    steps: *ended
+
+  end-check:
+    needs: [plan, spare-check]
+    if: ${{ !cancelled() && needs.spare-check.result == 'success' }}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.spares) }}
+    name: end the check ${{ matrix.platform }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pool-${{ github.run_id }}-check-${{ matrix.platform }}
+      cancel-in-progress: true
+    timeout-minutes: 5
+    steps: *ended
+
+  settle-check:
+    needs: [settle-build, check, spare-check]
+    if: ${{ !cancelled() && needs.settle-build.result == 'success' }}
+    name: settle checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: *settle_permissions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/release-settle.sh check "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 
   # The draft release v<version>: every archive, every platform's digestif-update as
   # digestif-update-<platform>, install.sh (the hosted install script), and manifest.json, whose notes are the commit titles since the last
@@ -208,8 +363,10 @@ jobs:
   # exact bytes. Every file it leaves is attested first (docs/releases.md, What ties a version to
   # its build), so `sign --next` signs only files this workflow built on the tag's commit.
   publish:
-    needs: [plan, check]
-    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, settle-build, settle-check]
+    if: >-
+      ${{ !cancelled() && needs.settle-build.result == 'success' && needs.settle-check.result == 'success'
+      && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -220,6 +377,7 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: v${{ needs.plan.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      PLATFORMS: ${{ needs.settle-build.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,11 +418,12 @@ jobs:
           chmod 755 "$tool"
           mkdir -p assets
           args=()
-          for p in $(jq -r '.platforms[].platform' ci/platforms.json); do
-            cp "release/release-$p/digestif-$p.tar.gz" assets/
-            cp "release/release-$p/digestif-update" "assets/digestif-update-$p"
+          # Each platform's one archive, the one its check staged; the other pool's is left behind.
+          while IFS=$'\t' read -r p artifact; do
+            cp "release/$artifact/digestif-$p.tar.gz" assets/
+            cp "release/$artifact/digestif-update" "assets/digestif-update-$p"
             args+=(--artifact "$p=assets/digestif-$p.tar.gz")
-          done
+          done < <(jq -r '.[] | [.platform, .artifact] | @tsv' <<<"$PLATFORMS")
           "$tool" manifest "$VERSION" --notes="$(cat notes.txt)" --platforms ci/platforms.json \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             "${args[@]}" > assets/manifest.json

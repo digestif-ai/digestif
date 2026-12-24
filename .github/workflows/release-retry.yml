@@ -20,7 +20,11 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure'
+    # A version's run that ended one pool's job itself can conclude `cancelled` with another job
+    # that no runner took; ci/release-retry.sh reads which.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' ||
+      (github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

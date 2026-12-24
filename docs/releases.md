@@ -649,7 +649,7 @@ is that one commit, built for every platform in one run of the Release workflow
 (`.github/workflows/release.yml`), and a signer only ever signs the manifest that run wrote. The
 platforms a release ships are named once, in `ci/platforms.json`, with the GitHub runner each
 builds on: `darwin-arm64`, `linux-x86_64` and `linux-arm64`. `darwin-arm64` also names
-`retry_runner`, the image a retried attempt and the spare test node ask for (A job no runner took), and `macos_min`, the
+`retry_runner`, the image a spare job (Two pools at once) and a retried attempt (A job no runner took) ask for, and `macos_min`, the
 oldest macOS a release runs on. The build targets `macos_min` (`MACOSX_DEPLOYMENT_TARGET`) whichever
 image it ran on, and `ci/release-artifact.sh` refuses an executable the archive carries whose `minos`
 is newer: `digestif`, `digestif-update` and the bundled Node.js runtime's `bin/node`.
@@ -690,6 +690,7 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    `digestif-update` with the hardened runtime (`ci/hardened-runtime.sh`) and the
    check refuses a binary without it. On Linux that machine is a
    container holding no Node.js, so a release that leans on a `node` found on `PATH` fails there.
+   A platform with a `retry_runner` is built and checked on two pools at once (Two pools at once).
    Both Linux steps pull their container image with `ci/pull-image.sh`, which stops a pull that
    stalls and starts it again, three attempts of 120, 180 and 300 seconds, and fails the job after
    the last.
@@ -782,6 +783,33 @@ and a retry that comes later takes the notice back (platform's `RedWorkflowRunNo
 attempt files nothing.
 `ci/release.sh build` waits through a retry. A test node does not wait for one: its platform's spare
 node asks the other pool from the start (Test nodes).
+
+### Two pools at once
+
+A macOS job GitHub finds no runner for waits five minutes for each new try, so a version asks both
+pools from the start. On a version's run, a platform that names a `retry_runner` has a `spare build
+<platform>` beside its `build <platform>`, and a `spare check <platform>` beside its `check
+<platform>`, each spare on the other image's pool (`ci/release-spares.sh`). A dry run has no spares:
+nobody waits on it, and it would only take hosted Macs from a version.
+
+- **The first to pass ends the other.** GitHub cancels no single job by request, so each pair's jobs sit
+  in concurrency groups of their own (`pool-<run>-...`), and once one passes, a short `end the ...`
+  job joins the other's group with `cancel-in-progress`. That ends the other whether it still waits for a
+  runner or already runs. A platform's own job counts as passed once every platform's has, since
+  a job can wait only for a whole matrix.
+- **One archive goes on.** `settle builds` (`ci/release-settle.sh`) reads how every build ended and names
+  one archive per platform: the platform's own when that build passed, the spare's otherwise. Both
+  checks stage that archive and `publish` attests and uploads it, each taking it by that name, so
+  the archive checked is the one published. The other pool's archive, when there is one, stays in the
+  run's artifacts.
+- **A failure still fails the release.** `settle builds` and `settle checks` pass over a job only when no
+  runner took it or the other pool's ended it. A job that failed for any other reason fails the
+  release whatever its twin did. That red can wait for the twin to end.
+- **The run concludes `cancelled`.** GitHub says so of any run holding a cancelled job, published or not.
+  `ci/release.sh build` therefore reads the run's `publish` job and returns once it passed.
+- **When neither pool had a runner**, the run is retried as above, each job asking the pool its twin asked
+  before. Once the builds are settled the retry starts from `settle builds`, so only the checks and
+  what follows them run again. A run that published is never retried: publishing again drops the draft's signatures.
 
 It is not a self-hosted Mac: a test node stages each archive on a clean machine the way a member's
 node does, which a kept Mac is not, and the repository is public and builds every pull request, so a

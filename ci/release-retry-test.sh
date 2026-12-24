@@ -39,7 +39,7 @@ if [ "$method" = POST ]; then
   echo "$path" >>"$FAKE_GH_DIR/posts"
   exit 0
 fi
-file="$FAKE_GH_DIR/api/$path.json"
+file="$FAKE_GH_DIR/api/${path%%\?*}.json"
 [ -f "$file" ] || { echo "fake gh: no fixture for $path" >&2; exit 1; }
 jq -r "$expr" "$file"
 GH
@@ -49,9 +49,13 @@ export PATH="$tmp/bin:$PATH" FAKE_GH_DIR="$tmp"
 repo=digestif-ai/digestif
 not_acquired='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
 
-jobs() { # RUN ATTEMPT JSON
-  mkdir -p "$tmp/api/repos/$repo/actions/runs/$1/attempts/$2"
-  printf '%s\n' "$3" >"$tmp/api/repos/$repo/actions/runs/$1/attempts/$2/jobs.json"
+jobs() { # RUN ATTEMPT JSON, added to what the run's earlier attempts listed
+  local file="$tmp/api/repos/$repo/actions/runs/$1/jobs.json"
+  mkdir -p "${file%/*}"
+  [ -f "$file" ] || echo '{"jobs":[]}' >"$file"
+  jq --argjson attempt "$2" --slurpfile had "$file" \
+    '{ jobs: ($had[0].jobs + (.jobs | map({ run_attempt: $attempt } + .))) }' <<<"$3" >"$file.next"
+  mv "$file.next" "$file"
 }
 annotations() { # JOB JSON
   mkdir -p "$tmp/api/repos/$repo/check-runs/$1"
@@ -83,7 +87,9 @@ expect "retry: build darwin-arm64, test node darwin-arm64" rerun 100 1
 : >"$tmp/posts"
 
 # The second attempt is retried once more, the third never.
-jobs 100 2 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelled"}]}'
+jobs 100 2 '{"jobs":[
+  {"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},
+  {"id":12,"name":"test node darwin-arm64","conclusion":"success"}]}'
 expect "retry: build darwin-arm64" rerun 100 2
 : >"$tmp/posts"
 jobs 100 3 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelled"}]}'
@@ -96,6 +102,56 @@ jobs 200 1 '{"jobs":[
   {"id":13,"name":"check linux-x86_64","conclusion":"failure"}]}'
 expect "final: check linux-x86_64 ended failure, not for lack of a runner" rerun 200 1
 [ -z "$(posts)" ] || fail "a run with a real failure was re-run"
+
+# The other pool's job passed first and the run ended this one: nothing failed. Beside a job no runner
+# took, that one alone is what the retry is for, and a settle job only repeats what it judged.
+annotations 15 '[{"message":"Canceling since a higher priority waiting request for pool-7-build-darwin-arm64 exists"},{"message":"The operation was canceled."}]'
+jobs 210 1 '{"jobs":[
+  {"id":15,"name":"build darwin-arm64","conclusion":"cancelled"},
+  {"id":2,"name":"spare build darwin-arm64","conclusion":"success"}]}'
+expect "final: no job of attempt 1 failed for lack of a runner" rerun 210 1
+jobs 211 1 '{"jobs":[
+  {"id":15,"name":"build darwin-arm64","conclusion":"cancelled"},
+  {"id":11,"name":"check darwin-arm64","conclusion":"cancelled"},
+  {"id":12,"name":"spare check darwin-arm64","conclusion":"cancelled"},
+  {"id":13,"name":"settle checks","conclusion":"failure"},
+  {"id":3,"name":"publish","conclusion":"skipped"}]}'
+expect "retry: check darwin-arm64, spare check darwin-arm64" rerun 211 1
+[ "$(posts)" = "repos/$repo/actions/runs/211/rerun-failed-jobs" ] || fail "rerun posted: $(posts)"
+: >"$tmp/posts"
+# Once the builds are settled the retry starts from that job, so the build the other pool ended is not
+# run again. The next attempt lists that build as a copy with no annotations, which the attempt that
+# ran it answers for.
+annotations 17 '[]'
+jobs 214 1 '{"jobs":[
+  {"id":15,"name":"build darwin-arm64","conclusion":"cancelled","created_at":"2026-01-01T10:00:00Z","completed_at":"2026-01-01T10:05:00Z"},
+  {"id":5,"name":"settle builds","conclusion":"success"},
+  {"id":11,"name":"check darwin-arm64","conclusion":"cancelled"},
+  {"id":13,"name":"settle checks","conclusion":"failure"}]}'
+expect "retry: check darwin-arm64" rerun 214 1
+[ "$(posts)" = "repos/$repo/actions/jobs/5/rerun" ] || fail "rerun posted: $(posts)"
+: >"$tmp/posts"
+jobs 214 2 '{"jobs":[
+  {"id":17,"name":"build darwin-arm64","conclusion":"cancelled","created_at":"2026-01-01T10:30:00Z","completed_at":"2026-01-01T10:05:00Z"},
+  {"id":6,"name":"settle builds","conclusion":"success"},
+  {"id":12,"name":"check darwin-arm64","conclusion":"cancelled"},
+  {"id":13,"name":"settle checks","conclusion":"failure"}]}'
+expect "retry: check darwin-arm64" rerun 214 2
+[ "$(posts)" = "repos/$repo/actions/jobs/6/rerun" ] || fail "the second rerun posted: $(posts)"
+: >"$tmp/posts"
+# A newer run of the workflow's own concurrency group ended this one: not a pool's doing.
+annotations 16 '[{"message":"Canceling since a higher priority waiting request for release-refs/pull/3/merge-build exists"}]'
+jobs 212 1 '{"jobs":[
+  {"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},
+  {"id":16,"name":"build linux-x86_64","conclusion":"cancelled"}]}'
+expect "final: build linux-x86_64 ended cancelled, not for lack of a runner" rerun 212 1
+# A run that published is never retried, though no runner took the job it did not need: publishing
+# again would drop the signatures.
+jobs 213 1 '{"jobs":[
+  {"id":11,"name":"spare build darwin-arm64","conclusion":"cancelled"},
+  {"id":4,"status":"completed","name":"publish","conclusion":"success"}]}'
+expect "final: attempt 1 published" rerun 213 1
+[ -z "$(posts)" ] || fail "a run with nothing to retry was re-run: $(posts)"
 
 # A job that timed out carries no annotation.
 jobs 300 1 '{"jobs":[{"id":14,"name":"build darwin-arm64","conclusion":"timed_out"}]}'

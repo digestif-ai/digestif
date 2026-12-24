@@ -286,9 +286,25 @@ missing_assets() {
   done
 }
 
-# Waits for the Release workflow's run on the tag; fails unless it concludes success. A failed
-# attempt that .github/workflows/release-retry.yml re-runs (ci/release-retry.sh: every failure a job
-# no hosted runner took) is waited through, since the run goes on under its next attempt.
+# The newest Release run on the tag $1 as `status|conclusion|url|id|attempt|publish`, the last being how
+# its publish job ended; nothing when there is no run. Fails, in gh's words, when gh could not read it.
+read_release_run() {
+  local line id published
+  line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$1" \
+    --limit 1 --json status,conclusion,url,databaseId,attempt \
+    --jq '.[] | [.status, .conclusion, .url, .databaseId, .attempt] | map(tostring) | join("|")')" || return 1
+  [ -n "$line" ] || return 0
+  id="$(cut -d'|' -f4 <<<"$line")"
+  published="$(gh run view "$id" --repo "$(repo)" --json jobs \
+    --jq '[ .jobs[] | select(.name == "publish") | .conclusion ] | first // ""')" || return 1
+  echo "$line|$published"
+}
+
+# Waits for the Release workflow's run on the tag; fails unless it publishes. The version is built
+# once the run's publish job passed, whatever the run says: one that ended the slower of two pools'
+# jobs concludes `cancelled` (docs/releases.md, Two pools at once). A failed attempt that
+# .github/workflows/release-retry.yml re-runs (ci/release-retry.sh: every failure a job no hosted
+# runner took) is waited through, since the run goes on under its next attempt.
 #
 # A read of the runs that FAILS is not "no run yet" (ISS-214533): gh's own error is printed on each
 # poll, and the deadline's failure names the last one, so a release that cannot read GitHub says why
@@ -299,7 +315,7 @@ missing_assets() {
 # that fails $read_failure_limit polls in a row ends the wait with gh's words (ISS-215089): v0.3.20
 # and v0.3.21 waited out the hour on runners whose gh could not read the runs at all.
 wait_for_run() {
-  local tag="$1" deadline line status conclusion url id attempt verdict errors gh_version last_error="" failures=0
+  local tag="$1" deadline line status conclusion url id attempt published verdict errors gh_version last_error="" failures=0
   deadline=$((SECONDS + wait_minutes * 60))
   errors="$(mktemp "${TMPDIR:-/tmp}/release-runs.XXXXXX")"
   # shellcheck disable=SC2064
@@ -307,10 +323,7 @@ wait_for_run() {
   gh_version="$(gh --version 2>/dev/null || true)"
   echo "release.sh: reading the Release runs of $(repo) with $(command -v gh || echo 'no gh on PATH') (${gh_version%%$'\n'*})" >&2
   while :; do
-    if line="$(gh run list --repo "$(repo)" --workflow release.yml --event push --branch "$tag" \
-      --limit 1 --json status,conclusion,url,databaseId,attempt \
-      --jq '.[] | [.status, .conclusion, .url, .databaseId, .attempt] | map(tostring) | join("|")' \
-      2>"$errors")"; then
+    if line="$(read_release_run "$tag" 2>"$errors")"; then
       last_error=""
       failures=0
     else
@@ -322,8 +335,12 @@ wait_for_run() {
       line=""
     fi
     if [ -n "$line" ]; then
-      IFS='|' read -r status conclusion url id attempt <<<"$line"
-      if [ "$status" = completed ] && [ "$conclusion" = failure ]; then
+      IFS='|' read -r status conclusion url id attempt published <<<"$line"
+      if [ "$published" = success ]; then
+        echo "release.sh: the Release run on $tag passed: $url" >&2
+        return
+      fi
+      if [ "$status" = completed ] && [[ "$conclusion" = failure || "$conclusion" = cancelled ]]; then
         verdict="$(bash "$root/ci/release-retry.sh" decide "$(repo)" "$id" "$attempt" 2>/dev/null || true)"
         if [ "${verdict%%:*}" = retry ]; then
           echo "release.sh: attempt $attempt of the Release run on $tag found no runner ($verdict); waiting for the retry: $url" >&2
@@ -331,9 +348,7 @@ wait_for_run() {
         fi
       fi
       if [ "$status" = completed ]; then
-        [ "$conclusion" = success ] || die "the Release run on $tag ended $conclusion: $url"
-        echo "release.sh: the Release run on $tag passed: $url" >&2
-        return
+        die "the Release run on $tag ended $conclusion without publishing: $url"
       fi
       [ "$status" = retrying ] || echo "release.sh: the Release run on $tag is $status: $url" >&2
     elif [ -z "$last_error" ]; then
