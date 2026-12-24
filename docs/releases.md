@@ -781,7 +781,9 @@ GitHub Actions mail is off: a push, tag, dispatch or scheduled run still red fiv
 last attempt, with no retry after it, reaches the owner as one Inbox notice linking that attempt,
 and a retry that comes later takes the notice back (platform's `RedWorkflowRunNotices`). A retried
 attempt files nothing.
-`ci/release.sh build` waits through a retry. A test node does not wait for one: its platform's spare
+`ci/release.sh build` waits through a retry. With `--wait MINUTES` it exits 75 when the run outlasts
+that, and `ci/release.sh build-state --version X.Y.Z` says later whether the run is `building`,
+`built` or `failed`: a rollout gives its turn up to the next version while a run waits for a Mac. A test node does not wait for one: its platform's spare
 node asks the other pool from the start (Test nodes).
 
 ### Two pools at once

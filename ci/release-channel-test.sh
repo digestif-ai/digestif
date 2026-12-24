@@ -385,6 +385,25 @@ done
 if build_wait cancelled; then fail "build went on with a run that did not publish"; fi
 grep -q 'ended cancelled without publishing' "$tmp/stderr" ||
   fail "a run that did not publish is not said: $(cat "$tmp/stderr")"
+# build --wait gives up on a run still going with exit 75, says a run that ended as ever, and
+# build-state then answers where the run stands, writing nothing (ISS-463296).
+build_bounded() {
+  : >"$tmp/stderr"
+  local code=0
+  GH_ASSETS=absent GH_RUNS="$1" release build --version 0.2.10 --wait 0 >/dev/null || code=$?
+  echo "$code"
+}
+expect 75 "$(build_bounded running)" "build --wait 0 with the run in progress"
+grep -q 'has not ended after 0 minutes' "$tmp/stderr" || fail "the bound is not said: $(cat "$tmp/stderr")"
+expect 75 "$(build_bounded none)" "build --wait 0 with no run yet"
+expect 1 "$(build_bounded cancelled)" "build --wait 0 with a run that did not publish"
+expect 2 "$(release build --version 0.2.10 --wait soon >/dev/null || echo $?)" "a --wait that is not minutes"
+for answer in none:building running:building publishing:built passed:built cancelled-published:built cancelled:failed; do
+  expect "${answer#*:}" "$(GH_RUNS="${answer%:*}" release build-state --version 0.2.10)" "build-state of ${answer%:*}"
+done
+if out="$(GH_RUNS=fail release build-state --version 0.2.10)"; then
+  fail "build-state answered '$out' with the Release runs unreadable"
+fi
 # A read that keeps failing ends the wait long before the deadline, in gh's words, and the gh and
 # repository it read with are said first (ISS-215089). The limit is one poll, so nothing sleeps.
 : >"$tmp/stderr"

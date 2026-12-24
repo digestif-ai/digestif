@@ -4,7 +4,7 @@
 # order, against origin as fetched now, never this working tree. A version is a tag of main,
 # v<MAJOR.MINOR.PATCH>, and pushing it starts the Release workflow (.github/workflows/release.yml).
 #
-#   ci/release.sh build [--version X.Y.Z] [--sha COMMIT] [--changelog FILE]
+#   ci/release.sh build [--version X.Y.Z] [--sha COMMIT] [--changelog FILE] [--wait MINUTES]
 #       Without --version: tag origin/main with the next version after the newest release tag
 #       (0.1.0 when there is none; no component passes 99, so x.y.99 is followed by x.(y+1).0)
 #       and push the tag; a tip already tagged is that version. With
@@ -16,6 +16,12 @@
 #       archive and digestif-update and the manifest, each archive having passed stage-test. A
 #       version already built is success with nothing to do. --sha names the commit the caller
 #       judged: a run whose origin/main is any other commit exits 75 having tagged nothing.
+#       --wait bounds the wait for the Release run: one still going after MINUTES exits 75, and
+#       `build-state` says when it ended.
+#   ci/release.sh build-state --version X.Y.Z
+#       Read-only. How the Release run on the tag stands: prints `built` when it published the draft,
+#       `failed` when it ended without publishing and is not retried, and `building` otherwise, a run
+#       still to come and a retry still to start included. Exits 0 whichever it prints.
 #   ci/release.sh changed [--sha COMMIT]
 #       Read-only. Prints `changed` when a path in ci/release-paths differs between the newest
 #       release tag and origin/main (or COMMIT), else `unchanged`, and exits 0 either way; the
@@ -105,9 +111,9 @@
 #
 # Exits 0 on success, 1 on a failure, 2 on a usage error, 3 when the order between relay releases
 # holds a relay release, and 75 when main moved under --sha, a candidate or a relay release is not
-# signed yet, a relay release's announcement is held, the test nodes have not said yes or no, or the
-# channel could not be read. Needs git, jq, curl and an authenticated gh with write access to the
-# repository.
+# signed yet, a relay release's announcement is held, the test nodes have not said yes or no, the
+# Release run outlasted --wait, or the channel could not be read. Needs git, jq, curl and an
+# authenticated gh with write access to the repository.
 
 set -euo pipefail
 
@@ -124,7 +130,7 @@ die() {
   exit 1
 }
 usage() {
-  sed -n '2,107p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,116p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -300,7 +306,43 @@ read_release_run() {
   echo "$line|$published"
 }
 
-# Waits for the Release workflow's run on the tag; fails unless it publishes. The version is built
+# How the run $1, a line of read_release_run, stands: built, failed, retrying or building.
+run_state() {
+  local status conclusion url id attempt published verdict
+  IFS='|' read -r status conclusion url id attempt published <<<"$1"
+  if [ "$published" = success ]; then
+    echo built
+    return
+  fi
+  if [ "$status" != completed ]; then
+    echo building
+    return
+  fi
+  if [[ "$conclusion" = failure || "$conclusion" = cancelled ]]; then
+    verdict="$(bash "$root/ci/release-retry.sh" decide "$(repo)" "$id" "$attempt" 2>/dev/null || true)"
+    if [ "${verdict%%:*}" = retry ]; then
+      echo retrying
+      return
+    fi
+  fi
+  echo failed
+}
+
+cmd_build_state() {
+  local version line state
+  version="$(version_option "$@")"
+  line="$(read_release_run "v$version")" || die "could not read the Release runs on v$version"
+  if [ -z "$line" ]; then
+    echo building
+    return
+  fi
+  state="$(run_state "$line")"
+  [ "$state" != retrying ] || state=building
+  echo "$state"
+}
+
+# Waits for the Release workflow's run on the tag $1; fails unless it publishes, and exits 75 when $2,
+# the minutes `--wait` gave, is not empty and the run outlasts it. The version is built
 # once the run's publish job passed, whatever the run says: one that ended the slower of two pools'
 # jobs concludes `cancelled` (docs/releases.md, Two pools at once). A failed attempt that
 # .github/workflows/release-retry.yml re-runs (ci/release-retry.sh: every failure a job no hosted
@@ -315,8 +357,8 @@ read_release_run() {
 # that fails $read_failure_limit polls in a row ends the wait with gh's words (ISS-215089): v0.3.20
 # and v0.3.21 waited out the hour on runners whose gh could not read the runs at all.
 wait_for_run() {
-  local tag="$1" deadline line status conclusion url id attempt published verdict errors gh_version last_error="" failures=0
-  deadline=$((SECONDS + wait_minutes * 60))
+  local tag="$1" bound="$2" deadline line state status conclusion url id attempt published errors gh_version last_error="" failures=0
+  deadline=$((SECONDS + ${bound:-$wait_minutes} * 60))
   errors="$(mktemp "${TMPDIR:-/tmp}/release-runs.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -f '$errors'" RETURN
@@ -336,25 +378,24 @@ wait_for_run() {
     fi
     if [ -n "$line" ]; then
       IFS='|' read -r status conclusion url id attempt published <<<"$line"
-      if [ "$published" = success ]; then
-        echo "release.sh: the Release run on $tag passed: $url" >&2
-        return
-      fi
-      if [ "$status" = completed ] && [[ "$conclusion" = failure || "$conclusion" = cancelled ]]; then
-        verdict="$(bash "$root/ci/release-retry.sh" decide "$(repo)" "$id" "$attempt" 2>/dev/null || true)"
-        if [ "${verdict%%:*}" = retry ]; then
-          echo "release.sh: attempt $attempt of the Release run on $tag found no runner ($verdict); waiting for the retry: $url" >&2
-          status=retrying
-        fi
-      fi
-      if [ "$status" = completed ]; then
-        die "the Release run on $tag ended $conclusion without publishing: $url"
-      fi
-      [ "$status" = retrying ] || echo "release.sh: the Release run on $tag is $status: $url" >&2
+      state="$(run_state "$line")"
+      case "$state" in
+        built)
+          echo "release.sh: the Release run on $tag passed: $url" >&2
+          return
+          ;;
+        failed) die "the Release run on $tag ended $conclusion without publishing: $url" ;;
+        retrying) echo "release.sh: attempt $attempt of the Release run on $tag found no runner; waiting for the retry: $url" >&2 ;;
+        *) echo "release.sh: the Release run on $tag is $status: $url" >&2 ;;
+      esac
     elif [ -z "$last_error" ]; then
       echo "release.sh: no Release run on $tag yet" >&2
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
+      if [ -n "$bound" ]; then
+        echo "release.sh: the Release run on $tag has not ended after $bound minutes" >&2
+        exit 75
+      fi
       [ -z "$last_error" ] ||
         die "the Release runs on $tag could not be read for $wait_minutes minutes; gh said: $last_error"
       die "the Release run on $tag did not finish in $wait_minutes minutes"
@@ -364,12 +405,13 @@ wait_for_run() {
 }
 
 cmd_build() {
-  local version="" sha="" changelog="" target tag existing
+  local version="" sha="" changelog="" wait="" target tag existing
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) [ $# -ge 2 ] || usage; version="${2#v}"; shift 2 ;;
       --sha) [ $# -ge 2 ] || usage; sha="$2"; shift 2 ;;
       --changelog) [ $# -ge 2 ] || usage; changelog="$2"; shift 2 ;;
+      --wait) [ $# -ge 2 ] && [[ "$2" =~ ^(0|[1-9][0-9]{0,3})$ ]] || usage; wait="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
@@ -413,7 +455,7 @@ cmd_build() {
   if [ -z "$(missing_assets "$tag")" ]; then
     echo "release.sh: $tag is already built" >&2
   else
-    wait_for_run "$tag"
+    wait_for_run "$tag" "$wait"
     local missing
     missing="$(missing_assets "$tag")"
     [ -z "$missing" ] || die "the release $tag lacks: $(printf '%s' "$missing" | tr '\n' ' ')"
@@ -1536,6 +1578,7 @@ verb="$1"
 shift
 case "$verb" in
   build) cmd_build "$@" ;;
+  build-state) cmd_build_state "$@" ;;
   changed) cmd_changed "$@" ;;
   signatures) cmd_signatures "$@" ;;
   candidate) cmd_candidate "$@" ;;
