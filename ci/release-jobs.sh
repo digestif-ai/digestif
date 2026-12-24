@@ -10,6 +10,9 @@
 # started. A copy completed before it was created, so it is dropped here and the attempt that ran the
 # job answers for it. A skipped job is kept: GitHub can stamp one completed a second before it was
 # created, and nothing reads why it ended.
+#
+# Prints nothing for an attempt that ran no job itself: one a newer push replaced while it was still
+# pending ends that way, and the attempt before it says nothing about how this one ended.
 attempt_jobs() {
   local all
   all="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
@@ -17,9 +20,10 @@ attempt_jobs() {
           | [(.run_attempt // 1), .id, (.status // "completed"), (.conclusion // "none"), .name] | @tsv')" || return 1
   awk -F'\t' -v OFS='\t' -v upto="$3" '
     $1 + 0 > upto + 0 { next }
+    $1 + 0 == upto + 0 { ran = 1 }
     !($5 in at) { order[++n] = $5 }
     !($5 in at) || $1 + 0 >= at[$5] { at[$5] = $1 + 0; line[$5] = $2 OFS $3 OFS $4 OFS $5 }
-    END { for (i = 1; i <= n; i++) print line[order[i]] }' <<<"$all"
+    END { if (ran) for (i = 1; i <= n; i++) print line[order[i]] }' <<<"$all"
 }
 
 # Why job $2 of repository $1 ended without passing, off its check run's annotations (a job's id is

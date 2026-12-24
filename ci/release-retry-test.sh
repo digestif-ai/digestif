@@ -96,6 +96,12 @@ jobs 100 3 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelle
 expect "final: attempt 3 is the last this retries" rerun 100 3
 [ -z "$(posts)" ] || fail "the third attempt was re-run"
 
+# An attempt a newer push replaced while it was pending ran no job: the one before it is no reason to
+# retry, and GitHub refuses to.
+jobs 110 1 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelled"}]}'
+expect "final: no job of attempt 2 failed" rerun 110 2
+[ -z "$(posts)" ] || fail "an attempt that ran no job was re-run: $(posts)"
+
 # A real red beside a not-acquired cancel: the run fails as it stands.
 jobs 200 1 '{"jobs":[
   {"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},
