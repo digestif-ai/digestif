@@ -2208,14 +2208,16 @@ CREATE INDEX IF NOT EXISTS ui_notes_status ON ui_notes (status, posted_hash);
     approval log = "every_note_waits" && unchanged log >= suggest_after
 end
 
-(* DIG-808: the node's setting for writing adoption records, off until DIG-853 turns it on by
-   default. Only an explicit choice is stored, so a node whose member never chose follows whatever
-   the default is. The node keeps the time writing was last turned on: no credit signed before it
-   ever gets a record. *)
+(* DIG-808: the node's setting for writing adoption records, on by default since DIG-853. Only an
+   explicit choice is stored, so a node whose member never chose follows the default, and a node
+   upgraded from DIG-808's off default with nothing stored starts writing; a member who stored off
+   keeps off. The node keeps the time writing was last turned on, stamped on the first pass that
+   finds it on (send_notes, or the first credit sent): no credit signed before it ever gets a
+   record, so there is no backfill. *)
 module Adoption = struct
   let k = "adoption_records"
   let k_since = "adoption_records_since"
-  let default = false
+  let default = true
 
   let enabled log =
     match config log k with
