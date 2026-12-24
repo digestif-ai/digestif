@@ -21,6 +21,7 @@
 | `ci/release-paths` | What a release archive is built from; a commit touching none of it is not a new version. |
 | `ci/release.sh` | The release command a rollout runs: `build`, `changed`, `signatures`, `candidate`, `test-nodes`, `publish`, `channel`, `drop`. |
 | `ci/release-linux.sh` | Builds this machine's Linux release archive inside an Alpine container, with static binaries. |
+| `ci/pull-image.sh` | Pulls a container image for `ci/release-linux.sh` and `ci/release-check.sh`, stopping a stalled pull and starting it again. |
 | `ci/release-check.sh` | Stages a built archive on a clean machine the way a node stages a release. |
 | `ci/test-node.sh` | One test node: takes a signed version on a throwaway runner the way a member's node does. |
 | `ci/test-nodes.sh` | The test-node jobs a version runs, a spare on the other pool included. |

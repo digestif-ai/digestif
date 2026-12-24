@@ -34,5 +34,6 @@ ci/changelog.sh
 ci/node-runtime.sh
 ci/node-runtime.json
 ci/release-linux.sh
+ci/pull-image.sh
 ci/version.sh
 ci/release-paths

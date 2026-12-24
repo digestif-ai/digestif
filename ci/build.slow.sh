@@ -257,6 +257,10 @@ command -v jq >/dev/null 2>&1 || {
 }
 bash "$root/ci/install-hosted-test.sh"
 
+# The time limit and the retry of a container image's pull (ci/pull-image.sh), against a fake docker.
+step "release: the pull of a container image"
+bash "$root/ci/pull-image-test.sh"
+
 # Which failed Release runs are re-run for lack of a hosted runner (ci/release-retry.sh), against a
 # fake gh.
 step "release: the retry of a job no runner took"

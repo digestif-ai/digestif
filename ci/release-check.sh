@@ -20,6 +20,7 @@ die() {
 }
 
 [ $# -eq 2 ] || die "usage: ci/release-check.sh VERSION DIR"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 version="$1"
 dir="$(cd "$2" && pwd)"
 image="debian:bookworm-slim"
@@ -35,7 +36,8 @@ tar -tzf "$dir/$archive" | grep -E '^(\./)?bin/digestif-update$' >/dev/null ||
 
 case "$(uname -s)" in
   Linux)
-    docker run --rm -v "$dir:/release:ro" "$image" sh -euc '
+    "$root/ci/pull-image.sh" "$image"
+    docker run --rm --pull never -v "$dir:/release:ro" "$image" sh -euc '
       head -1 /etc/os-release
       ! command -v node
       cp /release/digestif-update /tmp/digestif-update

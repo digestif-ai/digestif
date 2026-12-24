@@ -10,7 +10,7 @@
 # The version is the release tag on HEAD (ci/version.sh), read here on the host and passed into
 # the container as DIGESTIF_VERSION; DIGESTIF_VERSION already set is taken as the version, as
 # ci/release-artifact.sh takes it, which is how the Release workflow builds the version its plan
-# read. Needs docker, curl, jq and Node.js 24.16 or later. The archive lands in
+# read. Needs docker, timeout, curl, jq and Node.js 24.16 or later. The archive lands in
 # dist/<version>/ like any other platform's, and the container's architecture is the host's.
 
 set -euo pipefail
@@ -41,12 +41,14 @@ if [ "$(uname -s)" = Linux ]; then
   "$root/dist/runtime-$platform/bin/node" --version
 fi
 
+"$root/ci/pull-image.sh" "$image"
+
 # Root in the container, so it can write the host's checkout whatever uid owns it; the switch is
 # the image's own, at /home/opam/.opam. dune builds into node/_build-linux, so a host build in
 # node/_build is neither reused nor overwritten. The image runs opam 2.0 by default, whose view of
 # the repository stops short of the cmdliner the node needs, and carries newer ones beside it. Its
 # repository is a checkout frozen when the image was built, so the build reads opam.ocaml.org.
-docker run --rm --user root --entrypoint sh -v "$root:/src" -w /src \
+docker run --rm --pull never --user root --entrypoint sh -v "$root:/src" -w /src \
   -e OPAMROOT=/home/opam/.opam -e OPAMROOTISOK=1 -e OPAMYES=1 -e DUNE_BUILD_DIR=_build-linux \
   -e DIGESTIF_VERSION="$version" -e DIGESTIF_NODE_RUNTIME="/src/dist/runtime-$platform" \
   "$image" -euc '

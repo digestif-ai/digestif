@@ -11,6 +11,7 @@ on:
       - ci/test-node-rehearsal.sh
       - ci/release-artifact.sh
       - ci/release-linux.sh
+      - ci/pull-image.sh
       - ci/platforms.json
       - node/update/**
       - node/core/service.ml

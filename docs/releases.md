@@ -690,6 +690,9 @@ nothing new on a member's machine, so it is not a new version: `ci/release.sh ch
    `digestif-update` with the hardened runtime (`ci/hardened-runtime.sh`) and the
    check refuses a binary without it. On Linux that machine is a
    container holding no Node.js, so a release that leans on a `node` found on `PATH` fails there.
+   Both Linux steps pull their container image with `ci/pull-image.sh`, which stops a pull that
+   stalls and starts it again, three attempts of 120, 180 and 300 seconds, and fails the job after
+   the last.
 3. Only when every platform passed does it leave a **draft** GitHub release `v<version>` holding
    every archive, every platform's `digestif-update` as `digestif-update-<platform>`, `install.sh`
    (the hosted install script, below, written from the manifest by `ci/install-hosted.sh`), and
