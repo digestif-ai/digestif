@@ -41,9 +41,10 @@
 #       of its release's manifest.json and manifest.sig.json.
 #   ci/release.sh test-nodes --version X.Y.Z
 #       Read-only. What the newest test-node run of the version says (docs/releases.md, Test nodes):
-#       prints `passed` when a node of every platform took it and exits 0, `failed` when one says the
-#       version is bad and exits 1, and `running` or `silent` and exits 75 otherwise. `silent` says
-#       nothing about the version; running candidate again restarts the nodes.
+#       prints `passed` when a node of every platform took it, and every node that started did, and
+#       exits 0, `failed` when one says the version is bad and exits 1, and `running` or `silent` and
+#       exits 75 otherwise. `silent` says nothing about the version; running candidate again restarts
+#       the nodes.
 #   ci/release.sh publish --version X.Y.Z
 #       Once every test node passed: one commit on main lists the version in release/index.json,
 #       trims the list to the seven newest plus the newest unrecalled, and copies in every
@@ -748,15 +749,18 @@ cmd_candidate() {
 # `test node <platform>` job and, where it has one, its `spare test node <platform>`: one of them
 # succeeding is the platform's yes, and a node no runner has taken is not waited for once the other
 # said yes. The version `failed` only through the step the workflow runs on a node's no, whichever
-# node it is, so a node that has started is always heard out.
+# node it is. A node that has started is always heard out: one that ended with neither a yes nor a no
+# (its limit, a trial with no verdict, a download) keeps the run from passing whatever the other
+# said, since a version that hangs on one image ends that way. A job no runner took has no steps.
 test_nodes_verdict() {
   jq -r --argjson platforms "$1" '
     [ .jobs[] | select(.name | test("^(spare )?test node ")) ] as $nodes
     | if any($nodes[]; any(.steps[]?; .name == "the version failed on this node" and .conclusion == "failure"))
       then "failed"
       elif any($nodes[]; .status == "in_progress") then "running"
-      elif all($platforms[]; . as $p
-        | any($nodes[]; (.name | sub("^(spare )?test node "; "")) == $p and .conclusion == "success"))
+      elif all($nodes[]; .conclusion == "success" or (.steps // []) == [])
+        and all($platforms[]; . as $p
+          | any($nodes[]; (.name | sub("^(spare )?test node "; "")) == $p and .conclusion == "success"))
       then "passed"
       elif .status != "completed" then "running"
       else "silent" end'

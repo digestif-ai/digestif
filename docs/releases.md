@@ -1141,7 +1141,7 @@ the version, which runs one `test node <platform>` job per platform, each limite
 and each running `ci/test-node.sh`. A platform with a `retry_runner` runs a second, `spare test node
 <platform>`, on that image's pool at the same time (`ci/test-nodes.sh` lists the jobs), because a
 macOS job GitHub finds no runner for waits five minutes for each new try. The first of the two to
-take the version is the platform's yes, and `publish` cancels one still waiting for a runner. Each
+take the version is the platform's yes, unless the other started and ended without one, and `publish` cancels one still waiting for a runner. Each
 job does this:
 
 1. Install the last published version with its own `digestif service install`, so the service manager
@@ -1170,15 +1170,17 @@ starts, serves and updates. It does not prove the version can sync with a circle
 
 `ci/release.sh test-nodes --version <version>` reads what the newest run says:
 
-- `passed`: a node of every platform passed and no node is still at work, and `publish` runs. A node
-  no runner has taken is not waited for.
+- `passed`: a node of every platform passed and so did every node that started, and `publish` runs. A
+  node no runner has taken is not waited for.
 - `failed`: a node says no, a spare included: it refused the version or rolled it back, or the version's own supervisor or
   update pass did not work. The job's `the version failed on this node` step fails. No member could
   have received it, so the next version is the fix.
 - `silent`: the jobs ended and said nothing about the version: a runner never started on the run's
   last attempt (A job no runner took), a job hit its limit, or a download failed, which fails the job's `this node observed nothing` step instead.
+  A node that started and ended that way is not outvoted by its platform's other node, since a version
+  that hangs on one image ends the same way.
   Running `ci/release.sh candidate` again dispatches again, which is how a job restarts.
-- `running`: a node is at work, or a platform has no yes yet and the run has not finished.
+- `running`: a node is at work, or the run has not finished and is not `passed` or `failed`.
 
 Nothing else can run these jobs on a real version, so `ci/test-node-rehearsal.sh` runs the same script
 for real, on every platform, against versions built with throwaway keys, including one it must refuse. A pull request touching

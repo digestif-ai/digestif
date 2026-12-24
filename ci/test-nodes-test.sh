@@ -91,14 +91,22 @@ git -C "$repo" commit --quiet -m "the code"
 git -C "$repo" tag v0.2.0
 git -C "$repo" push --quiet origin HEAD:main refs/tags/v0.2.0
 
-# A run in status $1 with the jobs after it, each `name|status|conclusion[|no]`; `no` is a node that
-# says the version failed.
+# A run in status $1 with the jobs after it, each `name|status|conclusion[|no|unobserved|limit]`: `no`
+# is a node that says the version failed, `unobserved` one that started and saw nothing, `limit` one
+# that started and hit its time limit. A job no runner took has no steps, as GitHub gives it.
 run_is() {
   local status="$1"
   shift
   printf '%s\n' "$@" | jq -R 'split("|") | {
       name: .[0], status: .[1], conclusion: .[2],
-      steps: (if .[3] == "no" then [ { name: "the version failed on this node", conclusion: "failure" } ] else [] end)
+      steps: (
+        if .[3] == "no" then [ { name: "the version failed on this node", conclusion: "failure" } ]
+        elif .[3] == "unobserved" then
+          [ { name: "the version failed on this node", conclusion: "skipped" },
+            { name: "this node observed nothing", conclusion: "failure" } ]
+        elif .[3] == "limit" then [ { name: "the node takes 0.2.0", conclusion: "cancelled" } ]
+        elif .[2] == "success" or .[1] == "in_progress" then [ { name: "Set up job", conclusion: "success" } ]
+        else [] end)
     }' | jq -s --arg status "$status" '{ status: $status, jobs: . }' >"$GH_RUN"
 }
 said() {
@@ -124,6 +132,12 @@ run_is completed "$plan" "$linux" "$mac|completed|success" "$spare|completed|fai
 said failed 1 "a spare's no"
 run_is in_progress "$plan" "$linux" "$mac|completed|failure|no" "$spare|queued|"
 said failed 1 "a node's no while the spare waits"
+run_is completed "$plan" "$linux" "$mac|completed|failure|unobserved" "$spare|completed|success"
+said silent 75 "a node that started and observed nothing, beside a spare's yes"
+run_is completed "$plan" "$linux" "$mac|completed|success" "$spare|completed|cancelled|limit"
+said silent 75 "a spare that started and hit its limit, beside the node's yes"
+run_is in_progress "$plan" "$linux" "$mac|completed|failure|unobserved" "$spare|queued|"
+said running 75 "a node that observed nothing while the spare waits"
 run_is in_progress "$plan" "$linux" "$mac|queued|" "$spare|queued|"
 said running 75 "neither node started"
 run_is in_progress "$plan" "$mac|completed|success" "$spare|completed|success"

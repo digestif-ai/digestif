@@ -338,7 +338,8 @@ jobs:
   # bad, and any other way a job ends says nothing about it: `ci/release.sh test-nodes` reads that
   # difference, and dispatching again is how a silent job is restarted. A platform with a
   # retry_runner gets a spare node on that image's pool at the same time, and the first of the two to
-  # take the version is the platform's yes (ci/test-nodes.sh).
+  # take the version is the platform's yes, unless the other started and ended without one
+  # (ci/test-nodes.sh).
   test-node:
     needs: plan
     if: needs.plan.outputs.candidate != ''
