@@ -41,7 +41,7 @@
 #       of its release's manifest.json and manifest.sig.json.
 #   ci/release.sh test-nodes --version X.Y.Z
 #       Read-only. What the newest test-node run of the version says (docs/releases.md, Test nodes):
-#       prints `passed` when every platform's node took it and exits 0, `failed` when one says the
+#       prints `passed` when a node of every platform took it and exits 0, `failed` when one says the
 #       version is bad and exits 1, and `running` or `silent` and exits 75 otherwise. `silent` says
 #       nothing about the version; running candidate again restarts the nodes.
 #   ci/release.sh publish --version X.Y.Z
@@ -51,7 +51,8 @@
 #       version the branch names that reads main is unrecalled. Then the GitHub release stops being
 #       a prerelease. It is marked Latest only while the deployed relay answers install.sh from the
 #       Latest mark (relay_reads_latest); no reader chooses a version by it otherwise, since the
-#       release list is the one record of what is published.
+#       release list is the one record of what is published. Last, a test-node run of the version
+#       still waiting for a runner is cancelled.
 #   ci/release.sh channel [--version X.Y.Z]
 #       Read-only, what a member's node reads off release/ on main as origin holds it now.
 #       Without --version: prints the newest version the list names, and nothing before the
@@ -743,27 +744,53 @@ cmd_candidate() {
 }
 
 # The word for the newest test-node run of the version, from the run's jobs as `gh run view` gives
-# them on stdin. A job is `passed` only by succeeding, the version `failed` only through the step
-# the workflow runs on a node's no, and every platform must have a job.
+# them on stdin, for $1, the platforms as a JSON array of names. A platform's nodes are its
+# `test node <platform>` job and, where it has one, its `spare test node <platform>`: one of them
+# succeeding is the platform's yes, and a node no runner has taken is not waited for once the other
+# said yes. The version `failed` only through the step the workflow runs on a node's no, whichever
+# node it is, so a node that has started is always heard out.
 test_nodes_verdict() {
-  jq -r --argjson want "$1" '
-    [ .jobs[] | select(.name | startswith("test node ")) ] as $nodes
-    | if any($nodes[]; any(.steps[]; .name == "the version failed on this node" and .conclusion == "failure"))
+  jq -r --argjson platforms "$1" '
+    [ .jobs[] | select(.name | test("^(spare )?test node ")) ] as $nodes
+    | if any($nodes[]; any(.steps[]?; .name == "the version failed on this node" and .conclusion == "failure"))
       then "failed"
+      elif any($nodes[]; .status == "in_progress") then "running"
+      elif all($platforms[]; . as $p
+        | any($nodes[]; (.name | sub("^(spare )?test node "; "")) == $p and .conclusion == "success"))
+      then "passed"
       elif .status != "completed" then "running"
-      elif ($nodes | length) == $want and all($nodes[]; .conclusion == "success") then "passed"
       else "silent" end'
+}
+
+# The id of the newest test-node run of version $1, or nothing.
+test_nodes_run() {
+  gh run list --repo "$(repo)" --workflow release.yml --event workflow_dispatch --limit 50 \
+    --json databaseId,displayTitle \
+    --jq "[ .[] | select(.displayTitle == \"Test nodes $1\") ] | first | .databaseId // empty"
+}
+
+# Cancels the test-node run of version $1 when it has not completed: no rollout reads the nodes of a
+# published version, and one no runner took would fail the run and be retried (ci/release-retry.sh).
+# Never fails its caller, since the version is out either way.
+cancel_test_nodes() {
+  local run status
+  run="$(test_nodes_run "$1")" || run=""
+  [ -n "$run" ] || return 0
+  status="$(gh run view "$run" --repo "$(repo)" --json status --jq .status)" || status=""
+  case "$status" in
+    "" | completed) return 0 ;;
+  esac
+  gh run cancel "$run" --repo "$(repo)" >/dev/null ||
+    echo "release.sh: could not cancel the test-node run $run, which nothing waits for" >&2
 }
 
 cmd_test_nodes() {
   local version run platforms word
   version="$(version_option "$@")"
   fetch
-  platforms="$(git -C "$root" show refs/remotes/origin/main:ci/platforms.json | jq '.platforms | length')"
-  run="$(gh run list --repo "$(repo)" --workflow release.yml --event workflow_dispatch --limit 50 \
-    --json databaseId,displayTitle \
-    --jq "[ .[] | select(.displayTitle == \"Test nodes $version\") ] | first | .databaseId // empty")" ||
-    die "could not list the Release runs"
+  platforms="$(git -C "$root" show refs/remotes/origin/main:ci/platforms.json |
+    jq -c '[.platforms[].platform]')"
+  run="$(test_nodes_run "$version")" || die "could not list the Release runs"
   if [ -z "$run" ]; then
     word=silent
   else
@@ -922,6 +949,7 @@ cmd_publish() {
   if relay_reads_latest; then latest=true; fi
   gh release edit "$tag" --repo "$(repo)" --draft=false --prerelease=false --latest="$latest" >/dev/null
   echo "release.sh: $tag is published, and listed in release/index.json on main" >&2
+  cancel_test_nodes "$version"
   echo "$tag"
 }
 

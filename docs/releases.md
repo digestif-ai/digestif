@@ -649,7 +649,7 @@ is that one commit, built for every platform in one run of the Release workflow
 (`.github/workflows/release.yml`), and a signer only ever signs the manifest that run wrote. The
 platforms a release ships are named once, in `ci/platforms.json`, with the GitHub runner each
 builds on: `darwin-arm64`, `linux-x86_64` and `linux-arm64`. `darwin-arm64` also names
-`retry_runner`, the image a retried attempt asks for (A job no runner took), and `macos_min`, the
+`retry_runner`, the image a retried attempt and the spare test node ask for (A job no runner took), and `macos_min`, the
 oldest macOS a release runs on. The build targets `macos_min` (`MACOSX_DEPLOYMENT_TARGET`) whichever
 image it ran on, and `ci/release-artifact.sh` refuses an executable the archive carries whose `minos`
 is newer: `digestif`, `digestif-update` and the bundled Node.js runtime's `bin/node`.
@@ -777,8 +777,8 @@ GitHub Actions mail is off: a push, tag, dispatch or scheduled run still red fiv
 last attempt, with no retry after it, reaches the owner as one Inbox notice linking that attempt,
 and a retry that comes later takes the notice back (platform's `RedWorkflowRunNotices`). A retried
 attempt files nothing.
-`ci/release.sh build` waits through a retry, and a test node's job restarted this way reads
-`running` until its attempt ends.
+`ci/release.sh build` waits through a retry. A test node does not wait for one: its platform's spare
+node asks the other pool from the start (Test nodes).
 
 It is not a self-hosted Mac: a test node stages each archive on a clean machine the way a member's
 node does, which a kept Mac is not, and the repository is public and builds every pull request, so a
@@ -1135,7 +1135,11 @@ already runs.
 Before a member can get a version, a throwaway node on every platform in `ci/platforms.json` takes
 it the way a member's node does. `ci/release.sh candidate` dispatches main's Release workflow with
 the version, which runs one `test node <platform>` job per platform, each limited to thirty minutes
-and each running `ci/test-node.sh`:
+and each running `ci/test-node.sh`. A platform with a `retry_runner` runs a second, `spare test node
+<platform>`, on that image's pool at the same time (`ci/test-nodes.sh` lists the jobs), because a
+macOS job GitHub finds no runner for waits five minutes for each new try. The first of the two to
+take the version is the platform's yes, and `publish` cancels one still waiting for a runner. Each
+job does this:
 
 1. Install the last published version with its own `digestif service install`, so the service manager
    runs its supervisor: the newest version `release/index.json` on main lists, or the `channel`
@@ -1163,14 +1167,15 @@ starts, serves and updates. It does not prove the version can sync with a circle
 
 `ci/release.sh test-nodes --version <version>` reads what the newest run says:
 
-- `passed`: every platform's job passed, and `publish` runs.
-- `failed`: a node says no: it refused the version or rolled it back, or the version's own supervisor or
+- `passed`: a node of every platform passed and no node is still at work, and `publish` runs. A node
+  no runner has taken is not waited for.
+- `failed`: a node says no, a spare included: it refused the version or rolled it back, or the version's own supervisor or
   update pass did not work. The job's `the version failed on this node` step fails. No member could
   have received it, so the next version is the fix.
 - `silent`: the jobs ended and said nothing about the version: a runner never started on the run's
   last attempt (A job no runner took), a job hit its limit, or a download failed, which fails the job's `this node observed nothing` step instead.
   Running `ci/release.sh candidate` again dispatches again, which is how a job restarts.
-- `running`: it has not finished.
+- `running`: a node is at work, or a platform has no yes yet and the run has not finished.
 
 Nothing else can run these jobs on a real version, so `ci/test-node-rehearsal.sh` runs the same script
 for real, on every platform, against versions built with throwaway keys, including one it must refuse. A pull request touching

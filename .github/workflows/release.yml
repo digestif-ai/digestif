@@ -55,6 +55,7 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       candidate: ${{ steps.plan.outputs.candidate }}
       platforms: ${{ steps.plan.outputs.platforms }}
+      nodes: ${{ steps.plan.outputs.nodes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +99,7 @@ jobs:
             echo "publish=$publish"
             echo "candidate=$CANDIDATE"
             echo "platforms=$(jq -c .platforms ci/platforms.json)"
+            echo "nodes=$(ci/test-nodes.sh)"
           } >> "$GITHUB_OUTPUT"
           echo "Version $version from $GITHUB_SHA; publish: $publish" >> "$GITHUB_STEP_SUMMARY"
 
@@ -334,15 +336,17 @@ jobs:
   # One throwaway node per platform takes the candidate as a member's node would (ci/test-node.sh,
   # docs/releases.md, Test nodes). A run that ends with the refused step failed says the version is
   # bad, and any other way a job ends says nothing about it: `ci/release.sh test-nodes` reads that
-  # difference, and dispatching again is how a silent job is restarted.
+  # difference, and dispatching again is how a silent job is restarted. A platform with a
+  # retry_runner gets a spare node on that image's pool at the same time, and the first of the two to
+  # take the version is the platform's yes (ci/test-nodes.sh).
   test-node:
     needs: plan
     if: needs.plan.outputs.candidate != ''
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
-    name: test node ${{ matrix.platform }}
+        include: ${{ fromJSON(needs.plan.outputs.nodes) }}
+    name: ${{ matrix.name }}
     runs-on: ${{ github.run_attempt > 1 && matrix.retry_runner || matrix.runner }}
     timeout-minutes: 30
     steps:

@@ -262,6 +262,11 @@ bash "$root/ci/install-hosted-test.sh"
 step "release: the retry of a job no runner took"
 bash "$root/ci/release-retry-test.sh"
 
+# Which test nodes a version runs on and what their run says (ci/test-nodes.sh, ci/release.sh
+# test-nodes), against a scratch repository and a fake gh.
+step "release: the test nodes of a version"
+bash "$root/ci/test-nodes-test.sh"
+
 # What's new: the changelog.json a release carries (ci/changelog.sh), against a fixture repository.
 step "release: the changelog a release carries"
 bash "$root/ci/changelog-test.sh"
