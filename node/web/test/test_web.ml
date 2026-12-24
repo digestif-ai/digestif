@@ -17735,12 +17735,8 @@ let adoption_single_credit () =
   let seeded = adoption_seeded n in
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
-  (* The default is off and is not stored. *)
-  Alcotest.(check (option string))
-    "adoption setting default not stored" None
-    (Log.get_config n.log Store.Adoption.k);
-  Alcotest.(check bool) "off" false (Store.Adoption.enabled n.log);
-  (* With the setting off a sent credit writes nothing. *)
+  (* With the setting stored off a sent credit writes nothing (the default is on, DIG-853). *)
+  Store.Adoption.set n.log false;
   let off =
     adoption_draft n pia ~about:note ~quote:"Answer with two times."
       "Ada is adopting your idea: Answer with two times" "Taken in."
@@ -18173,12 +18169,84 @@ let adoption_no_card () =
         (r.to_ = adoption_to seeded [ Keys.public pia.p_identity ])
   | l -> Alcotest.failf "one record, not %d" (List.length l)
 
+(* DIG-853: writing is on by default. A node whose member never chose writes records, also one
+   upgraded from DIG-808's off default, from its first pass on and with no backfill; a member who
+   stored off keeps off. *)
+let adoption_on_by_default () =
+  let credit_to n pia note title =
+    adoption_draft n pia ~about:note ~quote:"Answer with two times."
+      ("Ada is adopting your idea: " ^ title)
+      "Taken in."
+  in
+  (* A new node: nothing stored, and a sent credit writes its record. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  Alcotest.(check (option string))
+    "the default is not stored" None
+    (Log.get_config n.log Store.Adoption.k);
+  Alcotest.(check bool) "on" true (Store.Adoption.enabled n.log);
+  Alcotest.(check int)
+    "sent" 201
+    (adoption_send n (credit_to n pia note "Fresh"));
+  Alcotest.(check (list (pair string (option string))))
+    "the record"
+    [ ("Fresh", Some "Answer with two times.") ]
+    (adoption_pairs n);
+  Alcotest.(check (option string))
+    "still not stored" None
+    (Log.get_config n.log Store.Adoption.k);
+  Alcotest.(check bool)
+    "the time writing was turned on is kept" true
+    (Log.get_config n.log Store.Adoption.k_since <> None);
+  (* A node upgraded from DIG-808's release, its member never having chosen: a credit it signed
+     there, under the off default, left nothing stored. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  Store.Adoption.set n.log false;
+  Alcotest.(check int)
+    "sent" 201
+    (adoption_send n (credit_to n pia note "Before"));
+  Log.unset_config n.log Store.Adoption.k;
+  Alcotest.(check (option string))
+    "nothing stored, as DIG-808 left it" None
+    (Log.get_config n.log Store.Adoption.k_since);
+  Unix.sleepf 0.01;
+  (* The first pass of this release finds writing on: the time is kept, no backfill. *)
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check bool)
+    "the time is kept on the first pass" true
+    (Log.get_config n.log Store.Adoption.k_since <> None);
+  Alcotest.(check int)
+    "no record for a credit signed before" 0
+    (List.length (adoption_own n));
+  Alcotest.(check int)
+    "sent" 201
+    (adoption_send n (credit_to n pia note "After"));
+  Alcotest.(check (list (pair string (option string))))
+    "a record for the credit signed after"
+    [ ("After", Some "Answer with two times.") ]
+    (adoption_pairs n);
+  (* A member who stored off keeps off, on a send and on a pass. *)
+  let n = demo () in
+  let pia = join_peer n "Pia Gale" in
+  let note = adoption_note n pia in
+  Store.Adoption.set n.log false;
+  Alcotest.(check int) "sent" 201 (adoption_send n (credit_to n pia note "Off"));
+  Api.Inbox.write_owed_adoptions (Api.ctx_of n);
+  Alcotest.(check (option string))
+    "off stays stored" (Some "false")
+    (Log.get_config n.log Store.Adoption.k);
+  Alcotest.(check int) "stored off writes none" 0 (List.length (adoption_own n))
+
 let adoption_restart_writes_owed_once () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
   (* A credit signed while writing was off, then the setting found on with a time before it:
      the state a crash between the signing and its records leaves. *)
+  Store.Adoption.set n.log false;
   let id =
     adoption_draft n pia ~about:note ~quote:"Answer with two times."
       "Ada is adopting your idea: Kept" "Taken in."
@@ -18199,6 +18267,7 @@ let adoption_restart_writes_owed_once () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
+  Store.Adoption.set n.log false;
   let id =
     adoption_draft n pia ~about:note "Ada is adopting your idea: Old"
       "Taken in."
@@ -18389,6 +18458,8 @@ let adoption_orphan_row_rewritten () =
   let n = demo () in
   let pia = join_peer n "Pia Gale" in
   let note = adoption_note n pia in
+  (* The credit is signed while writing is off, so only the row added below names it. *)
+  Store.Adoption.set n.log false;
   let id =
     adoption_draft n pia ~about:note "Ada is adopting your idea: Kept"
       "Taken in."
@@ -21332,6 +21403,8 @@ let () =
             adoption_readers_still_admitted;
           Alcotest.test_case "adoption records: a reader with no card" `Quick
             adoption_no_card;
+          Alcotest.test_case "adoption records: on by default" `Quick
+            adoption_on_by_default;
           Alcotest.test_case "adoption records: a restart writes owed ones once"
             `Quick adoption_restart_writes_owed_once;
           Alcotest.test_case "adoption records: practice credits" `Quick
