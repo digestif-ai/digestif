@@ -40,7 +40,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 
-# A gh holding one test-node run, $GH_RUN as `gh run view` gives it, of version 0.2.0, and that
+# A gh holding one test-node run, $GH_RUN as {status, jobs} with the jobs as GitHub's API gives them, of version 0.2.0, and that
 # version's prerelease.
 mkdir -p "$tmp/bin"
 export GH_LOG="$tmp/gh.log" GH_RUN="$tmp/run.json"
@@ -59,6 +59,7 @@ done
 case "$args" in
   "run list "*) jq -r "$filter" <<<'[{"databaseId":7,"displayTitle":"Test nodes 0.2.0"}]' ;;
   "run view 7 "*) jq -r "$filter" "$GH_RUN" ;;
+  "api --paginate repos/"*"/actions/runs/7/jobs?"*) jq -r "$filter" "$GH_RUN" ;;
   "run cancel 7 "*) [ "${GH_CANCEL:-}" != fail ] ;;
   "release view "*isDraft,isPrerelease*) echo prerelease ;;
   "release view "*assets*) echo manifest.sig.json ;;
@@ -91,9 +92,11 @@ git -C "$repo" commit --quiet -m "the code"
 git -C "$repo" tag v0.2.0
 git -C "$repo" push --quiet origin HEAD:main refs/tags/v0.2.0
 
-# A run in status $1 with the jobs after it, each `name|status|conclusion[|no|unobserved|limit]`: `no`
+# A run in status $1 with the jobs after it, each `name|status|conclusion[|no|unobserved|limit|stepless]`: `no`
 # is a node that says the version failed, `unobserved` one that started and saw nothing, `limit` one
-# that started and hit its time limit. A job no runner took has no steps, as GitHub gives it.
+# that started and hit its time limit, `stepless` one a runner took that ended before its first step
+# was recorded. A job no runner took has no steps and no runner, as GitHub gives it: runner_id is null
+# while it waits and 0 once it ended.
 run_is() {
   local status="$1"
   shift
@@ -106,7 +109,11 @@ run_is() {
             { name: "this node observed nothing", conclusion: "failure" } ]
         elif .[3] == "limit" then [ { name: "the node takes 0.2.0", conclusion: "cancelled" } ]
         elif .[2] == "success" or .[1] == "in_progress" then [ { name: "Set up job", conclusion: "success" } ]
-        else [] end)
+        else [] end),
+      runner_id: (
+        if .[3] or .[2] == "success" or .[1] == "in_progress" then 1000013142
+        elif .[1] == "completed" then 0
+        else null end)
     }' | jq -s --arg status "$status" '{ status: $status, jobs: . }' >"$GH_RUN"
 }
 said() {
@@ -136,6 +143,10 @@ run_is completed "$plan" "$linux" "$mac|completed|failure|unobserved" "$spare|co
 said silent 75 "a node that started and observed nothing, beside a spare's yes"
 run_is completed "$plan" "$linux" "$mac|completed|success" "$spare|completed|cancelled|limit"
 said silent 75 "a spare that started and hit its limit, beside the node's yes"
+run_is completed "$plan" "$linux" "$mac|completed|failure|stepless" "$spare|completed|success"
+said silent 75 "a node that started and ended before its first step, beside a spare's yes"
+run_is in_progress "$plan" "$linux" "$mac|completed|success" "$spare|queued||stepless"
+said running 75 "a node a runner took whose first step is still to come"
 run_is in_progress "$plan" "$linux" "$mac|completed|failure|unobserved" "$spare|queued|"
 said running 75 "a node that observed nothing while the spare waits"
 run_is in_progress "$plan" "$linux" "$mac|queued|" "$spare|queued|"

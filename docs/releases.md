@@ -1171,7 +1171,8 @@ starts, serves and updates. It does not prove the version can sync with a circle
 `ci/release.sh test-nodes --version <version>` reads what the newest run says:
 
 - `passed`: a node of every platform passed and so did every node that started, and `publish` runs. A
-  node no runner has taken is not waited for.
+  node no runner has taken is not waited for: GitHub names no runner on its job. One a runner took is
+  a node that started, even when it ended before its first step.
 - `failed`: a node says no, a spare included: it refused the version or rolled it back, or the version's own supervisor or
   update pass did not work. The job's `the version failed on this node` step fails. No member could
   have received it, so the next version is the fix.

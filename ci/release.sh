@@ -744,26 +744,37 @@ cmd_candidate() {
   echo "$tag"
 }
 
-# The word for the newest test-node run of the version, from the run's jobs as `gh run view` gives
-# them on stdin, for $1, the platforms as a JSON array of names. A platform's nodes are its
+# The word for the newest test-node run of the version, from the run as test_nodes_read gives it on
+# stdin, for $1, the platforms as a JSON array of names. A platform's nodes are its
 # `test node <platform>` job and, where it has one, its `spare test node <platform>`: one of them
 # succeeding is the platform's yes, and a node no runner has taken is not waited for once the other
 # said yes. The version `failed` only through the step the workflow runs on a node's no, whichever
 # node it is. A node that has started is always heard out: one that ended with neither a yes nor a no
 # (its limit, a trial with no verdict, a download) keeps the run from passing whatever the other
-# said, since a version that hangs on one image ends that way. A job no runner took has no steps.
+# said, since a version that hangs on one image ends that way. A job no runner took has runner_id 0 (null
+# while it waits) and no steps; no steps alone does not say so, since a runner can take a job and end
+# before its first step is recorded.
 test_nodes_verdict() {
   jq -r --argjson platforms "$1" '
     [ .jobs[] | select(.name | test("^(spare )?test node ")) ] as $nodes
     | if any($nodes[]; any(.steps[]?; .name == "the version failed on this node" and .conclusion == "failure"))
       then "failed"
       elif any($nodes[]; .status == "in_progress") then "running"
-      elif all($nodes[]; .conclusion == "success" or (.steps // []) == [])
+      elif all($nodes[]; .conclusion == "success" or ((.runner_id // 0) == 0 and (.steps // []) == []))
         and all($platforms[]; . as $p
           | any($nodes[]; (.name | sub("^(spare )?test node "; "")) == $p and .conclusion == "success"))
       then "passed"
       elif .status != "completed" then "running"
       else "silent" end'
+}
+
+# Run $1 as {status, jobs}, the jobs being its latest attempt's as GitHub's API gives them: `gh run
+# view` leaves out runner_id. The status is read first, so a completed run's jobs have all ended.
+test_nodes_read() {
+  local status jobs
+  status="$(gh run view "$1" --repo "$(repo)" --json status --jq .status)" || return 1
+  jobs="$(gh api --paginate "repos/$(repo)/actions/runs/$1/jobs?per_page=100" --jq '.jobs[]')" || return 1
+  jq -s --arg status "$status" '{ status: $status, jobs: . }' <<<"$jobs"
 }
 
 # The id of the newest test-node run of version $1, or nothing.
@@ -789,7 +800,7 @@ cancel_test_nodes() {
 }
 
 cmd_test_nodes() {
-  local version run platforms word
+  local version run read platforms word
   version="$(version_option "$@")"
   fetch
   platforms="$(git -C "$root" show refs/remotes/origin/main:ci/platforms.json |
@@ -798,7 +809,8 @@ cmd_test_nodes() {
   if [ -z "$run" ]; then
     word=silent
   else
-    word="$(gh run view "$run" --repo "$(repo)" --json status,jobs | test_nodes_verdict "$platforms")"
+    read="$(test_nodes_read "$run")" || die "could not read the test-node run $run"
+    word="$(test_nodes_verdict "$platforms" <<<"$read")"
   fi
   echo "$word"
   case "$word" in
