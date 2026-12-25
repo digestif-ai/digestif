@@ -344,7 +344,7 @@ cmd_build_state() {
 # Waits for the Release workflow's run on the tag $1; fails unless it publishes, and exits 75 when $2,
 # the minutes `--wait` gave, is not empty and the run outlasts it. The version is built
 # once the run's publish job passed, whatever the run says: one that ended the slower of two pools'
-# jobs concludes `cancelled` (docs/releases.md, Two pools at once). A failed attempt that
+# jobs concludes `cancelled` or `failure` (docs/releases.md, Two pools at once). A failed attempt that
 # .github/workflows/release-retry.yml re-runs (ci/release-retry.sh: every failure a job no hosted
 # runner took) is waited through, since the run goes on under its next attempt.
 #

@@ -809,7 +809,8 @@ nobody waits on it, and it would only take hosted Macs from a version.
 - **A failure still fails the release.** `settle builds` and `settle checks` pass over a job only when no
   runner took it or the other pool's ended it. A job that failed for any other reason fails the
   release whatever its twin did. That red can wait for the twin to end.
-- **The run concludes `cancelled`.** GitHub says so of any run holding a cancelled job, published or not.
+- **The run concludes `cancelled` or `failure`, published or not.** GitHub gives a run holding a
+  cancelled job either one.
   `ci/release.sh build` therefore reads the run's `publish` job and returns once it passed.
 - **When neither pool had a runner**, the run is retried as above, each job asking the pool its twin asked
   before. Once the builds are settled the retry starts from `settle builds`, so only the checks and

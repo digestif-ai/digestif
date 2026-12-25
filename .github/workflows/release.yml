@@ -118,7 +118,7 @@ jobs:
   # needs. `settle builds` then judges how every job ended and names the one archive per platform
   # that every later job takes. The check does the same.
   #
-  # A run that ended a job this way concludes `cancelled` though it published: `publish` having
+  # A run that ended a job this way concludes `cancelled` or `failure` though it published: `publish` having
   # passed is what says the version is built (ci/release.sh build). Every job after a pair says
   # !cancelled(), since a job is skipped by default when one before it was cancelled.
   build:
