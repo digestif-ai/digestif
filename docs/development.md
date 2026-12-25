@@ -19,7 +19,7 @@
 | `ci/release-artifact.sh` | Builds this platform's release archive for the version the checkout is (docs/releases.md, Cutting a release). |
 | `ci/version.sh` | The version a checkout builds: the release tag on HEAD, or 0.0.0. |
 | `ci/release-paths` | What a release archive is built from; a commit touching none of it is not a new version. |
-| `ci/release.sh` | The release command a rollout runs: `build`, `changed`, `signatures`, `candidate`, `test-nodes`, `publish`, `channel`, `drop`. |
+| `ci/release.sh` | The release command a rollout runs: `build`, `build-state`, `changed`, `signatures`, `candidate`, `test-nodes`, `publish`, `channel`, `drop`. |
 | `ci/release-linux.sh` | Builds this machine's Linux release archive inside an Alpine container, with static binaries. |
 | `ci/pull-image.sh` | Pulls a container image for `ci/release-linux.sh` and `ci/release-check.sh`, stopping a stalled pull and starting it again. |
 | `ci/release-check.sh` | Stages a built archive on a clean machine the way a node stages a release. |
