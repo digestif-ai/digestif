@@ -780,9 +780,11 @@ A runner label is matched by all of its labels, never by any, so one job cannot 
 GitHub Actions mail is off: a push, tag, dispatch or scheduled run still red five minutes after its
 last attempt, with no retry after it, reaches the owner as one Inbox notice linking that attempt,
 and a retry that comes later takes the notice back (platform's `RedWorkflowRunNotices`). A retried
-attempt files nothing. Neither does a run that concludes `cancelled`, and a version's run holding a
-cancelled job concludes that even when it failed (Two pools at once), so its failure reaches nobody as
-a notice: `ci/release.sh build-state` is what answers `failed` for it.
+attempt files nothing. A run that concludes `cancelled`, as a version's run holding a cancelled job can
+whether it published or failed (Two pools at once), is judged by its jobs after the same five minutes:
+it files the notice when one of them failed (`failure`, `timed_out` or `startup_failure`), and nothing
+when none did. A version that failed holds a red job, the one that failed or the `settle` or `publish`
+job after it, so its failure reaches the owner.
 `ci/release.sh build` waits through a retry. With `--wait MINUTES` it exits 75 when the run outlasts
 that, and `ci/release.sh build-state --version X.Y.Z` says later whether the run is `building`,
 `built` or `failed`: a rollout gives its turn up to the next version while a run waits for a Mac. A test node does not wait for one: its platform's spare
