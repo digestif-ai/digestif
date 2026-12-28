@@ -2,7 +2,7 @@
 #
 # Tests ci/release-retry.sh against a fake `gh` answering from fixture files: a run whose only
 # failed and cancelled jobs carry the not-acquired annotation is re-run, and only under `rerun`; a
-# run with one job that failed for another reason, a run on its third attempt, and a run with no
+# run with one job that failed for another reason, a step on its third attempt, and a run with no
 # failed job are left as they stand; a failed API read exits non-zero. ci/build.slow.sh runs it; it
 # needs bash and jq and no network.
 
@@ -86,7 +86,7 @@ expect "retry: build darwin-arm64, test node darwin-arm64" rerun 100 1
 [ "$(posts)" = "repos/$repo/actions/runs/100/rerun-failed-jobs" ] || fail "rerun posted: $(posts)"
 : >"$tmp/posts"
 
-# The second attempt is retried once more, the third never.
+# Builds still unsettled: the second attempt is retried once more, the third never.
 jobs 100 2 '{"jobs":[
   {"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},
   {"id":12,"name":"test node darwin-arm64","conclusion":"success"}]}'
@@ -145,6 +145,23 @@ jobs 214 2 '{"jobs":[
 expect "retry: check darwin-arm64" rerun 214 2
 [ "$(posts)" = "repos/$repo/actions/jobs/6/rerun" ] || fail "the second rerun posted: $(posts)"
 : >"$tmp/posts"
+# The builds' attempts are not the checks': a build that got its Mac on the third attempt leaves the
+# check three of its own, and no more.
+settled='{"id":7,"name":"settle builds","conclusion":"success"},{"id":12,"name":"check darwin-arm64","conclusion":"cancelled"}'
+jobs 215 1 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},{"id":13,"name":"settle builds","conclusion":"failure"}]}'
+jobs 215 2 '{"jobs":[{"id":11,"name":"build darwin-arm64","conclusion":"cancelled"},{"id":13,"name":"settle builds","conclusion":"failure"}]}'
+jobs 215 3 "{\"jobs\":[{\"id\":1,\"name\":\"build darwin-arm64\",\"conclusion\":\"success\"},$settled]}"
+expect "retry: check darwin-arm64" rerun 215 3
+[ "$(posts)" = "repos/$repo/actions/jobs/7/rerun" ] || fail "the check's first retry posted: $(posts)"
+: >"$tmp/posts"
+jobs 215 4 "{\"jobs\":[$settled]}"
+expect "retry: check darwin-arm64" decide 215 4
+jobs 215 5 "{\"jobs\":[$settled]}"
+expect "final: attempt 5 is the last this retries" rerun 215 5
+# Builds that settled on the first attempt leave the check that attempt and two more.
+jobs 214 3 "{\"jobs\":[$settled]}"
+expect "final: attempt 3 is the last this retries" rerun 214 3
+[ -z "$(posts)" ] || fail "a check out of attempts was re-run: $(posts)"
 # A newer run of the workflow's own concurrency group ended this one: not a pool's doing.
 annotations 16 '[{"message":"Canceling since a higher priority waiting request for release-refs/pull/3/merge-build exists"}]'
 jobs 212 1 '{"jobs":[

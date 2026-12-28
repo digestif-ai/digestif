@@ -1,6 +1,7 @@
 # Re-runs a failed Release run whose only failures are jobs GitHub never started for lack of a
-# hosted runner, at most twice (ci/release-retry.sh; docs/releases.md, A job no runner took). A job
-# that failed for any other reason is never retried, so a real red still fails.
+# hosted runner, at most twice for the builds and twice for the checks (ci/release-retry.sh;
+# docs/releases.md, A job no runner took). A job that failed for any other reason is never retried,
+# so a real red still fails.
 #
 # A workflow_run workflow runs main's copy of this file and of ci/, never a pull request's, so a
 # fork's pull request cannot change what runs here with this token; it reads only ids from the

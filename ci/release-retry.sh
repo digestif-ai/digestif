@@ -11,8 +11,10 @@
 #
 # REPO is owner/name, RUN the run's id and ATTEMPT the attempt that completed. A run is retried only
 # when every job of that attempt that ended neither success nor skipped carries the annotation, and
-# only while ATTEMPT is below 3: two retries, then the run fails as it stands. A job that failed for
-# any other reason is never retried, so a real red still fails. Two kinds of job are passed over: one
+# only while the step it stopped in has had fewer than three attempts: the builds count from the run's
+# first, and the checks from the attempt whose `settle builds` first passed, so a build that waited
+# for a Mac takes no try from the check. Then the run fails as it stands. A job that failed for any
+# other reason is never retried, so a real red still fails. Two kinds of job are passed over: one
 # the run ended itself because the other pool's passed first, and a `settle` job, whose failure only
 # repeats how the jobs it judges ended (docs/releases.md, Two pools at once). A run whose publish
 # passed is never retried, since publishing again drops every signature on the draft. It reads
@@ -24,6 +26,7 @@ set -euo pipefail
 # shellcheck source=ci/release-jobs.sh
 . "$(dirname "${BASH_SOURCE[0]}")/release-jobs.sh"
 
+# Of each step, the builds and the checks.
 max_attempts=3
 
 die() {
@@ -31,10 +34,20 @@ die() {
   exit 2
 }
 
+# The attempt the step run $2 stopped in began at: the one whose `settle builds` first passed, or 1
+# while none has.
+step_began() {
+  local passed
+  passed="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
+    --jq '.jobs[] | select(.name == "settle builds" and .conclusion == "success") | (.run_attempt // 1)')" || return 1
+  sort -n <<<"${passed:-1}" | sed -n 1p
+}
+
 decide() {
-  local repo="$1" run="$2" attempt="$3" jobs id conclusion name why failed="" names=""
+  local repo="$1" run="$2" attempt="$3" began jobs id conclusion name why failed="" names=""
   [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || die "attempt $attempt is not a number"
-  if [ "$attempt" -ge "$max_attempts" ]; then
+  began="$(step_began "$repo" "$run")" || die "could not list the jobs of run $run"
+  if [ "$((attempt - began + 1))" -ge "$max_attempts" ]; then
     echo "final: attempt $attempt is the last this retries"
     return
   fi

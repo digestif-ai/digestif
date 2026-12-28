@@ -771,8 +771,9 @@ minutes with the annotation `The job was not acquired by Runner of type hosted e
 attempts`, and the run fails though nothing in the code is wrong. When a Release run fails,
 `.github/workflows/release-retry.yml` runs `ci/release-retry.sh`, which reads the attempt's jobs and
 each failed or cancelled job's annotations, and re-runs the run's failed jobs when every one of them
-carries that annotation, while the attempt is below the third: two retries, then the run fails as it
-stands. A job that failed for any other reason is never retried, so a real red still fails.
+carries that annotation. The builds have three attempts, and the checks three of their own, counted
+from the attempt whose `settle builds` first passed; then the run fails as it stands. A job that failed for any
+other reason is never retried, so a real red still fails.
 Each acquisition GitHub gives up on costs fifteen minutes, so the first attempt asks for `macos-26`,
 the image `macos-latest` names and the largest hosted macOS pool, and a retried attempt asks for the
 platform's `retry_runner`, `macos-15`, another image's pool (`runs-on` reads `github.run_attempt`).
@@ -822,7 +823,8 @@ nobody waits on it, and it would only take hosted Macs from a version.
   `ci/release.sh build` therefore reads the run's `publish` job and returns once it passed.
 - **When neither pool had a runner**, the run is retried as above, each job asking the pool its twin asked
   before. Once the builds are settled the retry starts from `settle builds`, so only the checks and
-  what follows them run again. A run that published is never retried: publishing again drops the draft's signatures.
+  what follows them run again. GitHub looks for a runner when a job is queued and again five and ten
+  minutes later, so a retry queued the moment a job is given up on can get a Mac within seconds. A run that published is never retried: publishing again drops the draft's signatures.
 
 It is not a self-hosted Mac: a test node stages each archive on a clean machine the way a member's
 node does, which a kept Mac is not, and the repository is public and builds every pull request, so a
