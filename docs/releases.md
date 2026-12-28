@@ -911,13 +911,21 @@ and `relay/src/install-template.ts` together.
 ## Signing a release
 
 Every signature is a signer's own act, made with `digestif-update sign --next`; nothing signs
-unattended. When a version waits, the fleet asks each signer: Mike through one Inbox request per
-waiting version, Roman through the sign issue on this repository. Mike's request names the command,
-`digestif-update sign --next` (`s` to sign, `d` to drop), and carries idempotent's signing check's
-reading of the version: the answer it recommends, the result of each of its three checks (the
-update path, relay migrations and trust rules; integrity; provenance), what landed and the diff.
-The reading signs nothing. The request closes by itself once the version is signed or a newer one
-replaces it.
+unattended. While a version waits, the fleet asks each signer who has not signed it, in one item per
+signer that covers both lines, the node and the relay:
+
+- **Mike** has his in his Inbox.
+- **Roman** is mailed by Athena, in her own name. The mail carries the whole request.
+
+The item names the command, `digestif-update sign --next` (`s` to sign, `d` to drop), and carries
+idempotent's signing check's reading of each waiting version: the answer it recommends, the result of
+each of its three checks (the update path, relay migrations and trust rules; integrity; provenance),
+what landed and the diff. The reading signs nothing.
+
+A newer version edits the item and sends no new mail. Athena reminds Roman three days after the
+first mail and tells Mike at seven days, once each. A reply closes nothing; a signature or a drop
+does. A recall another signer made, and a published file that does not match what was signed, are
+mailed to Roman at once.
 
 A signer signs with one command, the same every time, from the `digestif-update` their own node
 holds, which the install puts on PATH (The commands on PATH). With the key downloaded from

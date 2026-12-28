@@ -23,7 +23,7 @@ signs a version with `digestif-update sign --next`, which reads the key from the
 or from a hidden prompt the signer pastes it into, into memory only, shows every commit the version adds, and asks before it signs
 ([docs/releases.md](docs/releases.md), Signing a release). Either signer may instead drop a waiting
 version there, which deletes its draft and every signature on it. Nothing signs unattended: a
-signer is asked when a version waits (Mike in his Inbox, Roman on the sign issue) and signs it
+signer is asked when a version waits (Mike in his Inbox, Roman by mail from Athena) and signs it
 themselves with `digestif-update sign --next`. idempotent's signing check reads each waiting version
 for the signer, and its reading signs nothing ([docs/releases.md](docs/releases.md), Signing a
 release).
