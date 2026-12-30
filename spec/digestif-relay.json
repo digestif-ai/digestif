@@ -1,5 +1,6 @@
 {
   "name": "digestif-relay",
+  "attributes": { "service": { "kind": "internal" } },
   "description": "The Digestif relay: a mailbox that mirrors every circle it hosts, each at its own address, <base>/c/<the 64 hex digits of its root>, under which every circle route below lives; the home circle also answers them unprefixed (docs/protocol.md, Hosted circles). It accepts signed envelopes from admitted keys and serves them by cursor. It checks envelopes and need not read a body. Every request but GET /v0/version, GET /v0/relay and a root's bootstrap append is signed by a device key and carries the Digestif-Key, Digestif-Timestamp, Digestif-Nonce and Digestif-Signature headers (on the bootstrap read, GET /v0/invites/:invite_key, Digestif-Key is the invite key); see docs/protocol.md for canonical encoding, hashing, request signing and the admission fold.",
   "info": {
     "license": {
