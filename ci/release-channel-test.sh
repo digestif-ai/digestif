@@ -7,7 +7,8 @@
 # branch too only while no version the branch names that reads main is unrecalled and verifies under
 # the channel's trust, refuses a draft's own digestif-update once every listed version is recalled,
 # and trims the list to the seven newest with their recalls; `drop` deletes a prerelease no list
-# names and keeps one that main or the branch lists; `channel`
+# names and keeps one that main or the branch lists, and of a publish and a drop that overlap only
+# one goes through; `channel`
 # and `feed` read main's list with the branch's take-backs; `build --changelog` writes the ledger as
 # the message of an annotated tag; every commit it writes carries the release's own identity on a
 # machine whose git has none. ci/build.slow.sh runs it; it needs git and jq and no network.
@@ -71,7 +72,10 @@ case "$1 $2" in
     printf '{"format":"digestif-release-v1","version":"%s"}\n' "${tag#v}" >"$dir/manifest.json"
     printf '{"signatures":[]}\n' >"$dir/manifest.sig.json"
     ;;
-  "release edit" | "release delete") ;;
+  "release edit") ;;
+  "release delete")
+    # GH_ON_DELETE is run as the release is deleted, so a test can put a publish there.
+    [ -z "${GH_ON_DELETE:-}" ] || (hook="$GH_ON_DELETE"; unset GH_ON_DELETE; "$hook") ;;
   "run list")
     # The Release run on a tag, as GH_RUNS says: `none`, `fail` (gh's own error), `running` or
     # `passed`, `publishing` (still running, its publish job passed), `cancelled` or
@@ -471,6 +475,45 @@ drop 0.1.1 || fail "drop of a version the branch lists: $(cat "$tmp/stderr")"
 expect "" "$(deleted)" "drop keeps a prerelease the branch alone lists"
 grep -q "the channel branch's index.json lists, which only a recall undoes" "$tmp/stderr" ||
   fail "drop does not say the branch lists it: $(cat "$tmp/stderr")"
+
+# A publish that overlaps a drop. Once the drop has the version's claim, a publish running before the
+# release is gone lists nothing; once a publish has it, a drop that read the lists before deletes
+# nothing. ISS-530423
+commit "code for 0.2.14"
+tag v0.2.14
+cat >"$tmp/publish-during-drop" <<EOF
+#!/usr/bin/env bash
+code=0
+"$repo/ci/release.sh" publish --version 0.2.14 >/dev/null 2>"$tmp/overlap.err" || code=\$?
+echo "\$code" >"$tmp/overlap.code"
+EOF
+chmod 755 "$tmp/publish-during-drop"
+GH_ON_DELETE="$tmp/publish-during-drop" drop 0.2.14 || fail "drop beside a publish: $(cat "$tmp/stderr")"
+expect v0.2.14 "$(deleted)" "the drop that has the claim deletes the release"
+expect false "$(main_index | jq 'any(.releases[]; .version == "0.2.14")')" "main lists no version a drop has"
+expect 1 "$(cat "$tmp/overlap.code")" "a publish of a version a drop has"
+grep -q 'v0.2.14 was dropped, so it is not listed' "$tmp/overlap.err" ||
+  fail "publish does not say the version was dropped: $(cat "$tmp/overlap.err")"
+drop 0.2.14 || fail "a drop run again: $(cat "$tmp/stderr")"
+expect v0.2.14 "$(deleted)" "a drop run again finishes the delete"
+
+commit "code for 0.2.15"
+tag v0.2.15
+release publish --version 0.2.15 >/dev/null || fail "publish of 0.2.15: $(cat "$tmp/stderr")"
+expect "$(git -C "$tmp/origin.git" log -1 --format=%H --grep='^Publish 0.2.15$' main)" \
+  "$(git -C "$tmp/origin.git" rev-parse refs/release-claims/v0.2.15)" "a publish claims its version"
+# The lists as a drop that read them before that publish saw them.
+commit "nothing"
+jq '.releases |= map(select(.version != "0.2.15"))' "$repo/release/index.json" >"$repo/release/index.json.next"
+mv "$repo/release/index.json.next" "$repo/release/index.json"
+commit "the list before 0.2.15"
+drop 0.2.15 || fail "drop of a version a publish has: $(cat "$tmp/stderr")"
+expect "" "$(deleted)" "drop keeps a release a publish has"
+grep -q 'a publish of v0.2.15 has listed it' "$tmp/stderr" ||
+  fail "drop does not say a publish has it: $(cat "$tmp/stderr")"
+# A publish run again keeps the claim it has.
+release publish --version 0.2.15 >/dev/null || fail "publish of 0.2.15 again: $(cat "$tmp/stderr")"
+expect true "$(main_index | jq 'any(.releases[]; .version == "0.2.15")')" "a publish run again lists its version"
 
 # A list that cannot be read is never "not listed": the branch's, then main's.
 unreadable_drop() {

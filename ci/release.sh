@@ -84,7 +84,10 @@
 #       published version, which only a recall undoes, is left as it is, and so is one that
 #       release/index.json on main or the channel branch lists, whatever GitHub marks it: a publish
 #       lists a version before it clears the prerelease flag. So is an absent one. All succeed.
-#       Exits 75, deleting nothing, when either list could not be read.
+#       A version is published or dropped, never both: whichever of the two makes the version's
+#       claim (claim_ref) on origin first has it, so a publish running at the same time either keeps
+#       the release or lists nothing.
+#       Exits 75, deleting nothing, when either list or the claim could not be read.
 #
 # The relay line (docs/releases.md, Relay releases) is tagged relay-v<MAJOR.MINOR.PATCH> and never
 # names a node version; pushing a relay tag starts the Relay release workflow
@@ -133,7 +136,7 @@ die() {
   exit 1
 }
 usage() {
-  sed -n '2,116p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,122p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -625,13 +628,49 @@ channel_commit() {
   die "could not push to $channel_branch"
 }
 
+# The ref on origin that says what became of the version $1: made once, by the push that lists it on
+# main (it names that commit) or by `drop` before it deletes the release (it names dropped_claim's
+# blob). Each makes it only while it does not exist, so a publish and a drop that overlap cannot both
+# go through. It is neither a branch nor a tag, so it starts no workflow. ISS-530423
+claim_ref() {
+  echo "refs/release-claims/v$1"
+}
+
+# The object a dropped version's claim names, the same one for every version.
+dropped_claim() {
+  echo dropped | git -C "$root" hash-object -w --stdin
+}
+
+# The object the claim of the version $1 names on origin now, or nothing when it has none.
+claim_read() {
+  local line
+  line="$(git -C "$root" ls-remote origin "$(claim_ref "$1")")" ||
+    unread "could not read the claim of $1"
+  echo "${line%%[[:space:]]*}"
+}
+
+# Pushes the commit checked out at $2 to main, making the claim of the version $1 in the same atomic
+# push unless an earlier publish of it did. Stops the run when the version was dropped.
+push_listing() {
+  local version="$1" wt="$2" ref claim dropped
+  ref="$(claim_ref "$version")"
+  claim="$(claim_read "$version")" || exit $?
+  dropped="$(dropped_claim)" || die "could not write the dropped claim"
+  case "$claim" in
+    "") git -C "$wt" push --quiet --atomic --force-with-lease="$ref:" origin \
+      "HEAD:refs/heads/main" "HEAD:$ref" ;;
+    "$dropped") die "v$version was dropped, so it is not listed; cut the next version" ;;
+    *) git -C "$wt" push --quiet origin "HEAD:refs/heads/main" ;;
+  esac
+}
+
 # Runs `$@ <worktree>` on a worktree of origin/main and pushes what it changed under release/ as one
-# commit on main titled $message; a push that lost a race starts again from main's new head, as
-# Land pushes main. A commit touching only release/ is no new code: ci/release-paths and
+# commit on main titled $message, claiming the version $2 (push_listing); a push that lost a race
+# starts again from main's new head, as Land pushes main. A commit touching only release/ is no new code: ci/release-paths and
 # ci/relay-release-paths name none of it, so its rollout tags nothing.
 main_commit() {
-  local message="$1" attempt wt head
-  shift
+  local message="$1" version="$2" attempt wt head
+  shift 2
   for attempt in 1 2 3; do
     git -C "$root" fetch --quiet --force origin main:refs/remotes/origin/main ||
       die "could not fetch main"
@@ -646,11 +685,11 @@ main_commit() {
       return
     fi
     git "${release_identity[@]}" -C "$wt" commit --quiet -m "$message"
-    if git -C "$wt" push --quiet origin "HEAD:refs/heads/main"; then
+    if push_listing "$version" "$wt"; then
       echo "release.sh: $message on main at $(git -C "$wt" rev-parse HEAD)" >&2
       return
     fi
-    echo "release.sh: main moved during attempt $attempt; trying again" >&2
+    echo "release.sh: main or the claim of $version moved during attempt $attempt; trying again" >&2
   done
   die "could not push to main"
 }
@@ -1019,7 +1058,7 @@ cmd_publish() {
     die "could not download the manifest and signatures of $tag"
   local both=false
   if branch_wants "$version" "$dir"; then both=true; fi
-  main_commit "Publish $version" publish_main "$version"
+  main_commit "Publish $version" "$version" publish_main "$version"
   [ "$both" = false ] || channel_commit "Publish $version" publish_branch "$version" "$dir/listed"
   latest=false
   if relay_reads_latest; then latest=true; fi
@@ -1054,6 +1093,19 @@ listed_on() {
   done
 }
 
+# Makes the claim of the version $1 a drop's, before its release is deleted. Answers no when a publish
+# has it, which lists the version whatever a list read before said.
+claim_drop() {
+  local ref dropped claim
+  ref="$(claim_ref "$1")"
+  dropped="$(dropped_claim)" || die "could not write the dropped claim"
+  git -C "$root" push --quiet --force-with-lease="$ref:" origin "$dropped:$ref" && return 0
+  # Refused, or made by a push that answered an error: what origin holds says which.
+  claim="$(claim_read "$1")" || exit $?
+  [ -n "$claim" ] || unread "could not claim $1 to drop it"
+  [ "$claim" = "$dropped" ]
+}
+
 cmd_drop() {
   local version tag state listed
   version="$(version_option "$@")"
@@ -1070,6 +1122,10 @@ cmd_drop() {
       listed="$(listed_on "$version")"
       if [ -n "$listed" ]; then
         echo "release.sh: $tag is a $state release that $listed lists, which only a recall undoes; nothing is dropped" >&2
+        return
+      fi
+      if ! claim_drop "$version"; then
+        echo "release.sh: a publish of $tag has listed it, which only a recall undoes; nothing is dropped" >&2
         return
       fi
       gh release delete "$tag" --repo "$(repo)" --yes >/dev/null || die "could not delete the release $tag"

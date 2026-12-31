@@ -1258,6 +1258,13 @@ on main or `index.json` on the channel branch lists, though GitHub still marks i
 which list names it, deletes nothing and succeeds; it exits 75, deleting nothing, when either list
 could not be read.
 
+A publish and a drop of one version can run at once on two machines, so each version has one claim,
+the ref `refs/release-claims/v<version>`, which is made once and never moved. `publish` makes it in the same
+atomic push that lists the version on main, and `drop` makes it before it deletes the release. The
+first to make it has the version: a `drop` that finds a publish's claim deletes nothing and
+succeeds, and a `publish` that finds a drop's lists nothing and fails. A dropped version is never
+published, even when its release is built again: cut the next version.
+
 ## A recall
 
 A recall is one signer's signed statement that a published version is bad. It names one version and
