@@ -79,9 +79,12 @@
 #       signer has not signed, and 75 when the announcement is held because a relay does not know
 #       relay_release yet (the one line it prints says what to run again).
 #   ci/release.sh drop --version X.Y.Z
-#       Delete the release while it is a draft or a prerelease (the tag stays): what a superseded or
-#       canceled rollout, and a test node's no, leave behind. A published version, which only a
-#       recall undoes, and an absent one are left as they are, and both succeed.
+#       Delete the release while it is a draft or a prerelease that no release list names (the tag
+#       stays): what a superseded or canceled rollout, and a test node's no, leave behind. A
+#       published version, which only a recall undoes, is left as it is, and so is one that
+#       release/index.json on main or the channel branch lists, whatever GitHub marks it: a publish
+#       lists a version before it clears the prerelease flag. So is an absent one. All succeed.
+#       Exits 75, deleting nothing, when either list could not be read.
 #
 # The relay line (docs/releases.md, Relay releases) is tagged relay-v<MAJOR.MINOR.PATCH> and never
 # names a node version; pushing a relay tag starts the Relay release workflow
@@ -1026,8 +1029,33 @@ cmd_publish() {
   echo "$tag"
 }
 
+# Prints where the version $1 is listed, main's release/index.json or the channel branch's
+# index.json, and nothing when neither lists it. Exits 75 when either list could not be read. Called
+# in a $(...), which set -e does not reach into, so each read says its own failure.
+listed_on() {
+  local version="$1" head at answer
+  git -C "$root" fetch --quiet --force origin main:refs/remotes/origin/main ||
+    unread "could not fetch main"
+  head="$(branch_read)" || exit $?
+  for at in "refs/remotes/origin/main:$channel_dir/index.json" ${head:+"$head:index.json"}; do
+    answer="$(git -C "$root" show "$at" |
+      jq -r --arg v "$version" 'any(.releases[]; .version == $v)')" || answer=""
+    case "$answer" in
+      true)
+        case "$at" in
+          refs/*) echo "main's $channel_dir/index.json" ;;
+          *) echo "the $channel_branch branch's index.json" ;;
+        esac
+        return
+        ;;
+      false) ;;
+      *) unread "could not read the release list at $at" ;;
+    esac
+  done
+}
+
 cmd_drop() {
-  local version tag state
+  local version tag state listed
   version="$(version_option "$@")"
   tag="v$version"
   fetch
@@ -1039,6 +1067,11 @@ cmd_drop() {
       ;;
     absent) echo "release.sh: there is no release $tag" >&2 ;;
     *)
+      listed="$(listed_on "$version")"
+      if [ -n "$listed" ]; then
+        echo "release.sh: $tag is a $state release that $listed lists, which only a recall undoes; nothing is dropped" >&2
+        return
+      fi
       gh release delete "$tag" --repo "$(repo)" --yes >/dev/null || die "could not delete the release $tag"
       echo "release.sh: deleted the $state release $tag; the tag stays" >&2
       ;;

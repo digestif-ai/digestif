@@ -6,7 +6,8 @@
 # in the take-backs an older digestif-update wrote to the channel branch alone, lists it on the
 # branch too only while no version the branch names that reads main is unrecalled and verifies under
 # the channel's trust, refuses a draft's own digestif-update once every listed version is recalled,
-# and trims the list to the seven newest with their recalls; `channel`
+# and trims the list to the seven newest with their recalls; `drop` deletes a prerelease no list
+# names and keeps one that main or the branch lists; `channel`
 # and `feed` read main's list with the branch's take-backs; `build --changelog` writes the ledger as
 # the message of an annotated tag; every commit it writes carries the release's own identity on a
 # machine whose git has none. ci/build.slow.sh runs it; it needs git and jq and no network.
@@ -70,7 +71,7 @@ case "$1 $2" in
     printf '{"format":"digestif-release-v1","version":"%s"}\n' "${tag#v}" >"$dir/manifest.json"
     printf '{"signatures":[]}\n' >"$dir/manifest.sig.json"
     ;;
-  "release edit") ;;
+  "release edit" | "release delete") ;;
   "run list")
     # The Release run on a tag, as GH_RUNS says: `none`, `fail` (gh's own error), `running` or
     # `passed`, `publishing` (still running, its publish job passed), `cancelled` or
@@ -451,5 +452,46 @@ if grep -q 'digestif-update-' "$GH_LOG"; then
   fail "a digestif-update was downloaded with every listed version recalled: $(cat "$GH_LOG")"
 fi
 expect waiting "$(GH_VIEW=draft release signatures --version 0.2.13)" "signatures with DIGESTIF_UPDATE named"
+
+# drop deletes a prerelease no list names, and keeps one main or the branch lists: a publish that
+# stopped before it cleared the prerelease flag leaves one listed. ISS-530290
+drop() {
+  : >"$GH_LOG"
+  : >"$tmp/stderr"
+  release drop --version "$1"
+}
+deleted() { grep '^release delete' "$GH_LOG" | cut -d ' ' -f 3 || true; }
+drop 0.2.10 || fail "drop of an unlisted prerelease: $(cat "$tmp/stderr")"
+expect v0.2.10 "$(deleted)" "drop deletes a prerelease no list names"
+drop 0.2.12 || fail "drop of a version main lists: $(cat "$tmp/stderr")"
+expect "" "$(deleted)" "drop keeps a prerelease main lists"
+grep -q "v0.2.12 is a prerelease release that main's release/index.json lists, which only a recall undoes" \
+  "$tmp/stderr" || fail "drop does not say main lists it: $(cat "$tmp/stderr")"
+drop 0.1.1 || fail "drop of a version the branch lists: $(cat "$tmp/stderr")"
+expect "" "$(deleted)" "drop keeps a prerelease the branch alone lists"
+grep -q "the channel branch's index.json lists, which only a recall undoes" "$tmp/stderr" ||
+  fail "drop does not say the branch lists it: $(cat "$tmp/stderr")"
+
+# A list that cannot be read is never "not listed": the branch's, then main's.
+unreadable_drop() {
+  local code=0
+  drop 0.2.10 || code=$?
+  expect 75 "$code" "drop with $1 unreadable"
+  expect "" "$(deleted)" "drop deletes nothing with $1 unreadable"
+  grep -q 'could not read the release list' "$tmp/stderr" ||
+    fail "drop does not say $1 could not be read: $(cat "$tmp/stderr")"
+}
+git -C "$branch" fetch --quiet origin
+git -C "$branch" reset --quiet --hard origin/channel
+cp "$branch/index.json" "$tmp/branch-index.json"
+: >"$branch/index.json"
+branch_commit "an empty list"
+unreadable_drop "the branch's list"
+cp "$tmp/branch-index.json" "$branch/index.json"
+branch_commit "the list again"
+commit "nothing"
+echo '{}' >"$repo/release/index.json"
+commit "a list with no releases"
+unreadable_drop "main's list"
 
 echo "release-channel-test.sh: ok"

@@ -247,8 +247,9 @@ Latest mark but a relay older than the one that renders `install.sh` (its tag ho
 version Latest only while that relay is one, or its version cannot be read; once a relay that
 renders is deployed, no release is marked Latest.
 `publish` still clears the prerelease flag, which then says only that the release's files are final
-because a list entry points at them: `drop` refuses to delete such a release, and `candidate` skips a
-version already sent on. Every reader that picks a version (the `digestif-update` `ci/release.sh`
+because a list entry points at them. The list decides for `drop` too: it keeps a version either list
+names, one whose publish stopped before the flag was cleared included. `candidate` skips a version
+already sent on. Every reader that picks a version (the `digestif-update` `ci/release.sh`
 checks a new version with, the break-glass deploy's fallback download) takes the newest listed
 version no recall takes out.
 
@@ -1248,10 +1249,14 @@ signatures (read from the version's GitHub release, as a node reads them) verify
 size and sha256. It exits 75 when the channel or an archive could not be read, which says nothing
 about the version.
 
-`ci/release.sh drop --version <version>` deletes the release while it is a draft or a prerelease,
-keeping the tag. A rollout runs it for a version
+`ci/release.sh drop --version <version>` deletes the release while it is a draft or a prerelease
+that no release list names, keeping the tag. A rollout runs it for a version
 a newer one superseded or a person canceled, and for a version a test node said no to. A published
-version is never dropped: only a recall takes one back.
+version is never dropped: only a recall takes one back. Nor is a version that `release/index.json`
+on main or `index.json` on the channel branch lists, though GitHub still marks it a prerelease:
+`publish` lists a version before it clears that flag, so nodes may be reading its files. `drop` says
+which list names it, deletes nothing and succeeds; it exits 75, deleting nothing, when either list
+could not be read.
 
 ## A recall
 
