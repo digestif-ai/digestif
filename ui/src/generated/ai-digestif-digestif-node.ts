@@ -1944,7 +1944,12 @@ export interface CallContext {
 }
 
 export interface CallRecorder {
-  call<T>(context: CallContext, operation: string, run: (note: CallNote) => Promise<T>): Promise<T>;
+  call<T>(
+    context: CallContext,
+    operation: string,
+    run: (note: CallNote) => Promise<T>,
+    target?: { service: string; kind: 'internal' | 'external' }
+  ): Promise<T>;
 }
 
 export interface CallNote {
@@ -2640,271 +2645,321 @@ export class ApiClient {
   }
 
   async getAgent(context: CallContext, params?: GetAgentOptions): Promise<Agent> {
-    return context.recorder.call(context, 'GET /api/v0/settings/agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/agent`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Agent>(response, 'Agent');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Agent>(response, 'Agent');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateAgent(context: CallContext, params: UpdateAgentOptions): Promise<AgentCheck> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/agent`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<AgentCheck>(response, 'AgentCheck');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<AgentCheck>(response, 'AgentCheck');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getAgentCheck(context: CallContext, params?: GetAgentCheckOptions): Promise<AgentCheck> {
-    return context.recorder.call(context, 'GET /api/v0/settings/agent/check', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/agent/check`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/agent/check',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/agent/check`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<AgentCheck>(response, 'AgentCheck');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<AgentCheck>(response, 'AgentCheck');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getApproval(context: CallContext, params?: GetApprovalOptions): Promise<Approval> {
-    return context.recorder.call(context, 'GET /api/v0/settings/approval', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/approval`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/approval',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/approval`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Approval>(response, 'Approval');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Approval>(response, 'Approval');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateApproval(context: CallContext, params: UpdateApprovalOptions): Promise<Approval> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/approval', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/approval`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/approval',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/approval`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Approval>(response, 'Approval');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Approval>(response, 'Approval');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getBrief(context: CallContext, params?: GetBriefOptions): Promise<Brief> {
-    return context.recorder.call(context, 'GET /api/v0/brief', async (note) => {
-      const url = `${this.baseUrl}/api/v0/brief`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/brief',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/brief`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Brief>(response, 'Brief');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Brief>(response, 'Brief');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateBrief(context: CallContext, params: UpdateBriefOptions): Promise<Brief> {
-    return context.recorder.call(context, 'PUT /api/v0/brief', async (note) => {
-      const url = `${this.baseUrl}/api/v0/brief`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/brief',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/brief`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Brief>(response, 'Brief');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Brief>(response, 'Brief');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createBriefDraft(context: CallContext, params?: CreateBriefDraftOptions): Promise<BriefDraft> {
-    return context.recorder.call(context, 'POST /api/v0/brief/draft', async (note) => {
-      const url = `${this.baseUrl}/api/v0/brief/draft`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/brief/draft',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/brief/draft`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<BriefDraft>(response, 'BriefDraft');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<BriefDraft>(response, 'BriefDraft');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getCircleApprovals(context: CallContext, limit: number, options?: GetCircleApprovalsOptions): Promise<CircleApproval[]> {
-    return context.recorder.call(context, 'GET /api/v0/approvals', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.state !== undefined && options?.state !== null) {
-        options?.state.forEach((value) => queryParts.push(`state=${encodeURIComponent(String(value))}`));
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/approvals${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/approvals',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.state !== undefined && options?.state !== null) {
+          options?.state.forEach((value) => queryParts.push(`state=${encodeURIComponent(String(value))}`));
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/approvals${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<CircleApproval>(response, 'CircleApproval');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<CircleApproval>(response, 'CircleApproval');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createCircleApproval(context: CallContext, params: CreateCircleApprovalOptions): Promise<CircleApproval> {
-    return context.recorder.call(context, 'POST /api/v0/approvals', async (note) => {
-      const url = `${this.baseUrl}/api/v0/approvals`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/approvals',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/approvals`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createCircleApprovalDeclinesById(
@@ -2912,1592 +2967,1862 @@ export class ApiClient {
     id: string,
     options?: CreateCircleApprovalDeclinesByIdOptions
   ): Promise<CircleApproval> {
-    return context.recorder.call(context, 'POST /api/v0/approvals/:id/declines', async (note) => {
-      const url = `${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}/declines`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/approvals/:id/declines',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}/declines`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createCircleApprovalSignaturesById(
     context: CallContext,
     params: CreateCircleApprovalSignaturesByIdOptions
   ): Promise<CircleApproval> {
-    return context.recorder.call(context, 'POST /api/v0/approvals/:id/signatures', async (note) => {
-      const url = `${this.baseUrl}/api/v0/approvals/${encodeURIComponent(params.id)}/signatures`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/approvals/:id/signatures',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/approvals/${encodeURIComponent(params.id)}/signatures`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<CircleApproval>(response, 'CircleApproval');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getCommitAuthors(context: CallContext, params?: GetCommitAuthorsOptions): Promise<CommitAuthor[]> {
-    return context.recorder.call(context, 'GET /api/v0/commit_authors', async (note) => {
-      const url = `${this.baseUrl}/api/v0/commit_authors`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/commit_authors',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/commit_authors`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<CommitAuthor>(response, 'CommitAuthor');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<CommitAuthor>(response, 'CommitAuthor');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createCommitAuthor(context: CallContext, params: CreateCommitAuthorOptions): Promise<CommitAuthor> {
-    return context.recorder.call(context, 'POST /api/v0/commit_authors', async (note) => {
-      const url = `${this.baseUrl}/api/v0/commit_authors`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/commit_authors',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/commit_authors`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<CommitAuthor>(response, 'CommitAuthor');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<CommitAuthor>(response, 'CommitAuthor');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateCommitAuthorById(context: CallContext, params: UpdateCommitAuthorByIdOptions): Promise<CommitAuthor> {
-    return context.recorder.call(context, 'PUT /api/v0/commit_authors/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/commit_authors/${encodeURIComponent(params.id)}`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/commit_authors/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/commit_authors/${encodeURIComponent(params.id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<CommitAuthor>(response, 'CommitAuthor');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<CommitAuthor>(response, 'CommitAuthor');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteCommitAuthorById(context: CallContext, id: string, options?: DeleteCommitAuthorByIdOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/commit_authors/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/commit_authors/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/commit_authors/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/commit_authors/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getDenyEntries(context: CallContext, limit: number, options?: GetDenyEntriesOptions): Promise<DenyEntry[]> {
-    return context.recorder.call(context, 'GET /api/v0/rules/deny', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/rules/deny${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/rules/deny',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/rules/deny${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<DenyEntry>(response, 'DenyEntry');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<DenyEntry>(response, 'DenyEntry');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getDenyEntryById(context: CallContext, id: string, options?: GetDenyEntryByIdOptions): Promise<DenyEntry> {
-    return context.recorder.call(context, 'GET /api/v0/rules/deny/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/deny/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/rules/deny/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/deny/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<DenyEntry>(response, 'DenyEntry');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<DenyEntry>(response, 'DenyEntry');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createDenyEntry(context: CallContext, params: CreateDenyEntryOptions): Promise<DenyEntry> {
-    return context.recorder.call(context, 'POST /api/v0/rules/deny', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/deny`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/rules/deny',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/deny`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<DenyEntry>(response, 'DenyEntry');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<DenyEntry>(response, 'DenyEntry');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteDenyEntryById(context: CallContext, id: string, options?: DeleteDenyEntryByIdOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/rules/deny/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/deny/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/rules/deny/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/deny/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createDevice(context: CallContext, params: CreateDeviceOptions): Promise<Device> {
-    return context.recorder.call(context, 'POST /api/v0/phones', async (note) => {
-      const url = `${this.baseUrl}/api/v0/phones`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/phones',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/phones`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Device>(response, 'Device');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Device>(response, 'Device');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createDeviceRevocationsByKey(context: CallContext, params: CreateDeviceRevocationsByKeyOptions): Promise<Device> {
-    return context.recorder.call(context, 'POST /api/v0/phones/:key/revocations', async (note) => {
-      const url = `${this.baseUrl}/api/v0/phones/${encodeURIComponent(params.key)}/revocations`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/phones/:key/revocations',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/phones/${encodeURIComponent(params.key)}/revocations`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Device>(response, 'Device');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Device>(response, 'Device');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getDigestSettings(context: CallContext, params?: GetDigestSettingsOptions): Promise<DigestSettings> {
-    return context.recorder.call(context, 'GET /api/v0/settings/digest', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/digest`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/digest',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/digest`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<DigestSettings>(response, 'DigestSettings');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<DigestSettings>(response, 'DigestSettings');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateDigestSettings(context: CallContext, params: UpdateDigestSettingsOptions): Promise<DigestSettings> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/digest', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/digest`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/digest',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/digest`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<DigestSettings>(response, 'DigestSettings');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<DigestSettings>(response, 'DigestSettings');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getFeedItems(context: CallContext, limit: number, options?: GetFeedItemsOptions): Promise<FeedItem[]> {
-    return context.recorder.call(context, 'GET /api/v0/feed', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.before !== undefined && options?.before !== null) {
-        queryParts.push(`before=${encodeURIComponent(String(options?.before))}`);
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/feed${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/feed',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.before !== undefined && options?.before !== null) {
+          queryParts.push(`before=${encodeURIComponent(String(options?.before))}`);
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/feed${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<FeedItem>(response, 'FeedItem');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<FeedItem>(response, 'FeedItem');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getFeedItemsThreadsByKey(context: CallContext, key: string, options?: GetFeedItemsThreadsByKeyOptions): Promise<FeedItem[]> {
-    return context.recorder.call(context, 'GET /api/v0/feed/threads/:key', async (note) => {
-      const url = `${this.baseUrl}/api/v0/feed/threads/${encodeURIComponent(key)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/feed/threads/:key',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/feed/threads/${encodeURIComponent(key)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<FeedItem>(response, 'FeedItem');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<FeedItem>(response, 'FeedItem');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getIdeaRows(context: CallContext, limit: number, options?: GetIdeaRowsOptions): Promise<IdeaRow[]> {
-    return context.recorder.call(context, 'GET /api/v0/ideas', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.sort !== undefined && options?.sort !== null) {
-        queryParts.push(`sort=${encodeURIComponent(options?.sort)}`);
-      }
-      if (options?.author !== undefined && options?.author !== null) {
-        queryParts.push(`author=${encodeURIComponent(options?.author)}`);
-      }
-      if (options?.adopter !== undefined && options?.adopter !== null) {
-        queryParts.push(`adopter=${encodeURIComponent(options?.adopter)}`);
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/ideas${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/ideas',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.sort !== undefined && options?.sort !== null) {
+          queryParts.push(`sort=${encodeURIComponent(options?.sort)}`);
+        }
+        if (options?.author !== undefined && options?.author !== null) {
+          queryParts.push(`author=${encodeURIComponent(options?.author)}`);
+        }
+        if (options?.adopter !== undefined && options?.adopter !== null) {
+          queryParts.push(`adopter=${encodeURIComponent(options?.adopter)}`);
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/ideas${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<IdeaRow>(response, 'IdeaRow');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<IdeaRow>(response, 'IdeaRow');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getInboxAgentLog(context: CallContext, params?: GetInboxAgentLogOptions): Promise<InboxAgentLog> {
-    return context.recorder.call(context, 'GET /api/v0/settings/inbox_agent/log', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/inbox_agent/log`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/inbox_agent/log',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/inbox_agent/log`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxAgentLog>(response, 'InboxAgentLog');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxAgentLog>(response, 'InboxAgentLog');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteInboxPracticeById(context: CallContext, id: string, options?: DeleteInboxPracticeByIdOptions): Promise<InboxPrompt> {
-    return context.recorder.call(context, 'DELETE /api/v0/settings/inbox_agent/practices/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/inbox_agent/practices/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/settings/inbox_agent/practices/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/inbox_agent/practices/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getInboxPrompt(context: CallContext, params?: GetInboxPromptOptions): Promise<InboxPrompt> {
-    return context.recorder.call(context, 'GET /api/v0/settings/inbox_agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/inbox_agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateInboxPrompt(context: CallContext, params: UpdateInboxPromptOptions): Promise<InboxPrompt> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/inbox_agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/inbox_agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteInboxPrompt(context: CallContext, params?: DeleteInboxPromptOptions): Promise<InboxPrompt> {
-    return context.recorder.call(context, 'DELETE /api/v0/settings/inbox_agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/settings/inbox_agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/inbox_agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxPrompt>(response, 'InboxPrompt');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createInboxRun(context: CallContext, params: CreateInboxRunOptions): Promise<InboxRun> {
-    return context.recorder.call(context, 'POST /api/v0/inbox_agent/runs', async (note) => {
-      const url = `${this.baseUrl}/api/v0/inbox_agent/runs`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/inbox_agent/runs',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/inbox_agent/runs`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<InboxRun>(response, 'InboxRun');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<InboxRun>(response, 'InboxRun');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getInvitees(context: CallContext, params?: GetInviteesOptions): Promise<Invitee[]> {
-    return context.recorder.call(context, 'GET /api/v0/invitees', async (note) => {
-      const url = `${this.baseUrl}/api/v0/invitees`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/invitees',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/invitees`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Invitee>(response, 'Invitee');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Invitee>(response, 'Invitee');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getItems(context: CallContext, limit: number, options?: GetItemsOptions): Promise<ItemSummary[]> {
-    return context.recorder.call(context, 'GET /api/v0/items', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.status !== undefined && options?.status !== null) {
-        options?.status.forEach((value) => queryParts.push(`status=${encodeURIComponent(String(value))}`));
-      }
-      if (options?.state !== undefined && options?.state !== null) {
-        options?.state.forEach((value) => queryParts.push(`state=${encodeURIComponent(String(value))}`));
-      }
-      if (options?.kind !== undefined && options?.kind !== null) {
-        options?.kind.forEach((value) => queryParts.push(`kind=${encodeURIComponent(String(value))}`));
-      }
-      if (options?.subject !== undefined && options?.subject !== null) {
-        options?.subject.forEach((value) => queryParts.push(`subject=${encodeURIComponent(String(value))}`));
-      }
-      if (options?.voice !== undefined && options?.voice !== null) {
-        options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/items${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/items',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.status !== undefined && options?.status !== null) {
+          options?.status.forEach((value) => queryParts.push(`status=${encodeURIComponent(String(value))}`));
+        }
+        if (options?.state !== undefined && options?.state !== null) {
+          options?.state.forEach((value) => queryParts.push(`state=${encodeURIComponent(String(value))}`));
+        }
+        if (options?.kind !== undefined && options?.kind !== null) {
+          options?.kind.forEach((value) => queryParts.push(`kind=${encodeURIComponent(String(value))}`));
+        }
+        if (options?.subject !== undefined && options?.subject !== null) {
+          options?.subject.forEach((value) => queryParts.push(`subject=${encodeURIComponent(String(value))}`));
+        }
+        if (options?.voice !== undefined && options?.voice !== null) {
+          options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/items${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getItemsThreadsByKey(context: CallContext, key: string, options?: GetItemsThreadsByKeyOptions): Promise<ItemSummary[]> {
-    return context.recorder.call(context, 'GET /api/v0/items/threads/:key', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/threads/${encodeURIComponent(key)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/items/threads/:key',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/threads/${encodeURIComponent(key)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<ItemSummary>(response, 'ItemSummary');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getItemById(context: CallContext, id: string, options?: GetItemByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'GET /api/v0/items/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/items/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItem(context: CallContext, params: CreateItemOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateItemById(context: CallContext, params: UpdateItemByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'PUT /api/v0/items/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/items/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteItemById(context: CallContext, id: string, options?: DeleteItemByIdOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/items/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/items/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemSendById(context: CallContext, id: string, options?: CreateItemSendByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/send', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/send`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/send',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/send`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemReadById(context: CallContext, id: string, options?: CreateItemReadByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/read', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/read`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/read',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/read`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemUnreadById(context: CallContext, id: string, options?: CreateItemUnreadByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/unread', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/unread`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/unread',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/unread`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemArchiveById(context: CallContext, id: string, options?: CreateItemArchiveByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/archive', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/archive`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/archive',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/archive`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteItemArchiveById(context: CallContext, id: string, options?: DeleteItemArchiveByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'DELETE /api/v0/items/:id/archive', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/archive`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/items/:id/archive',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/archive`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemAnswersById(context: CallContext, params: CreateItemAnswersByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/answers', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/answers`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/answers',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/answers`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemPicksById(context: CallContext, params: CreateItemPicksByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/picks', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/picks`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/picks',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/picks`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemAcknowledgeById(context: CallContext, id: string, options?: CreateItemAcknowledgeByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/acknowledge', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/acknowledge`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/acknowledge',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/acknowledge`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemCancelInviteById(context: CallContext, id: string, options?: CreateItemCancelInviteByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/cancel-invite', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/cancel-invite`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/cancel-invite',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/cancel-invite`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemAskAgentById(context: CallContext, id: string, options?: CreateItemAskAgentByIdOptions): Promise<ItemAgentAsk> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/ask-agent', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/ask-agent`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/ask-agent',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/ask-agent`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 202) {
-        return await Util.mustParse<ItemAgentAsk>(response, 'ItemAgentAsk');
-      }
+        if (response.status === 202) {
+          return await Util.mustParse<ItemAgentAsk>(response, 'ItemAgentAsk');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemRetryFilingById(context: CallContext, id: string, options?: CreateItemRetryFilingByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/retry-filing', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/retry-filing`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/retry-filing',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/retry-filing`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 202) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 202) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createItemNotForMeById(context: CallContext, id: string, options?: CreateItemNotForMeByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'POST /api/v0/items/:id/not_for_me', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/not_for_me`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/items/:id/not_for_me',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(id)}/not_for_me`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateItemCloseById(context: CallContext, params: UpdateItemCloseByIdOptions): Promise<Item> {
-    return context.recorder.call(context, 'PUT /api/v0/items/:id/close', async (note) => {
-      const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/close`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/items/:id/close',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/items/${encodeURIComponent(params.id)}/close`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Item>(response, 'Item');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Item>(response, 'Item');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getLearnings(context: CallContext, params?: GetLearningsOptions): Promise<Learnings> {
-    return context.recorder.call(context, 'GET /api/v0/learnings', async (note) => {
-      const url = `${this.baseUrl}/api/v0/learnings`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/learnings',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/learnings`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Learnings>(response, 'Learnings');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Learnings>(response, 'Learnings');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateLearnings(context: CallContext, params: UpdateLearningsOptions): Promise<Learnings> {
-    return context.recorder.call(context, 'PUT /api/v0/learnings', async (note) => {
-      const url = `${this.baseUrl}/api/v0/learnings`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/learnings',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/learnings`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Learnings>(response, 'Learnings');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Learnings>(response, 'Learnings');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getMembers(context: CallContext, limit: number, options?: GetMembersOptions): Promise<MemberSummary[]> {
-    return context.recorder.call(context, 'GET /api/v0/members', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/members${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/members',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/members${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<MemberSummary>(response, 'MemberSummary');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<MemberSummary>(response, 'MemberSummary');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getMemberSelf(context: CallContext, params?: GetMemberSelfOptions): Promise<Member> {
-    return context.recorder.call(context, 'GET /api/v0/members/self', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/self`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/members/self',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/self`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Member>(response, 'Member');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Member>(response, 'Member');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getMemberByIdentity(context: CallContext, identity: string, options?: GetMemberByIdentityOptions): Promise<Member> {
-    return context.recorder.call(context, 'GET /api/v0/members/:identity', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(identity)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/members/:identity',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(identity)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Member>(response, 'Member');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Member>(response, 'Member');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createMemberKeepByIdentity(context: CallContext, identity: string, options?: CreateMemberKeepByIdentityOptions): Promise<Member> {
-    return context.recorder.call(context, 'POST /api/v0/members/:identity/keep', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(identity)}/keep`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/members/:identity/keep',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(identity)}/keep`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Member>(response, 'Member');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Member>(response, 'Member');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createMemberRevocationDraftsByIdentity(
     context: CallContext,
     params: CreateMemberRevocationDraftsByIdentityOptions
   ): Promise<RevocationDraft> {
-    return context.recorder.call(context, 'POST /api/v0/members/:identity/revocation_drafts', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/revocation_drafts`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/members/:identity/revocation_drafts',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/revocation_drafts`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<RevocationDraft>(response, 'RevocationDraft');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<RevocationDraft>(response, 'RevocationDraft');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createMemberRevocationsByIdentity(context: CallContext, params: CreateMemberRevocationsByIdentityOptions): Promise<Member> {
-    return context.recorder.call(context, 'POST /api/v0/members/:identity/revocations', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/revocations`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/members/:identity/revocations',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/revocations`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Member>(response, 'Member');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Member>(response, 'Member');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateMemberMuteByIdentity(context: CallContext, params: UpdateMemberMuteByIdentityOptions): Promise<Member> {
-    return context.recorder.call(context, 'PUT /api/v0/members/:identity/mute', async (note) => {
-      const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/mute`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/members/:identity/mute',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/members/${encodeURIComponent(params.identity)}/mute`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Member>(response, 'Member');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Member>(response, 'Member');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getMessageByHash(context: CallContext, hash: string, options?: GetMessageByHashOptions): Promise<Message> {
-    return context.recorder.call(context, 'GET /api/v0/messages/:hash', async (note) => {
-      const url = `${this.baseUrl}/api/v0/messages/${encodeURIComponent(hash)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/messages/:hash',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/messages/${encodeURIComponent(hash)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Message>(response, 'Message');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Message>(response, 'Message');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createMessage(context: CallContext, params: CreateMessageOptions): Promise<Message> {
-    return context.recorder.call(context, 'POST /api/v0/messages', async (note) => {
-      const url = `${this.baseUrl}/api/v0/messages`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/messages',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/messages`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Message>(response, 'Message');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Message>(response, 'Message');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createMessageDraftReplyByHash(
@@ -4505,1269 +4830,1489 @@ export class ApiClient {
     hash: string,
     options?: CreateMessageDraftReplyByHashOptions
   ): Promise<ReplyDraft> {
-    return context.recorder.call(context, 'POST /api/v0/messages/:hash/draft-reply', async (note) => {
-      const url = `${this.baseUrl}/api/v0/messages/${encodeURIComponent(hash)}/draft-reply`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/messages/:hash/draft-reply',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/messages/${encodeURIComponent(hash)}/draft-reply`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 202) {
-        return await Util.mustParse<ReplyDraft>(response, 'ReplyDraft');
-      }
+        if (response.status === 202) {
+          return await Util.mustParse<ReplyDraft>(response, 'ReplyDraft');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNames(context: CallContext, params?: GetNamesOptions): Promise<Names> {
-    return context.recorder.call(context, 'GET /api/v0/settings/names', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/names`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/names',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/names`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Names>(response, 'Names');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Names>(response, 'Names');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateNames(context: CallContext, params: UpdateNamesOptions): Promise<Names> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/names', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/names`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/names',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/names`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Names>(response, 'Names');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Names>(response, 'Names');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNodeStatus(context: CallContext, params?: GetNodeStatusOptions): Promise<NodeStatus> {
-    return context.recorder.call(context, 'GET /api/v0/status', async (note) => {
-      const url = `${this.baseUrl}/api/v0/status`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/status',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/status`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<NodeStatus>(response, 'NodeStatus');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<NodeStatus>(response, 'NodeStatus');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNoteLog(context: CallContext, params?: GetNoteLogOptions): Promise<NoteLog> {
-    return context.recorder.call(context, 'GET /api/v0/settings/note_log', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/note_log`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/note_log',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/note_log`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<NoteLog>(response, 'NoteLog');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<NoteLog>(response, 'NoteLog');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNotePrompt(context: CallContext, params?: GetNotePromptOptions): Promise<NotePrompt> {
-    return context.recorder.call(context, 'GET /api/v0/note_prompt', async (note) => {
-      const url = `${this.baseUrl}/api/v0/note_prompt`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/note_prompt',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/note_prompt`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<NotePrompt>(response, 'NotePrompt');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<NotePrompt>(response, 'NotePrompt');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNoteTime(context: CallContext, params?: GetNoteTimeOptions): Promise<NoteTime> {
-    return context.recorder.call(context, 'GET /api/v0/settings/note_time', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/note_time`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/settings/note_time',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/note_time`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<NoteTime>(response, 'NoteTime');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<NoteTime>(response, 'NoteTime');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateNoteTime(context: CallContext, params: UpdateNoteTimeOptions): Promise<NoteTime> {
-    return context.recorder.call(context, 'PUT /api/v0/settings/note_time', async (note) => {
-      const url = `${this.baseUrl}/api/v0/settings/note_time`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/settings/note_time',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/settings/note_time`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<NoteTime>(response, 'NoteTime');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<NoteTime>(response, 'NoteTime');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNotes(context: CallContext, limit: number, options?: GetNotesOptions): Promise<Notes> {
-    return context.recorder.call(context, 'GET /api/v0/notes', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/notes${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/notes',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/notes${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Notes>(response, 'Notes');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Notes>(response, 'Notes');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNotesById(context: CallContext, id: string, options?: GetNotesByIdOptions): Promise<Note> {
-    return context.recorder.call(context, 'GET /api/v0/notes/:id', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.version !== undefined && options?.version !== null) {
-        queryParts.push(`version=${encodeURIComponent(options?.version)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/notes/:id',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.version !== undefined && options?.version !== null) {
+          queryParts.push(`version=${encodeURIComponent(options?.version)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Note>(response, 'Note');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Note>(response, 'Note');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNotesLogById(context: CallContext, id: string, options?: GetNotesLogByIdOptions): Promise<LogEntry[]> {
-    return context.recorder.call(context, 'GET /api/v0/notes/:id/log', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/log`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/notes/:id/log',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/log`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<LogEntry>(response, 'LogEntry');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<LogEntry>(response, 'LogEntry');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getNotesVersionsById(context: CallContext, id: string, options?: GetNotesVersionsByIdOptions): Promise<NoteVersion[]> {
-    return context.recorder.call(context, 'GET /api/v0/notes/:id/versions', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/versions`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/notes/:id/versions',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/versions`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<NoteVersion>(response, 'NoteVersion');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<NoteVersion>(response, 'NoteVersion');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createNotesVersionsById(context: CallContext, params: CreateNotesVersionsByIdOptions): Promise<Note> {
-    return context.recorder.call(context, 'POST /api/v0/notes/:id/versions', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(params.id)}/versions`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/notes/:id/versions',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(params.id)}/versions`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Note>(response, 'Note');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Note>(response, 'Note');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async approveNotesById(context: CallContext, params: ApproveNotesByIdOptions): Promise<Note> {
-    return context.recorder.call(context, 'POST /api/v0/notes/:id/approve', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(params.id)}/approve`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/notes/:id/approve',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(params.id)}/approve`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Note>(response, 'Note');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Note>(response, 'Note');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createNotesDismissById(context: CallContext, id: string, options?: CreateNotesDismissByIdOptions): Promise<Note> {
-    return context.recorder.call(context, 'POST /api/v0/notes/:id/dismiss', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/dismiss`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/notes/:id/dismiss',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/${encodeURIComponent(id)}/dismiss`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Note>(response, 'Note');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Note>(response, 'Note');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createNotesSuggestionAndDismiss(context: CallContext, params?: CreateNotesSuggestionAndDismissOptions): Promise<void> {
-    return context.recorder.call(context, 'POST /api/v0/notes/suggestion/dismiss', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/suggestion/dismiss`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/notes/suggestion/dismiss',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/suggestion/dismiss`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createNotesRuns(context: CallContext, params?: CreateNotesRunsOptions): Promise<void> {
-    return context.recorder.call(context, 'POST /api/v0/notes/runs', async (note) => {
-      const url = `${this.baseUrl}/api/v0/notes/runs`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/notes/runs',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/notes/runs`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 202) {
-        return;
-      }
+        if (response.status === 202) {
+          return;
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getOrganizations(context: CallContext, limit: number, options?: GetOrganizationsOptions): Promise<Organization[]> {
-    return context.recorder.call(context, 'GET /api/v0/organizations', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/organizations${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/organizations',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/organizations${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Organization>(response, 'Organization');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Organization>(response, 'Organization');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateOrganizationById(context: CallContext, params: UpdateOrganizationByIdOptions): Promise<Organization> {
-    return context.recorder.call(context, 'PUT /api/v0/organizations/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/organizations/${encodeURIComponent(params.id)}`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/organizations/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/organizations/${encodeURIComponent(params.id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Organization>(response, 'Organization');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Organization>(response, 'Organization');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getPaused(context: CallContext, params?: GetPausedOptions): Promise<Paused> {
-    return context.recorder.call(context, 'GET /api/v0/paused', async (note) => {
-      const url = `${this.baseUrl}/api/v0/paused`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/paused',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/paused`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Paused>(response, 'Paused');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Paused>(response, 'Paused');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createPaused(context: CallContext, params?: CreatePausedOptions): Promise<Paused> {
-    return context.recorder.call(context, 'POST /api/v0/paused', async (note) => {
-      const url = `${this.baseUrl}/api/v0/paused`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/paused',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/paused`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Paused>(response, 'Paused');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Paused>(response, 'Paused');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deletePaused(context: CallContext, params?: DeletePausedOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/paused', async (note) => {
-      const url = `${this.baseUrl}/api/v0/paused`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/paused',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/paused`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getProblems(context: CallContext, params?: GetProblemsOptions): Promise<Problem[]> {
-    return context.recorder.call(context, 'GET /api/v0/problems', async (note) => {
-      const queryParts: string[] = [];
-      if (params?.open !== undefined && params?.open !== null) {
-        queryParts.push(`open=${encodeURIComponent(String(params?.open))}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/problems${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/problems',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (params?.open !== undefined && params?.open !== null) {
+          queryParts.push(`open=${encodeURIComponent(String(params?.open))}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/problems${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Problem>(response, 'Problem');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Problem>(response, 'Problem');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createProblemRetryById(context: CallContext, id: string, options?: CreateProblemRetryByIdOptions): Promise<Problem> {
-    return context.recorder.call(context, 'POST /api/v0/problems/:id/retry', async (note) => {
-      const url = `${this.baseUrl}/api/v0/problems/${encodeURIComponent(id)}/retry`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/problems/:id/retry',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/problems/${encodeURIComponent(id)}/retry`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Problem>(response, 'Problem');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Problem>(response, 'Problem');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getQuestionSummaries(context: CallContext, limit: number, options?: GetQuestionSummariesOptions): Promise<QuestionSummary[]> {
-    return context.recorder.call(context, 'GET /api/v0/questions', async (note) => {
-      const queryParts: string[] = [];
-      if (options?.asker !== undefined && options?.asker !== null) {
-        options?.asker.forEach((value) => queryParts.push(`asker=${encodeURIComponent(value)}`));
-      }
-      if (options?.voice !== undefined && options?.voice !== null) {
-        options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
-      }
-      if (options?.answerer !== undefined && options?.answerer !== null) {
-        options?.answerer.forEach((value) => queryParts.push(`answerer=${encodeURIComponent(value)}`));
-      }
-      if (options?.since !== undefined && options?.since !== null) {
-        queryParts.push(`since=${encodeURIComponent(String(options?.since))}`);
-      }
-      if (options?.until !== undefined && options?.until !== null) {
-        queryParts.push(`until=${encodeURIComponent(String(options?.until))}`);
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/questions${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/questions',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (options?.asker !== undefined && options?.asker !== null) {
+          options?.asker.forEach((value) => queryParts.push(`asker=${encodeURIComponent(value)}`));
+        }
+        if (options?.voice !== undefined && options?.voice !== null) {
+          options?.voice.forEach((value) => queryParts.push(`voice=${encodeURIComponent(String(value))}`));
+        }
+        if (options?.answerer !== undefined && options?.answerer !== null) {
+          options?.answerer.forEach((value) => queryParts.push(`answerer=${encodeURIComponent(value)}`));
+        }
+        if (options?.since !== undefined && options?.since !== null) {
+          queryParts.push(`since=${encodeURIComponent(String(options?.since))}`);
+        }
+        if (options?.until !== undefined && options?.until !== null) {
+          queryParts.push(`until=${encodeURIComponent(String(options?.until))}`);
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/questions${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<QuestionSummary>(response, 'QuestionSummary');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<QuestionSummary>(response, 'QuestionSummary');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getQuietHours(context: CallContext, params?: GetQuietHoursOptions): Promise<QuietHours> {
-    return context.recorder.call(context, 'GET /api/v0/rules/quiet_hours', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/rules/quiet_hours',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<QuietHours>(response, 'QuietHours');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<QuietHours>(response, 'QuietHours');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateQuietHours(context: CallContext, params: UpdateQuietHoursOptions): Promise<QuietHours> {
-    return context.recorder.call(context, 'PUT /api/v0/rules/quiet_hours', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/rules/quiet_hours',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<QuietHours>(response, 'QuietHours');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<QuietHours>(response, 'QuietHours');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteQuietHours(context: CallContext, params?: DeleteQuietHoursOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/rules/quiet_hours', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/rules/quiet_hours',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules/quiet_hours`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getRepositories(context: CallContext, params: GetRepositoriesOptions): Promise<Repository[]> {
-    return context.recorder.call(context, 'GET /api/v0/repositories', async (note) => {
-      const queryParts: string[] = [];
-      if (params.q !== undefined && params.q !== null) {
-        queryParts.push(`q=${encodeURIComponent(params.q)}`);
-      }
-      if (params.status !== undefined && params.status !== null) {
-        queryParts.push(`status=${encodeURIComponent(params.status)}`);
-      }
-      if (params.organizationId !== undefined && params.organizationId !== null) {
-        queryParts.push(`organization_id=${encodeURIComponent(params.organizationId)}`);
-      }
-      queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
-      if (params.cursor !== undefined && params.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(params.cursor)}`);
-      }
-      queryParts.push(`offset=${encodeURIComponent(String(params.offset))}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/repositories${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/repositories',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (params.q !== undefined && params.q !== null) {
+          queryParts.push(`q=${encodeURIComponent(params.q)}`);
+        }
+        if (params.status !== undefined && params.status !== null) {
+          queryParts.push(`status=${encodeURIComponent(params.status)}`);
+        }
+        if (params.organizationId !== undefined && params.organizationId !== null) {
+          queryParts.push(`organization_id=${encodeURIComponent(params.organizationId)}`);
+        }
+        queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+        if (params.cursor !== undefined && params.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(params.cursor)}`);
+        }
+        queryParts.push(`offset=${encodeURIComponent(String(params.offset))}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/repositories${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Repository>(response, 'Repository');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Repository>(response, 'Repository');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getRepositoriesCounts(context: CallContext, params?: GetRepositoriesCountsOptions): Promise<RepositoryStatusCount[]> {
-    return context.recorder.call(context, 'GET /api/v0/repositories/counts', async (note) => {
-      const queryParts: string[] = [];
-      if (params?.q !== undefined && params?.q !== null) {
-        queryParts.push(`q=${encodeURIComponent(params?.q)}`);
-      }
-      if (params?.organizationId !== undefined && params?.organizationId !== null) {
-        queryParts.push(`organization_id=${encodeURIComponent(params?.organizationId)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/repositories/counts${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/repositories/counts',
+      async (note) => {
+        const queryParts: string[] = [];
+        if (params?.q !== undefined && params?.q !== null) {
+          queryParts.push(`q=${encodeURIComponent(params?.q)}`);
+        }
+        if (params?.organizationId !== undefined && params?.organizationId !== null) {
+          queryParts.push(`organization_id=${encodeURIComponent(params?.organizationId)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/repositories/counts${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<RepositoryStatusCount>(response, 'RepositoryStatusCount');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<RepositoryStatusCount>(response, 'RepositoryStatusCount');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateRepositoryById(context: CallContext, params: UpdateRepositoryByIdOptions): Promise<Repository> {
-    return context.recorder.call(context, 'PUT /api/v0/repositories/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/repositories/${encodeURIComponent(params.id)}`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/repositories/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/repositories/${encodeURIComponent(params.id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Repository>(response, 'Repository');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Repository>(response, 'Repository');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getRules(context: CallContext, params?: GetRulesOptions): Promise<Rules> {
-    return context.recorder.call(context, 'GET /api/v0/rules', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/rules',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Rules>(response, 'Rules');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Rules>(response, 'Rules');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateRules(context: CallContext, params: UpdateRulesOptions): Promise<Rules> {
-    return context.recorder.call(context, 'PUT /api/v0/rules', async (note) => {
-      const url = `${this.baseUrl}/api/v0/rules`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/rules',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/rules`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Rules>(response, 'Rules');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Rules>(response, 'Rules');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getSearchResults(context: CallContext, params: GetSearchResultsOptions): Promise<SearchResults> {
-    return context.recorder.call(context, 'GET /api/v0/search', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`q=${encodeURIComponent(params.q)}`);
-      queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/search${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/search',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`q=${encodeURIComponent(params.q)}`);
+        queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/search${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<SearchResults>(response, 'SearchResults');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<SearchResults>(response, 'SearchResults');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getSignerSet(context: CallContext, params?: GetSignerSetOptions): Promise<SignerSet> {
-    return context.recorder.call(context, 'GET /api/v0/signers', async (note) => {
-      const url = `${this.baseUrl}/api/v0/signers`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/signers',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/signers`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<SignerSet>(response, 'SignerSet');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<SignerSet>(response, 'SignerSet');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getSources(context: CallContext, limit: number, options?: GetSourcesOptions): Promise<Source[]> {
-    return context.recorder.call(context, 'GET /api/v0/sources', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/sources${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/sources',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/sources${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Source>(response, 'Source');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Source>(response, 'Source');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createSources(context: CallContext, params: CreateSourcesOptions): Promise<Source[]> {
-    return context.recorder.call(context, 'POST /api/v0/sources', async (note) => {
-      const url = `${this.baseUrl}/api/v0/sources`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/sources',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/sources`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParseArray<Source>(response, 'Source');
-      }
+        if (response.status === 201) {
+          return await Util.mustParseArray<Source>(response, 'Source');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateSources(context: CallContext, params: UpdateSourcesOptions): Promise<Source[]> {
-    return context.recorder.call(context, 'PUT /api/v0/sources', async (note) => {
-      const url = `${this.baseUrl}/api/v0/sources`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/sources',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/sources`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Source>(response, 'Source');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Source>(response, 'Source');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteSourcesById(context: CallContext, id: string, options?: DeleteSourcesByIdOptions): Promise<Source[]> {
-    return context.recorder.call(context, 'DELETE /api/v0/sources/:id', async (note) => {
-      const url = `${this.baseUrl}/api/v0/sources/${encodeURIComponent(id)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/sources/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/sources/${encodeURIComponent(id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<Source>(response, 'Source');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<Source>(response, 'Source');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getSuggestions(context: CallContext, limit: number, options?: GetSuggestionsOptions): Promise<SuggestionSummary[]> {
-    return context.recorder.call(context, 'GET /api/v0/suggestions', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
-      if (options?.cursor !== undefined && options?.cursor !== null) {
-        queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
-      }
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/api/v0/suggestions${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/suggestions',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+        if (options?.cursor !== undefined && options?.cursor !== null) {
+          queryParts.push(`cursor=${encodeURIComponent(options?.cursor)}`);
+        }
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/api/v0/suggestions${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParseArray<SuggestionSummary>(response, 'SuggestionSummary');
-      }
+        if (response.status === 200) {
+          return await Util.mustParseArray<SuggestionSummary>(response, 'SuggestionSummary');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async getSuggestionByHash(context: CallContext, hash: string, options?: GetSuggestionByHashOptions): Promise<Suggestion> {
-    return context.recorder.call(context, 'GET /api/v0/suggestions/:hash', async (note) => {
-      const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(hash)}`;
+    return context.recorder.call(
+      context,
+      'GET /api/v0/suggestions/:hash',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(hash)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Suggestion>(response, 'Suggestion');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Suggestion>(response, 'Suggestion');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async createSuggestion(context: CallContext, params: CreateSuggestionOptions): Promise<Suggestion> {
-    return context.recorder.call(context, 'POST /api/v0/suggestions', async (note) => {
-      const url = `${this.baseUrl}/api/v0/suggestions`;
+    return context.recorder.call(
+      context,
+      'POST /api/v0/suggestions',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/suggestions`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 201) {
-        return await Util.mustParse<Suggestion>(response, 'Suggestion');
-      }
+        if (response.status === 201) {
+          return await Util.mustParse<Suggestion>(response, 'Suggestion');
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async deleteSuggestionByHash(context: CallContext, hash: string, options?: DeleteSuggestionByHashOptions): Promise<void> {
-    return context.recorder.call(context, 'DELETE /api/v0/suggestions/:hash', async (note) => {
-      const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(hash)}`;
+    return context.recorder.call(
+      context,
+      'DELETE /api/v0/suggestions/:hash',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(hash)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'DELETE'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'DELETE'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 204) {
-        return;
-      }
+        if (response.status === 204) {
+          return;
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 
   async updateSuggestionPullRequestByHash(context: CallContext, params: UpdateSuggestionPullRequestByHashOptions): Promise<Suggestion> {
-    return context.recorder.call(context, 'PUT /api/v0/suggestions/:hash/pull_request', async (note) => {
-      const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(params.hash)}/pull_request`;
+    return context.recorder.call(
+      context,
+      'PUT /api/v0/suggestions/:hash/pull_request',
+      async (note) => {
+        const url = `${this.baseUrl}/api/v0/suggestions/${encodeURIComponent(params.hash)}/pull_request`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'PUT',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'PUT',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Suggestion>(response, 'Suggestion');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Suggestion>(response, 'Suggestion');
+        }
 
-      if (response.status === 404) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 404) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new NodeErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new NodeErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-node', kind: 'internal' }
+    );
   }
 }

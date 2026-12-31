@@ -356,7 +356,12 @@ export interface CallContext {
 }
 
 export interface CallRecorder {
-  call<T>(context: CallContext, operation: string, run: (note: CallNote) => Promise<T>): Promise<T>;
+  call<T>(
+    context: CallContext,
+    operation: string,
+    run: (note: CallNote) => Promise<T>,
+    target?: { service: string; kind: 'internal' | 'external' }
+  ): Promise<T>;
 }
 
 export interface CallNote {
@@ -479,249 +484,289 @@ export class ApiClient {
   }
 
   async getCircle(context: CallContext, params?: GetCircleOptions): Promise<Circle> {
-    return context.recorder.call(context, 'GET /v0/circle', async (note) => {
-      const url = `${this.baseUrl}/v0/circle`;
+    return context.recorder.call(
+      context,
+      'GET /v0/circle',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/circle`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<Circle>(response, 'Circle');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<Circle>(response, 'Circle');
+        }
 
-      if (response.status === 401) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 401) {
+          throw new RelayErrorResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async getEnvelopePage(context: CallContext, params: GetEnvelopePageOptions): Promise<EnvelopePage> {
-    return context.recorder.call(context, 'GET /v0/envelopes', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`after=${encodeURIComponent(String(params.after))}`);
-      queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/v0/envelopes${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /v0/envelopes',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`after=${encodeURIComponent(String(params.after))}`);
+        queryParts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/v0/envelopes${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<EnvelopePage>(response, 'EnvelopePage');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<EnvelopePage>(response, 'EnvelopePage');
+        }
 
-      if (response.status === 401) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 401) {
+          throw new RelayErrorResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async getLinkConfirmForm(context: CallContext, params: GetLinkConfirmFormOptions): Promise<string> {
-    return context.recorder.call(context, 'GET /v0/links/:id', async (note) => {
-      const queryParts: string[] = [];
-      queryParts.push(`s=${encodeURIComponent(params.s)}`);
-      const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
-      const url = `${this.baseUrl}/v0/links/${encodeURIComponent(params.id)}${queryString}`;
+    return context.recorder.call(
+      context,
+      'GET /v0/links/:id',
+      async (note) => {
+        const queryParts: string[] = [];
+        queryParts.push(`s=${encodeURIComponent(params.s)}`);
+        const queryString = queryParts.length > 0 ? '?' + queryParts.join('&') : '';
+        const url = `${this.baseUrl}/v0/links/${encodeURIComponent(params.id)}${queryString}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<string>(response, 'string');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<string>(response, 'string');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async createLinkConfirmForm(context: CallContext, params: CreateLinkConfirmFormOptions): Promise<string> {
-    return context.recorder.call(context, 'POST /v0/links/:id', async (note) => {
-      const url = `${this.baseUrl}/v0/links/${encodeURIComponent(params.id)}`;
+    return context.recorder.call(
+      context,
+      'POST /v0/links/:id',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/links/${encodeURIComponent(params.id)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<string>(response, 'string');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<string>(response, 'string');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async createMailReceipt(context: CallContext, params: CreateMailReceiptOptions): Promise<MailReceipt> {
-    return context.recorder.call(context, 'POST /v0/mail', async (note) => {
-      const url = `${this.baseUrl}/v0/mail`;
+    return context.recorder.call(
+      context,
+      'POST /v0/mail',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/mail`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if ([200, 202].includes(response.status)) {
-        return await Util.mustParse<MailReceipt>(response, 'MailReceipt');
-      }
+        if ([200, 202].includes(response.status)) {
+          return await Util.mustParse<MailReceipt>(response, 'MailReceipt');
+        }
 
-      if (response.status === 401) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 401) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 404) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 404) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new RelayErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new RelayErrorsResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async getRelayBuild(context: CallContext, params?: GetRelayBuildOptions): Promise<RelayBuild> {
-    return context.recorder.call(context, 'GET /v0/version', async (note) => {
-      const url = `${this.baseUrl}/v0/version`;
+    return context.recorder.call(
+      context,
+      'GET /v0/version',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/version`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<RelayBuild>(response, 'RelayBuild');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<RelayBuild>(response, 'RelayBuild');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async getRelayInfo(context: CallContext, params?: GetRelayInfoOptions): Promise<RelayInfo> {
-    return context.recorder.call(context, 'GET /v0/relay', async (note) => {
-      const url = `${this.baseUrl}/v0/relay`;
+    return context.recorder.call(
+      context,
+      'GET /v0/relay',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/relay`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...params?.headers },
-        params?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...params?.headers },
+          params?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<RelayInfo>(response, 'RelayInfo');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<RelayInfo>(response, 'RelayInfo');
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async createSignedEnvelope(context: CallContext, params: CreateSignedEnvelopeOptions): Promise<AppendReceipt> {
-    return context.recorder.call(context, 'POST /v0/envelopes', async (note) => {
-      const url = `${this.baseUrl}/v0/envelopes`;
+    return context.recorder.call(
+      context,
+      'POST /v0/envelopes',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/envelopes`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'POST',
-          body: JSON.stringify(params.body)
-        },
-        'application/json',
-        { ...note.headers(url), ...params.headers },
-        params.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'POST',
+            body: JSON.stringify(params.body)
+          },
+          'application/json',
+          { ...note.headers(url), ...params.headers },
+          params.signal
+        );
+        note.response(response);
 
-      if ([200, 201].includes(response.status)) {
-        return await Util.mustParse<AppendReceipt>(response, 'AppendReceipt');
-      }
+        if ([200, 201].includes(response.status)) {
+          return await Util.mustParse<AppendReceipt>(response, 'AppendReceipt');
+        }
 
-      if (response.status === 401) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 401) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 403) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 403) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 404) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 404) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 410) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 410) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 422) {
-        throw new RelayErrorsResponse(response);
-      }
+        if (response.status === 422) {
+          throw new RelayErrorsResponse(response);
+        }
 
-      if (response.status === 429) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 429) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 503) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 503) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 507) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 507) {
+          throw new RelayErrorResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 
   async getStoredEnvelopeByInviteKey(
@@ -729,33 +774,38 @@ export class ApiClient {
     inviteKey: string,
     options?: GetStoredEnvelopeByInviteKeyOptions
   ): Promise<StoredEnvelope> {
-    return context.recorder.call(context, 'GET /v0/invites/:invite_key', async (note) => {
-      const url = `${this.baseUrl}/v0/invites/${encodeURIComponent(inviteKey)}`;
+    return context.recorder.call(
+      context,
+      'GET /v0/invites/:invite_key',
+      async (note) => {
+        const url = `${this.baseUrl}/v0/invites/${encodeURIComponent(inviteKey)}`;
 
-      const response = await this.request(
-        url,
-        {
-          method: 'GET'
-        },
-        'application/json',
-        { ...note.headers(url), ...options?.headers },
-        options?.signal
-      );
-      note.response(response);
+        const response = await this.request(
+          url,
+          {
+            method: 'GET'
+          },
+          'application/json',
+          { ...note.headers(url), ...options?.headers },
+          options?.signal
+        );
+        note.response(response);
 
-      if (response.status === 200) {
-        return await Util.mustParse<StoredEnvelope>(response, 'StoredEnvelope');
-      }
+        if (response.status === 200) {
+          return await Util.mustParse<StoredEnvelope>(response, 'StoredEnvelope');
+        }
 
-      if (response.status === 401) {
-        throw new RelayErrorResponse(response);
-      }
+        if (response.status === 401) {
+          throw new RelayErrorResponse(response);
+        }
 
-      if (response.status === 404) {
-        throw new VoidResponse(response);
-      }
+        if (response.status === 404) {
+          throw new VoidResponse(response);
+        }
 
-      throw new ApiException(response, `Request failed with status ${response.status}`);
-    });
+        throw new ApiException(response, `Request failed with status ${response.status}`);
+      },
+      { service: 'digestif-relay', kind: 'internal' }
+    );
   }
 }
