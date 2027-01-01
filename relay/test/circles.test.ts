@@ -18,7 +18,7 @@ import circleFile from "../../conformance/fixtures/test-circle.json";
 import { appendSigned } from "../src/append.ts";
 import { addressOf, forgetFounding, found, forgetMemos, hostedRow, reopen, unfound } from "../src/circles.ts";
 import { foldLog, keyJson, loadKeys } from "../src/db.ts";
-import { DEFAULT_HOSTING, DEFAULT_LIMITS, type HostingLimits } from "../src/env.ts";
+import { DEFAULT_HOSTING, DEFAULT_LIMITS, hostingOf, type HostingLimits } from "../src/env.ts";
 import { fromFor, forCircle } from "../src/mail.ts";
 import { CircleStore, circleDatabase } from "../src/store.ts";
 import vectors from "../../node/mail/test/vectors.json";
@@ -157,7 +157,7 @@ describe("founding a circle", () => {
         home: TEST_ROOT,
         request: new Request(`${addressOf(RELAY, circle.rootHash)}/v0/envelopes`, { method: "POST", headers: { [HEADER_VOUCHER]: voucher } }),
         url: new URL(`${addressOf(RELAY, circle.rootHash)}/v0/envelopes`),
-        hosting: { ...DEFAULT_HOSTING, ...hosting },
+        hosting: { ...hostingOf(env), ...hosting },
         now: new Date(),
         skewSeconds: DEFAULT_LIMITS.skew_seconds,
       });
@@ -175,7 +175,10 @@ describe("founding a circle", () => {
   });
 });
 
-/** What found() is asked for [circle] under a voucher from the home circle's member. */
+/**
+ * What found() is asked for [circle] under a voucher from the home circle's member. The hosting is the
+ * configured one, whose MOVE_ROWS_PER_DAY of 0 keeps a founding from starting the home circle's move.
+ */
 function founding(circle: { rootHash: string }, hosting: Partial<HostingLimits> = {}): Parameters<typeof found>[1] {
   const voucher = signVoucher(voucherMember.device.signer, { root: circle.rootHash, relay: "relay.test", circle: TEST_ROOT });
   const url = `${addressOf(RELAY, circle.rootHash)}/v0/envelopes`;
@@ -184,7 +187,7 @@ function founding(circle: { rootHash: string }, hosting: Partial<HostingLimits> 
     home: TEST_ROOT,
     request: new Request(url, { method: "POST", headers: { [HEADER_VOUCHER]: voucher } }),
     url: new URL(url),
-    hosting: { ...DEFAULT_HOSTING, ...hosting },
+    hosting: { ...hostingOf(env), ...hosting },
     now: new Date(),
     skewSeconds: DEFAULT_LIMITS.skew_seconds,
   };
